@@ -15,15 +15,17 @@ La base de datos se crea automáticamente en `storage/bodega.sqlite`. Apache deb
 
 - Resumen con compras, inventario, pagos de fiados y saldos por cobrar.
 - CRUD de proveedores con logo y RIF; se aceptan imágenes PNG, JPG y WEBP de hasta 2 MB.
-- Compras relacionadas con un proveedor, ID personalizado, fecha, hora, tasa, cliente, productos con subtotal en USD o Bs y cálculo del costo unitario en USD.
+- Compras relacionadas con un proveedor, ID personalizado, fecha, hora, tasa, cliente, productos con subtotal en USD o Bs, precio de venta editable y cálculo del costo unitario en USD. Un producto escrito que no exista se agrega automáticamente al catálogo.
 - Pagos de compras en USD o Bs con tasa de conversión individual.
-- Productos con precio de venta en USD y existencias disponibles.
-- Fiados asociados a clientes, con productos del catálogo o descripciones manuales, cantidades y pagos en USD o Bs.
-- Los fiados de productos del catálogo descuentan existencias. Al editar o eliminar el fiao se restituyen las unidades correspondientes.
+- Productos agregados al registrar compras, con precio de venta en USD y existencias calculadas automáticamente.
+- Fiados asociados a clientes, con productos del catálogo, cantidades y pagos en USD o Bs.
+- Las existencias son la suma de las cantidades compradas menos las cantidades fiadas. Al editar o eliminar compras o fiados, el stock se recalcula desde esos registros.
 - CRUD de clientes por apodo y usuarios con nombre, Gmail y contraseña cifrada.
 - Búsqueda en listados y exportación CSV de compras, fiados o productos.
 
-Las cantidades admiten fracciones. Los totales y saldos se calculan y muestran en dólares; se conserva en cada producto y pago la moneda y la tasa utilizadas. El registro de una compra no modifica automáticamente las existencias: el catálogo se ajusta desde Productos y los fiados vinculados a productos descuentan stock.
+Las cantidades admiten fracciones. Los totales y saldos se calculan y muestran en dólares; se conserva en cada producto y pago la moneda y la tasa utilizadas. Registrar una compra agrega los productos nuevos y actualiza sus precios de venta. No hay alta manual de productos ni ajuste manual del stock: los productos disponibles y sus existencias provienen del historial de compras y fiados.
+
+Al actualizar una base existente, la aplicación renombra `businesses` a `suppliers` y convierte las descripciones antiguas de compras y fiados en referencias a productos. Si una descripción no coincide con un producto, crea uno automáticamente con existencias iniciales en cero.
 
 ## Requisitos
 

@@ -10,6 +10,7 @@ header("Content-Security-Policy: default-src 'self'; img-src 'self' data:; style
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#14251f">
     <title>Bodega — Gestión inteligente</title>
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
