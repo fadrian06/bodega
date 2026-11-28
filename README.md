@@ -1,6 +1,10 @@
-# La bodeguita
+![La bodeguita](readme-title.svg)
 
-Aplicación web en español para administrar proveedores, compras, producción, inventario, fiados, clientes y usuarios. Está hecha con PHP y SQLite, sin bibliotecas PHP de terceros.
+[![PHP 8.4.28+](https://img.shields.io/badge/PHP-8.4.28%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
+[![SQLite](https://img.shields.io/badge/SQLite-database-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![Google Identity Services](https://img.shields.io/badge/Auth-Google%20Identity%20Services-4285F4?logo=google&logoColor=white)](https://developers.google.com/identity/gsi/web)
+
+Aplicación web en español para administrar proveedores, compras, producciones, productos, fiados, clientes y usuarios. Está hecha con PHP y SQLite, sin bibliotecas PHP de terceros.
 
 ## Iniciar en XAMPP
 
@@ -28,11 +32,11 @@ La base de datos se crea automáticamente en `storage/bodega.sqlite`. Apache deb
 
 Las cantidades admiten fracciones. Los costos de producción se conservan en su moneda original y se convierten a USD para calcular el costo unitario; el inventario muestra el costo promedio ponderado de compras y producción como referencia, sin modificar automáticamente el precio de venta. Registrar compras actualiza los precios de venta. No hay ajuste manual del stock: los productos y sus existencias provienen del historial de compras, producción y fiados.
 
-Al actualizar una base existente, la aplicación migra los identificadores personalizados de compras y las referencias de proveedores, productos y clientes conservando los movimientos y pagos. El esquema actual usa `purchases.supplier_rif`, `purchases.date`, `purchases.time`, `purchase_items.product_name`, `fiados.client_nickname`, `fiados.date`, `fiado_items.product_name`, `fiado_items.product_price_usd` y `productions.product_name`, `date` y `cost`. También elimina `fiados.note`, `fiados.created_at`, `productions.note` y `productions.created_at`; las notas antiguas se descartan. La aplicación además renombra `businesses` a `suppliers`, hace `users.email` la clave primaria, elimina columnas obsoletas de productos y usuarios, limpia los logos y convierte descripciones antiguas en referencias a productos. Finalmente, `clients.nickname`, `products.name` y `suppliers.rif` son claves primarias naturales; si la base contiene valores vacíos o duplicados (ignorando mayúsculas/minúsculas), la migración se detiene para evitar asociaciones incorrectas.
+La aplicación utiliza el esquema SQL vigente y ya no ejecuta migraciones históricas al iniciar. La base `storage/bodega.sqlite` debe tener las tablas actuales, incluidas `purchases.supplier_rif`, `purchases.date`, `purchases.time`, `purchase_items.product_name`, `fiados.client_nickname`, `fiados.date`, `fiado_items.product_name`, `fiado_items.product_price_usd` y `productions.product_name`, `date` y `cost`. Cuando se requiera un cambio futuro del esquema, se añadirá la migración correspondiente para conservar los datos existentes.
 
 ## Requisitos
 
-- PHP 8.1 o superior.
+- PHP 8.4.28 o superior.
 - Extensiones `pdo_sqlite`, `mbstring`, `fileinfo` y sesiones de PHP.
 - Apache con permiso de escritura en `storage` y `AllowOverride` habilitado para respetar la regla de acceso de `.htaccess`.
 

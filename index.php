@@ -1,6 +1,12 @@
 <?php
 declare(strict_types=1);
 
+if (PHP_VERSION_ID < 80428) {
+    http_response_code(503);
+    header('Content-Type: text/html; charset=utf-8');
+    exit('La Bodeguita requiere PHP 8.4.28 o superior. Versión detectada: ' . htmlspecialchars(PHP_VERSION, ENT_QUOTES, 'UTF-8'));
+}
+
 header('X-Content-Type-Options: nosniff');
 header('X-Frame-Options: DENY');
 header('Referrer-Policy: same-origin');
