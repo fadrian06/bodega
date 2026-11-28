@@ -209,7 +209,8 @@
     }
 
     function renderFatal(message) {
-        root.innerHTML = `<section class="fatal-screen"><div class="fatal-icon">${icon('alert', 28)}</div><h1>No pudimos iniciar la aplicación</h1><p>${escapeHtml(message)}</p><p class="muted">Verifica que PHP tenga habilitado PDO SQLite y que Apache permita escribir en <code>bodega/storage</code>.</p><button class="button button-primary" data-action="reload">Intentar de nuevo</button></section>`;
+        const offline = !navigator.onLine;
+        root.innerHTML = `<section class="fatal-screen"><div class="fatal-icon">${icon('alert', 28)}</div><h1>${offline ? 'Estás sin conexión' : 'No pudimos iniciar la aplicación'}</h1><p>${offline ? 'La interfaz está disponible, pero necesitas internet para consultar o guardar datos.' : escapeHtml(message)}</p><p class="muted">${offline ? 'La aplicación no guarda datos privados en este dispositivo. Reconéctate e inténtalo de nuevo.' : 'Verifica que PHP tenga habilitado PDO SQLite y que Apache permita escribir en <code>bodega/storage</code>.'}</p><button class="button button-primary" data-action="reload">Intentar de nuevo</button></section>`;
     }
 
     function renderAuth(mode) {
@@ -995,6 +996,24 @@
         if (event.key === 'Escape') closeModal();
     });
 
+    function updateConnectionStatus() {
+        const status = document.querySelector('#connection-status');
+        if (status) status.hidden = navigator.onLine;
+    }
+
+    function registerServiceWorker() {
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+        }
+    }
+
+    window.addEventListener('offline', updateConnectionStatus);
+    window.addEventListener('online', () => {
+        updateConnectionStatus();
+        if (root.querySelector('.fatal-screen')) boot();
+    });
     window.addEventListener('popstate', boot);
+    updateConnectionStatus();
+    registerServiceWorker();
     boot();
 })();

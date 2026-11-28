@@ -19,11 +19,13 @@ header("Content-Security-Policy: default-src 'self'; img-src 'self' data: https:
     <meta name="color-scheme" content="light dark">
     <meta name="theme-color" content="#14251f">
     <title>Bodega — Gestión inteligente</title>
+    <link rel="manifest" href="manifest.webmanifest">
     <link rel="icon" type="image/svg+xml" href="favicon.svg">
     <link rel="stylesheet" href="assets/css/app.css?v=<?= filemtime(__DIR__ . '/assets/css/app.css') ?>">
     <script src="assets/js/app.js?v=<?= filemtime(__DIR__ . '/assets/js/app.js') ?>" defer></script>
 </head>
 <body>
+    <div id="connection-status" class="connection-status" role="status" hidden>Sin conexión. La interfaz está disponible, pero necesitas internet para consultar o guardar datos.</div>
     <div id="app" aria-live="polite"></div>
 </body>
 </html>

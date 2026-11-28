@@ -17,6 +17,10 @@ Aplicación web en español para administrar proveedores, compras, producciones,
 
 La base de datos se crea automáticamente en `storage/bodega.sqlite`. Apache debe poder escribir dentro de `storage`; esa carpeta está protegida con `.htaccess` para impedir que el navegador descargue la base de datos. El servidor necesita conexión HTTPS saliente a Google para verificar cada credencial.
 
+## PWA y uso sin conexión
+
+La aplicación se puede instalar desde el menú del navegador cuando se sirve por HTTPS (o desde `localhost`). Después de abrirla al menos una vez con conexión, el service worker conserva únicamente la interfaz y sus recursos estáticos para volver a abrirla sin internet. Compras, productos, pagos, inicio de sesión y el resto de los datos siguen requiriendo conexión con el servidor; por seguridad, la API y sus respuestas no se guardan en la caché del dispositivo.
+
 ## Despliegue por FTPS
 
 El workflow `.github/workflows/deploy.yml` despliega automáticamente cada push a `main` y también se puede iniciar manualmente desde la pestaña **Actions** de GitHub. En **Settings → Secrets and variables → Actions**, crea estos secretos:
