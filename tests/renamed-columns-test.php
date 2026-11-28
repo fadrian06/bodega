@@ -14,14 +14,14 @@ register_shutdown_function(static function (): void {
     try {
         $pdo = db();
         $expectedColumns = [
-            'purchases' => ['purchases_supplier_rif', 'date', 'time'],
+            'purchases' => ['supplier_rif', 'date', 'time'],
             'purchase_items' => ['product_name'],
             'fiados' => ['client_nickname', 'date'],
             'fiado_items' => ['product_name', 'product_price_usd'],
             'productions' => ['product_name', 'date', 'cost'],
         ];
         $removedColumns = [
-            'purchases' => ['supplier_id', 'purchase_date', 'purchase_time'],
+            'purchases' => ['supplier_id', 'purchases_supplier_rif', 'purchase_date', 'purchase_time'],
             'purchase_items' => ['product_id'],
             'fiados' => ['client_id', 'fiado_date', 'note', 'created_at'],
             'fiado_items' => ['product_id', 'unit_price_usd'],
@@ -49,7 +49,7 @@ register_shutdown_function(static function (): void {
             CREATE TABLE products (name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL, price_usd REAL NOT NULL DEFAULT 0);
             CREATE TABLE purchases (
                 id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-                supplier_id TEXT NOT NULL REFERENCES suppliers(rif) ON UPDATE CASCADE ON DELETE RESTRICT,
+                purchases_supplier_rif TEXT NOT NULL REFERENCES suppliers(rif) ON UPDATE CASCADE ON DELETE RESTRICT,
                 purchase_date TEXT NOT NULL,
                 purchase_time TEXT NOT NULL,
                 exchange_rate REAL NOT NULL,
@@ -108,7 +108,7 @@ register_shutdown_function(static function (): void {
             INSERT INTO suppliers(rif, name) VALUES ('J-12345678-9', 'Proveedor de prueba');
             INSERT INTO clients(nickname) VALUES ('Cliente de prueba');
             INSERT INTO products(name, price_usd) VALUES ('Queso', 2.5);
-            INSERT INTO purchases(id, supplier_id, purchase_date, purchase_time, exchange_rate, customer_name, vat_usd)
+            INSERT INTO purchases(id, purchases_supplier_rif, purchase_date, purchase_time, exchange_rate, customer_name, vat_usd)
             VALUES ('COMPRA-PRUEBA', 'J-12345678-9', '2026-11-27', '10:30', 50, 'Usuario', 1);
             INSERT INTO purchase_items(id, purchase_id, product_id, quantity, subtotal, currency)
             VALUES (11, 'COMPRA-PRUEBA', 'Queso', 3, 7.5, 'USD');
@@ -130,7 +130,7 @@ register_shutdown_function(static function (): void {
         $fiado = $legacy->query('SELECT * FROM fiados WHERE id = 13')->fetch();
         $fiadoItem = $legacy->query('SELECT * FROM fiado_items WHERE id = 14')->fetch();
         $production = $legacy->query('SELECT * FROM productions WHERE id = 16')->fetch();
-        if ($purchase['purchases_supplier_rif'] !== 'J-12345678-9' || $purchase['date'] !== '2026-11-27' || $purchase['time'] !== '10:30'
+        if ($purchase['supplier_rif'] !== 'J-12345678-9' || $purchase['date'] !== '2026-11-27' || $purchase['time'] !== '10:30'
             || $purchaseItem['product_name'] !== 'Queso' || (float)$purchaseItem['subtotal'] !== 7.5
             || $fiado['client_nickname'] !== 'Cliente de prueba' || $fiado['date'] !== '2026-11-26'
             || $fiadoItem['product_name'] !== 'Queso' || (float)$fiadoItem['product_price_usd'] !== 3.25
@@ -144,7 +144,7 @@ register_shutdown_function(static function (): void {
         $legacy->exec("UPDATE suppliers SET rif = 'J-87654321-0' WHERE rif = 'J-12345678-9'");
         $legacy->exec("UPDATE clients SET nickname = 'Cliente actualizado' WHERE nickname = 'Cliente de prueba'");
         $legacy->exec("UPDATE products SET name = 'Queso fresco' WHERE name = 'Queso'");
-        if ((string)$legacy->query('SELECT purchases_supplier_rif FROM purchases')->fetchColumn() !== 'J-87654321-0'
+        if ((string)$legacy->query('SELECT supplier_rif FROM purchases')->fetchColumn() !== 'J-87654321-0'
             || (string)$legacy->query('SELECT client_nickname FROM fiados')->fetchColumn() !== 'Cliente actualizado'
             || (string)$legacy->query('SELECT product_name FROM purchase_items')->fetchColumn() !== 'Queso fresco'
             || (string)$legacy->query('SELECT product_name FROM fiado_items')->fetchColumn() !== 'Queso fresco'

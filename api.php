@@ -66,7 +66,7 @@ function db(): PDO
         );
         CREATE TABLE IF NOT EXISTS purchases (
             id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-            purchases_supplier_rif TEXT NOT NULL REFERENCES suppliers(rif) ON UPDATE CASCADE ON DELETE RESTRICT,
+            supplier_rif TEXT NOT NULL REFERENCES suppliers(rif) ON UPDATE CASCADE ON DELETE RESTRICT,
             date TEXT NOT NULL,
             time TEXT NOT NULL,
             exchange_rate REAL NOT NULL,
@@ -333,7 +333,7 @@ function migrateSupplierLogos(PDO $pdo): void
 function migrateNaturalPrimaryKeys(PDO $pdo): void
 {
     $schemas = [
-        'suppliers' => ['rif', ['purchases' => [['supplier_id', 'purchases_supplier_rif'], 'rif']]],
+        'suppliers' => ['rif', ['purchases' => [['supplier_id', 'purchases_supplier_rif', 'supplier_rif'], 'rif']]],
         'clients' => ['nickname', ['fiados' => [['client_id', 'client_nickname'], 'nickname']]],
         'products' => ['name', [
             'purchase_items' => [['product_id', 'product_name'], 'name'],
@@ -522,7 +522,7 @@ function migrateNaturalPrimaryKeys(PDO $pdo): void
 function migrateRenamedColumns(PDO $pdo): void
 {
     $renames = [
-        'purchases' => ['supplier_id' => 'purchases_supplier_rif', 'purchase_date' => 'date', 'purchase_time' => 'time'],
+        'purchases' => ['supplier_id' => 'supplier_rif', 'purchases_supplier_rif' => 'supplier_rif', 'purchase_date' => 'date', 'purchase_time' => 'time'],
         'purchase_items' => ['product_id' => 'product_name'],
         'fiados' => ['client_id' => 'client_nickname', 'fiado_date' => 'date'],
         'fiado_items' => ['product_id' => 'product_name', 'unit_price_usd' => 'product_price_usd'],
@@ -821,7 +821,7 @@ function migratePurchasesSchema(PDO $pdo): void
     $purchasePaymentsColumns = tableColumns($pdo, 'purchase_payments');
     $needsMigration = isset($purchaseColumns['code']) || isset($purchaseColumns['business_id'])
         || isset($purchaseColumns['created_at']) || ($purchaseColumns['id']['type'] ?? '') !== 'TEXT'
-        || (!isset($purchaseColumns['supplier_id']) && !isset($purchaseColumns['purchases_supplier_rif']))
+        || (!isset($purchaseColumns['supplier_id']) && !isset($purchaseColumns['purchases_supplier_rif']) && !isset($purchaseColumns['supplier_rif']))
         || ($purchaseItemsColumns['purchase_id']['type'] ?? '') !== 'TEXT'
         || ($purchasePaymentsColumns['purchase_id']['type'] ?? '') !== 'TEXT';
     if (!$needsMigration) {
@@ -830,7 +830,8 @@ function migratePurchasesSchema(PDO $pdo): void
 
     $purchaseIdColumn = isset($purchaseColumns['code']) ? 'code' : 'id';
     $supplierIdColumn = isset($purchaseColumns['supplier_id']) ? 'supplier_id'
-        : (isset($purchaseColumns['purchases_supplier_rif']) ? 'purchases_supplier_rif' : 'business_id');
+        : (isset($purchaseColumns['purchases_supplier_rif']) ? 'purchases_supplier_rif'
+            : (isset($purchaseColumns['supplier_rif']) ? 'supplier_rif' : 'business_id'));
     $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
     if ($foreignKeysEnabled) {
         $pdo->exec('PRAGMA foreign_keys = OFF');
@@ -1028,9 +1029,9 @@ function dashboardData(PDO $pdo): array
     $users = $pdo->query('SELECT email FROM users ORDER BY email')->fetchAll();
 
     $purchases = $pdo->query(<<<'SQL'
-        SELECT p.id, p.purchases_supplier_rif AS supplier_id, s.name AS supplier_name, p.date AS purchase_date,
+        SELECT p.id, p.supplier_rif AS supplier_id, s.name AS supplier_name, p.date AS purchase_date,
                p.time AS purchase_time, p.exchange_rate, p.customer_name, p.vat_usd
-        FROM purchases p JOIN suppliers s ON s.rif = p.purchases_supplier_rif
+        FROM purchases p JOIN suppliers s ON s.rif = p.supplier_rif
         ORDER BY p.date DESC, p.time DESC, p.rowid DESC
         SQL)->fetchAll();
     $purchaseIndex = [];
@@ -1310,7 +1311,7 @@ function savePurchase(PDO $pdo, array $data): string
             if ($id === '') {
                 $id = $originalId;
             }
-            $stmt = $pdo->prepare('UPDATE purchases SET id = ?, purchases_supplier_rif = ?, date = ?, time = ?, exchange_rate = ?, customer_name = ?, vat_usd = ? WHERE id = ?');
+            $stmt = $pdo->prepare('UPDATE purchases SET id = ?, supplier_rif = ?, date = ?, time = ?, exchange_rate = ?, customer_name = ?, vat_usd = ? WHERE id = ?');
             $stmt->execute([$id, $supplierRif, $date, $time, $rate, $customer, $vatUsd, $originalId]);
             if ($stmt->rowCount() === 0) {
                 $exists = $pdo->prepare('SELECT id FROM purchases WHERE id = ?');
@@ -1328,7 +1329,7 @@ function savePurchase(PDO $pdo, array $data): string
         } else {
             $needsGeneratedId = $id === '';
             $temporaryId = $needsGeneratedId ? 'PENDING-' . bin2hex(random_bytes(16)) : $id;
-            $stmt = $pdo->prepare('INSERT INTO purchases(id, purchases_supplier_rif, date, time, exchange_rate, customer_name, vat_usd) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            $stmt = $pdo->prepare('INSERT INTO purchases(id, supplier_rif, date, time, exchange_rate, customer_name, vat_usd) VALUES (?, ?, ?, ?, ?, ?, ?)');
             $stmt->execute([$temporaryId, $supplierRif, $date, $time, $rate, $customer, $vatUsd]);
             $sequence = (int)$pdo->lastInsertId();
             $id = $temporaryId;

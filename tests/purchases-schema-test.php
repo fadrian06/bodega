@@ -16,8 +16,9 @@ register_shutdown_function(static function (): void {
         $purchaseColumns = tableColumns($pdo, 'purchases');
         $purchaseItemColumns = tableColumns($pdo, 'purchase_items');
         $purchasePaymentColumns = tableColumns($pdo, 'purchase_payments');
-        if (($purchaseColumns['id']['type'] ?? '') !== 'TEXT' || !isset($purchaseColumns['purchases_supplier_rif'])
-            || ($purchaseColumns['purchases_supplier_rif']['type'] ?? '') !== 'TEXT'
+        if (($purchaseColumns['id']['type'] ?? '') !== 'TEXT' || !isset($purchaseColumns['supplier_rif'])
+            || ($purchaseColumns['supplier_rif']['type'] ?? '') !== 'TEXT'
+            || isset($purchaseColumns['purchases_supplier_rif'])
             || !isset($purchaseColumns['date']) || !isset($purchaseColumns['time'])
             || isset($purchaseColumns['supplier_id']) || isset($purchaseColumns['purchase_date']) || isset($purchaseColumns['purchase_time'])
             || isset($purchaseColumns['code']) || isset($purchaseColumns['business_id']) || isset($purchaseColumns['created_at'])
@@ -73,12 +74,14 @@ register_shutdown_function(static function (): void {
 
         migratePurchasesSchema($existingDatabase);
         migrateGeneratedPurchaseCodes($existingDatabase);
-        $legacyPurchase = $existingDatabase->query('SELECT id, supplier_id, purchase_date, vat_usd FROM purchases')->fetch();
+        migrateRenamedColumns($existingDatabase);
+        $legacyPurchase = $existingDatabase->query('SELECT id, supplier_rif, date, vat_usd FROM purchases')->fetch();
         $migratedColumns = tableColumns($existingDatabase, 'purchases');
-        if (($legacyPurchase['id'] ?? '') !== 'LEGACY-23' || (int)($legacyPurchase['supplier_id'] ?? 0) !== 17
-            || ($legacyPurchase['purchase_date'] ?? '') !== '2026-11-27' || (float)($legacyPurchase['vat_usd'] ?? 0) !== 1.0
+        if (($legacyPurchase['id'] ?? '') !== 'LEGACY-23' || (int)($legacyPurchase['supplier_rif'] ?? 0) !== 17
+            || ($legacyPurchase['date'] ?? '') !== '2026-11-27' || (float)($legacyPurchase['vat_usd'] ?? 0) !== 1.0
             || (string)$existingDatabase->query('SELECT id FROM purchases WHERE rowid = 24')->fetchColumn() !== '000024'
             || isset($migratedColumns['code']) || isset($migratedColumns['business_id']) || isset($migratedColumns['created_at'])
+            || isset($migratedColumns['supplier_id']) || isset($migratedColumns['purchases_supplier_rif'])
             || (string)$existingDatabase->query('SELECT purchase_id FROM purchase_items WHERE id = 29')->fetchColumn() !== 'LEGACY-23'
             || (string)$existingDatabase->query('SELECT purchase_id FROM purchase_payments WHERE id = 31')->fetchColumn() !== 'LEGACY-23') {
             throw new RuntimeException('La migración debe conservar los datos de compras, artículos y pagos.');
