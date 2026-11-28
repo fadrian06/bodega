@@ -1,5 +1,5 @@
 :root {
-    color-scheme: light;
+    color-scheme: light dark;
     --ink: #1c2925;
     --ink-soft: #63716b;
     --muted: #8c9992;
@@ -496,4 +496,124 @@ tbody tr:hover { background: #fcfdfb; }
 
 @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        color-scheme: dark;
+        --ink: #e5ece7;
+        --ink-soft: #b6c2ba;
+        --muted: #91a096;
+        --canvas: #111814;
+        --paper: #1b241e;
+        --line: #303c34;
+        --line-strong: #415047;
+        --green: #397950;
+        --green-dark: #326b45;
+        --green-soft: #24372b;
+        --sidebar: #101a15;
+        --sidebar-quiet: #a0b2a7;
+        --shadow: 0 16px 48px rgba(0, 0, 0, .35);
+    }
+
+    body, .auth-layout { background: var(--canvas); color: var(--ink); }
+    .topbar { border-bottom-color: #29352d; background: rgba(17, 24, 20, .92); }
+    .breadcrumb strong { color: #dce6df; }
+    .today-pill, .topbar-icon, .mobile-menu, .button-quiet, .button-outline,
+    .mini-panel > button, .table-search, .modal-close { border-color: var(--line); color: #b8c5bc; background: var(--paper); }
+    .topbar-icon:hover { border-color: #5a3b39; background: #302321; }
+    .button-quiet:hover, .button-outline:hover { background: #253129; }
+    .button-outline { color: #9bd0a9; border-color: #3b5944; }
+    .welcome-row p, .collection-heading p, .panel-heading p, .table-toolbar p,
+    .stat-label, .activity-copy small, .activity-date, .activity-amount small,
+    .quick-action small, .summary-intro small, .summary-count, .entity-primary small,
+    .under-cell, .email-cell, .date-cell, .field-hint, .section-divider > small,
+    .detail-meta span, .payments-list .payment-copy small, .no-payments,
+    .app-footer, .loading-screen p, .fatal-screen > p, .fatal-screen .muted,
+    .auth-subtitle, .auth-note { color: #9aa99f; }
+    .eyebrow, .heading-kicker, .section-divider > span { color: #a9b8ad; }
+
+    .stat-card, .panel, .activity-row, .mini-panel, .table-panel, .modal-card,
+    .toast { border-color: var(--line); background: var(--paper); }
+    .activity-row { border-top-color: #303b33; }
+    .activity-row:hover, tbody tr:hover { background: #222d25; }
+    .quick-action { border-top-color: #303b33; }
+    .mini-panel > button { border-color: #364139; }
+    .mini-panel > button:hover { background: #26342a; }
+    .collection-summary { border-color: #344139; background: linear-gradient(110deg, #202e24, #1a231d 70%); }
+    .summary-icon, .empty-icon, .upload-symbol { color: #9acba3; background: #293d2d; }
+    .summary-dot, .preview-live i { box-shadow: 0 0 0 3px #293d2d; }
+    .stat-mint, .activity-purchase, .quick-icon-green, .mint-icon { color: #a7d2ad; background: #293d2d; }
+    .stat-peach, .activity-fiado, .quick-icon-orange, .peach-icon { color: #dfb58e; background: #3a3025; }
+    .stat-blue, .quick-icon-blue, .blue-icon { color: #aec4df; background: #293542; }
+    .stat-lilac { color: #c7b6df; background: #362d40; }
+    .quick-note { color: #b1c9b2; background: #243328; }
+
+    .table-search { color: #9aa99f; }
+    .table-search input { color: #e1e9e3; }
+    thead { color: #a2b0a7; background: #202a23; }
+    td { border-top-color: #303b33; color: #bdc9c1; }
+    .entity-primary strong, .balance-cell, .price-cell, .stock-number { color: #dce6df; }
+    .business-logo { border-color: #38443b; }
+    .business-logo-fallback, .avatar-tone-0 { color: #abd5ae; background: #2a3d2c; }
+    .avatar-tone-1 { color: #dec18d; background: #3a3224; }
+    .avatar-tone-2 { color: #a9bdd9; background: #293342; }
+    .avatar-tone-3 { color: #d1afd0; background: #392d39; }
+    .mono-text, .count-chip { color: #aab8ae; }
+    .count-chip { background: #29342c; }
+    .product-table-icon { color: #a8c0db; background: #293542; }
+    .stock-ok, .status-active, .status-paid { color: #a2d0aa; background: #26392b; }
+    .stock-low, .status-pending, .status-partial { color: #e1bd8e; background: #3a3023; }
+    .stock-empty { color: #e2a29c; background: #3b2928; }
+    .code-button, .text-link, .add-row-button { color: #94cba1; }
+    .text-link:hover { color: #b5dfbd; }
+    .row-action:hover { color: #a0d4aa; border-color: #3b5944; background: #26352a; }
+    .row-action-delete:hover, .remove-row:hover { color: #e39b94; border-color: #553937; background: #382625; }
+    .empty-state p { color: #9aa99f; }
+
+    .modal-backdrop { background: rgba(0, 0, 0, .66); }
+    .modal-card { border-color: #3a463d; }
+    .modal-header, .modal-footer { border-color: #303b33; }
+    .modal-header .eyebrow { color: #a4b4a8; }
+    .modal-header p, .modal-close { color: #aab8ae; }
+    .modal-close:hover { color: #e5a19a; background: #382625; }
+    .field > span:first-child, .form-stack .field > span:first-child { color: #c3cec6; }
+    .field > span:first-child i { color: #9aa99f; }
+    .field input, .field select, .compound-field { border-color: #3b483f; color: #e0e8e2; background: #151d18; color-scheme: dark; }
+    .field input::placeholder { color: #829087; }
+    .field input:focus, .field select:focus, .compound-field:focus-within { border-color: #6ea87d; }
+    .upload-box { border-color: #46564a; background: #1a241d; }
+    .upload-box:hover { background: #222f25; }
+    .upload-box strong, .check-field { color: #bdc9c1; }
+    .upload-box small { color: #9aa99f; }
+    .info-callout { border-color: #354839; color: #b1c3b4; background: #202d23; }
+    .section-divider { border-bottom-color: #303b33; }
+    .repeat-row { border-color: #354139; background: #171f1a; }
+    .compound-field select { border-left-color: #3a473e !important; }
+    .unit-cost-preview, .stock-hint { color: #9aa99f; }
+    .unit-cost-preview strong { color: #a7d0a6; }
+    .add-row-button:hover { color: #b5dfbd; }
+    .form-total { color: #bac8bb; background: #253429; }
+    .form-total strong { color: #b2d8b2; }
+    .payment-balance { border-color: #483c2c; background: #2c261d; }
+    .payment-balance span { color: #c0ae94; }
+    .payment-balance strong, .balance-open-text { color: #e0b78a; }
+    .detail-meta { background: #202a23; }
+    .detail-meta strong, .balance-summary strong, .payment-copy strong { color: #d9e3dc; }
+    .balance-summary { border-color: #354139; background: #171f1a; }
+    .payments-list .payment-row { border-bottom-color: #303b33; }
+    .payment-dot { color: #a2d0aa; background: #26392b; }
+    .payment-usd, .balance-paid-text { color: #a2d0aa !important; }
+
+    .toast { border-color: #3a5040; color: #b4d7b8; box-shadow: 0 10px 30px rgba(0,0,0,.35); }
+    .toast-error { color: #e3a19b; border-color: #553937; }
+    .spinner { border-color: #35483a; border-top-color: #88c397; }
+    .fatal-icon { color: #e2a587; background: #3a2d24; }
+    .fatal-screen code { background: #27322a; }
+
+    .auth-layout { background: #151d18; }
+    .auth-main { color: #e5ece7; }
+    .auth-form-wrap > .eyebrow { color: #9abc9a; }
+    .form-error { color: #e39b94; }
+    .auth-note svg { color: #9ac2a0; }
 }
