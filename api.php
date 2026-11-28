@@ -42,19 +42,19 @@ function respond(array $data, int $status = 200): never
     exit;
 }
 
-function db(): PDO
+function localConfig(?string $configPath = null): array
 {
-    static $pdo;
-    if ($pdo instanceof PDO) {
-        return $pdo;
+    $configPath ??= __DIR__ . '/storage/config.local.php';
+    if (!is_file($configPath)) {
+        return [];
     }
 
-    $databasePath = getenv('BODEGA_DB_PATH') ?: __DIR__ . '/storage/bodega.sqlite';
-    $pdo = new PDO('sqlite:' . $databasePath, null, null, [
-        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
-        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-        PDO::ATTR_EMULATE_PREPARES => false,
-    ]);
+    $config = require $configPath;
+    return is_array($config) ? $config : [];
+}
+
+function initializeSqliteSchema(PDO $pdo): void
+{
     $pdo->exec('PRAGMA foreign_keys = ON');
     $pdo->exec('PRAGMA journal_mode = WAL');
     $pdo->exec(<<<'SQL'
@@ -131,19 +131,191 @@ function db(): PDO
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_fiados_date ON fiados(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_date ON productions(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_product ON productions(product_name)');
+}
+
+function initializeMysqlSchema(PDO $pdo): void
+{
+    $tables = [
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS users (
+                email VARCHAR(180) NOT NULL,
+                PRIMARY KEY (email)
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS suppliers (
+                rif VARCHAR(40) NOT NULL,
+                name VARCHAR(180) NOT NULL,
+                PRIMARY KEY (rif)
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS clients (
+                nickname VARCHAR(80) NOT NULL,
+                PRIMARY KEY (nickname)
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS products (
+                name VARCHAR(180) NOT NULL,
+                price_usd DOUBLE NOT NULL DEFAULT 0,
+                PRIMARY KEY (name)
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS purchases (
+                id VARCHAR(60) NOT NULL,
+                supplier_rif VARCHAR(40) NOT NULL,
+                date DATE NOT NULL,
+                time VARCHAR(5) NOT NULL,
+                exchange_rate DOUBLE NOT NULL,
+                customer_name VARCHAR(180) NOT NULL,
+                vat_usd DOUBLE NOT NULL DEFAULT 0,
+                PRIMARY KEY (id),
+                KEY idx_purchases_date (date),
+                CONSTRAINT fk_purchases_supplier FOREIGN KEY (supplier_rif) REFERENCES suppliers(rif) ON UPDATE CASCADE ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS purchase_items (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                purchase_id VARCHAR(60) NOT NULL,
+                product_name VARCHAR(180) NOT NULL,
+                quantity DOUBLE NOT NULL,
+                subtotal DOUBLE NOT NULL,
+                currency VARCHAR(3) NOT NULL,
+                PRIMARY KEY (id),
+                KEY idx_purchase_items_purchase (purchase_id),
+                CONSTRAINT fk_purchase_items_purchase FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON UPDATE CASCADE ON DELETE CASCADE,
+                CONSTRAINT fk_purchase_items_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS purchase_payments (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                purchase_id VARCHAR(60) NOT NULL,
+                amount DOUBLE NOT NULL,
+                currency VARCHAR(3) NOT NULL,
+                exchange_rate DOUBLE NOT NULL,
+                paid_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                KEY idx_purchase_payments_purchase (purchase_id),
+                CONSTRAINT fk_purchase_payments_purchase FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON UPDATE CASCADE ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS fiados (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                client_nickname VARCHAR(80) NOT NULL,
+                date DATE NOT NULL,
+                PRIMARY KEY (id),
+                KEY idx_fiados_date (date),
+                CONSTRAINT fk_fiados_client FOREIGN KEY (client_nickname) REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS fiado_items (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                fiado_id BIGINT UNSIGNED NOT NULL,
+                product_name VARCHAR(180) NOT NULL,
+                quantity DOUBLE NOT NULL,
+                product_price_usd DOUBLE NOT NULL,
+                PRIMARY KEY (id),
+                KEY idx_fiado_items_fiado (fiado_id),
+                CONSTRAINT fk_fiado_items_fiado FOREIGN KEY (fiado_id) REFERENCES fiados(id) ON DELETE CASCADE,
+                CONSTRAINT fk_fiado_items_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS fiado_payments (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                fiado_id BIGINT UNSIGNED NOT NULL,
+                amount DOUBLE NOT NULL,
+                currency VARCHAR(3) NOT NULL,
+                exchange_rate DOUBLE NOT NULL,
+                paid_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+                PRIMARY KEY (id),
+                KEY idx_fiado_payments_fiado (fiado_id),
+                CONSTRAINT fk_fiado_payments_fiado FOREIGN KEY (fiado_id) REFERENCES fiados(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS productions (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                product_name VARCHAR(180) NOT NULL,
+                date DATE NOT NULL,
+                quantity DOUBLE NOT NULL,
+                cost DOUBLE NOT NULL,
+                currency VARCHAR(3) NOT NULL,
+                exchange_rate DOUBLE NOT NULL DEFAULT 0,
+                PRIMARY KEY (id),
+                KEY idx_productions_date (date),
+                KEY idx_productions_product (product_name),
+                CONSTRAINT fk_productions_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+    ];
+
+    foreach ($tables as $table) {
+        $pdo->exec($table);
+    }
+}
+
+function db(): PDO
+{
+    static $pdo;
+    if ($pdo instanceof PDO) {
+        return $pdo;
+    }
+
+    $config = localConfig();
+    $database = is_array($config['database'] ?? null) ? $config['database'] : [];
+    $dsn = trim((string)(getenv('BODEGA_DB_DSN') ?: ($database['dsn'] ?? '')));
+    $configuredDriver = trim((string)(getenv('BODEGA_DB_DRIVER') ?: ($database['driver'] ?? '')));
+    $driver = strtolower($configuredDriver !== '' ? $configuredDriver : ($dsn !== '' ? (string)strstr($dsn, ':', true) : 'sqlite'));
+
+    if ($driver === 'mysql') {
+        if ($dsn === '') {
+            $host = trim((string)(getenv('BODEGA_DB_HOST') ?: ($database['host'] ?? '')));
+            $name = trim((string)(getenv('BODEGA_DB_NAME') ?: ($database['name'] ?? '')));
+            $port = (int)(getenv('BODEGA_DB_PORT') ?: ($database['port'] ?? 3306));
+            $charset = trim((string)($database['charset'] ?? 'utf8mb4'));
+            if ($host === '' || $name === '' || $port < 1 || !preg_match('/\A[a-zA-Z0-9_]+\z/', $charset)) {
+                throw new RuntimeException('La configuración de conexión MySQL está incompleta.');
+            }
+            $dsn = "mysql:host={$host};port={$port};dbname={$name};charset={$charset}";
+        }
+        $username = (string)(getenv('BODEGA_DB_USER') ?: ($database['username'] ?? ''));
+        $password = (string)(getenv('BODEGA_DB_PASSWORD') ?: ($database['password'] ?? ''));
+    } elseif ($driver === 'sqlite') {
+        $databasePath = getenv('BODEGA_DB_PATH') ?: ($database['path'] ?? __DIR__ . '/storage/bodega.sqlite');
+        $dsn = $dsn !== '' ? $dsn : 'sqlite:' . $databasePath;
+        $username = null;
+        $password = null;
+    } else {
+        throw new RuntimeException('El controlador de base de datos configurado no es compatible.');
+    }
+
+    $pdo = new PDO($dsn, $username, $password, [
+        PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+        PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+        PDO::ATTR_EMULATE_PREPARES => false,
+    ]);
+    if ($driver === 'sqlite') {
+        initializeSqliteSchema($pdo);
+    } else {
+        initializeMysqlSchema($pdo);
+    }
 
     return $pdo;
 }
 
 function googleClientId(?string $configPath = null): string
 {
-    $configPath ??= __DIR__ . '/storage/config.local.php';
-    if (is_file($configPath)) {
-        $config = require $configPath;
-        $clientId = is_array($config) ? ($config['google_client_id'] ?? null) : null;
-        if (is_string($clientId) && trim($clientId) !== '') {
-            return trim($clientId);
-        }
+    $config = localConfig($configPath);
+    $clientId = $config['google_client_id'] ?? null;
+    if (is_string($clientId) && trim($clientId) !== '') {
+        return trim($clientId);
     }
 
     return trim((string)(getenv('GOOGLE_CLIENT_ID') ?: ''));
@@ -356,18 +528,6 @@ function dashboardData(PDO $pdo): array
     $suppliers = $pdo->query('SELECT rif AS id, name, rif FROM suppliers ORDER BY name')->fetchAll();
     $clients = $pdo->query('SELECT nickname AS id, nickname FROM clients ORDER BY nickname')->fetchAll();
     $products = $pdo->query(<<<'SQL'
-        WITH purchase_totals AS (
-            SELECT i.product_name, SUM(i.quantity) AS quantity,
-                   SUM(CASE WHEN i.currency = 'BS' THEN i.subtotal / NULLIF(p.exchange_rate, 0) ELSE i.subtotal END) AS cost_usd
-            FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
-            GROUP BY i.product_name
-        ), production_totals AS (
-            SELECT product_name, SUM(quantity) AS quantity,
-                   SUM(CASE WHEN currency = 'BS' THEN cost / NULLIF(exchange_rate, 0) ELSE cost END) AS cost_usd
-            FROM productions GROUP BY product_name
-        ), fiado_totals AS (
-            SELECT product_name, SUM(quantity) AS quantity FROM fiado_items GROUP BY product_name
-        )
         SELECT p.name AS id, p.name, p.price_usd,
                COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) AS stock,
                CASE WHEN COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) > 0
@@ -375,9 +535,20 @@ function dashboardData(PDO $pdo): array
                          (COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0))
                     ELSE 0 END AS average_cost_usd
         FROM products p
-        LEFT JOIN purchase_totals pt ON pt.product_name = p.name
-        LEFT JOIN production_totals prt ON prt.product_name = p.name
-        LEFT JOIN fiado_totals ft ON ft.product_name = p.name
+        LEFT JOIN (
+            SELECT i.product_name, SUM(i.quantity) AS quantity,
+                   SUM(CASE WHEN i.currency = 'BS' THEN i.subtotal / NULLIF(p.exchange_rate, 0) ELSE i.subtotal END) AS cost_usd
+            FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
+            GROUP BY i.product_name
+        ) pt ON pt.product_name = p.name
+        LEFT JOIN (
+            SELECT product_name, SUM(quantity) AS quantity,
+                   SUM(CASE WHEN currency = 'BS' THEN cost / NULLIF(exchange_rate, 0) ELSE cost END) AS cost_usd
+            FROM productions GROUP BY product_name
+        ) prt ON prt.product_name = p.name
+        LEFT JOIN (
+            SELECT product_name, SUM(quantity) AS quantity FROM fiado_items GROUP BY product_name
+        ) ft ON ft.product_name = p.name
         ORDER BY p.name
         SQL)->fetchAll();
     $users = $pdo->query('SELECT email FROM users ORDER BY email')->fetchAll();
@@ -386,7 +557,7 @@ function dashboardData(PDO $pdo): array
         SELECT p.id, p.supplier_rif AS supplier_id, s.name AS supplier_name, p.date AS purchase_date,
                p.time AS purchase_time, p.exchange_rate, p.customer_name, p.vat_usd
         FROM purchases p JOIN suppliers s ON s.rif = p.supplier_rif
-        ORDER BY p.date DESC, p.time DESC, p.rowid DESC
+        ORDER BY p.date DESC, p.time DESC, p.id DESC
         SQL)->fetchAll();
     $purchaseIndex = [];
     foreach ($purchases as $index => &$purchase) {
@@ -659,14 +830,14 @@ function savePurchase(PDO $pdo, array $data): string
             $temporaryId = $needsGeneratedId ? 'PENDING-' . bin2hex(random_bytes(16)) : $id;
             $stmt = $pdo->prepare('INSERT INTO purchases(id, supplier_rif, date, time, exchange_rate, customer_name, vat_usd) VALUES (?, ?, ?, ?, ?, ?, ?)');
             $stmt->execute([$temporaryId, $supplierRif, $date, $time, $rate, $customer, $vatUsd]);
-            $sequence = (int)$pdo->lastInsertId();
+            $sequence = (int)$pdo->query('SELECT COUNT(*) FROM purchases')->fetchColumn();
             $id = $temporaryId;
             if ($needsGeneratedId) {
                 $id = generatedPurchaseCode($pdo, $sequence, $temporaryId);
                 $pdo->prepare('UPDATE purchases SET id = ? WHERE id = ?')->execute([$id, $temporaryId]);
             }
         }
-        $productLookup = $pdo->prepare('SELECT name FROM products WHERE name = ? COLLATE NOCASE');
+        $productLookup = $pdo->prepare('SELECT name FROM products WHERE name = ?');
         $productUpdate = $pdo->prepare('UPDATE products SET price_usd = ? WHERE name = ?');
         $productInsert = $pdo->prepare('INSERT INTO products(name, price_usd) VALUES (?, ?)');
         $insert = $pdo->prepare('INSERT INTO purchase_items(purchase_id, product_name, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?)');
@@ -855,7 +1026,7 @@ function saveProduction(PDO $pdo, array $data): int
             if ($productName === '') {
                 throw new ApiException('Selecciona un producto o escribe el nombre para crearlo.');
             }
-            $existing = $pdo->prepare('SELECT name FROM products WHERE name = ? COLLATE NOCASE');
+            $existing = $pdo->prepare('SELECT name FROM products WHERE name = ?');
             $existing->execute([$productName]);
             $existingName = $existing->fetchColumn();
             if ($existingName === false) {
@@ -1164,9 +1335,10 @@ try {
 } catch (ApiException $error) {
     respond(['error' => $error->getMessage()], $error->status);
 } catch (PDOException $error) {
-    $message = str_contains($error->getMessage(), 'UNIQUE constraint failed')
+    $driverCode = (int)($error->errorInfo[1] ?? 0);
+    $message = str_contains($error->getMessage(), 'UNIQUE constraint failed') || $driverCode === 1062
         ? 'Ya existe un registro con ese nombre, correo o identificador.'
-        : (str_contains($error->getMessage(), 'FOREIGN KEY constraint failed')
+        : (str_contains($error->getMessage(), 'FOREIGN KEY constraint failed') || in_array($driverCode, [1451, 1452], true)
             ? 'No se puede eliminar porque este registro está relacionado con otros datos.'
             : 'No se pudo guardar la información. Verifica los datos e inténtalo de nuevo.');
     error_log('Bodega database error: ' . $error->getMessage());

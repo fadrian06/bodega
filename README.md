@@ -1,11 +1,12 @@
 ![La bodeguita](readme-title.svg)
 
 [![PHP 8.4.28+](https://img.shields.io/badge/PHP-8.4.28%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
-[![SQLite](https://img.shields.io/badge/SQLite-database-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![SQLite](https://img.shields.io/badge/SQLite-local-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
+[![MySQL](https://img.shields.io/badge/MySQL-production-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
 [![Google Identity Services](https://img.shields.io/badge/Auth-Google%20Identity%20Services-4285F4?logo=google&logoColor=white)](https://developers.google.com/identity/gsi/web)
 [![Website](https://img.shields.io/website?url=https%3A%2F%2Ffaslatam.000.pe%2Fbodega%2F)](https://faslatam.000.pe/bodega/)
 
-Aplicación web en español para administrar proveedores, compras, producciones, productos, fiados, clientes y usuarios. Está hecha con PHP y SQLite, sin bibliotecas PHP de terceros.
+Aplicación web en español para administrar proveedores, compras, producciones, productos, fiados, clientes y usuarios. Está hecha con PHP y PDO; usa SQLite localmente y puede usar MySQL en producción.
 
 ## Iniciar en XAMPP
 
@@ -24,7 +25,31 @@ Aplicación web en español para administrar proveedores, compras, producciones,
    Reemplaza el valor de ejemplo por el ID real. El archivo está excluido de Git y del despliegue automático por FTP; en el servidor, súbelo manualmente una sola vez a `storage/config.local.php`. La carpeta `storage` ya está protegida contra acceso web. También se admite la variable de entorno `GOOGLE_CLIENT_ID` como alternativa.
 5. Abre `http://localhost/bodega/` y usa el botón de Google. La primera cuenta Gmail verificada se registra como administradora; luego el administrador debe agregar los demás usuarios antes de que inicien sesión.
 
-La base de datos se crea automáticamente en `storage/bodega.sqlite`. Apache debe poder escribir dentro de `storage`; esa carpeta está protegida con `.htaccess` para impedir que el navegador descargue la base de datos. El servidor necesita conexión HTTPS saliente a Google para verificar cada credencial.
+En XAMPP, la base local se crea automáticamente en `storage/bodega.sqlite`. Apache debe poder escribir dentro de `storage`; esa carpeta está protegida con `.htaccess` para impedir que el navegador descargue la base de datos. El servidor necesita conexión HTTPS saliente a Google para verificar cada credencial.
+
+## MySQL en producción
+
+Crea una base de datos MySQL y un usuario desde el panel de tu hosting, y concédele acceso a esa base. Agrega la configuración `database` al mismo `storage/config.local.php` que contiene `google_client_id`:
+
+```php
+<?php
+return [
+    'google_client_id' => 'TU-ID.apps.googleusercontent.com',
+    'database' => [
+        'driver' => 'mysql',
+        'host' => 'HOST_MYSQL_DEL_HOSTING',
+        'port' => 3306,
+        'name' => 'NOMBRE_DE_LA_BASE',
+        'username' => 'USUARIO_MYSQL',
+        'password' => 'CONTRASENA_MYSQL',
+        'charset' => 'utf8mb4',
+    ],
+];
+```
+
+Reemplaza todos los valores de ejemplo con los datos del panel del hosting. Sube el archivo manualmente por FTP a `storage/config.local.php`; está excluido del repositorio y de los despliegues automáticos. La aplicación creará las tablas faltantes al conectarse y requiere la extensión PHP `pdo_mysql`; SQLite sigue siendo el valor predeterminado cuando no se configura `database`.
+
+**El cambio de motor no copia datos de SQLite a MySQL.** Si ya tienes registros en producción, conserva una copia de `storage/bodega.sqlite` y migra esos datos antes de cambiar la configuración; al apuntar a una base MySQL vacía, la aplicación iniciará allí con datos vacíos.
 
 ## PWA y uso sin conexión
 
@@ -56,12 +81,12 @@ El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye 
 
 Las cantidades admiten fracciones. Los costos de producción se conservan en su moneda original y se convierten a USD para calcular el costo unitario; el inventario muestra el costo promedio ponderado de compras y producción como referencia, sin modificar automáticamente el precio de venta. Registrar compras actualiza los precios de venta. No hay ajuste manual del stock: los productos y sus existencias provienen del historial de compras, producción y fiados.
 
-La aplicación utiliza el esquema SQL vigente y ya no ejecuta migraciones históricas al iniciar. La base `storage/bodega.sqlite` debe tener las tablas actuales, incluidas `purchases.supplier_rif`, `purchases.date`, `purchases.time`, `purchase_items.product_name`, `fiados.client_nickname`, `fiados.date`, `fiado_items.product_name`, `fiado_items.product_price_usd` y `productions.product_name`, `date` y `cost`. Cuando se requiera un cambio futuro del esquema, se añadirá la migración correspondiente para conservar los datos existentes.
+La aplicación crea las tablas que falten con el esquema SQL vigente; no ejecuta migraciones históricas ni importa datos entre motores. El esquema incluye `purchases.supplier_rif`, `purchases.date`, `purchases.time`, `purchase_items.product_name`, `fiados.client_nickname`, `fiados.date`, `fiado_items.product_name`, `fiado_items.product_price_usd` y `productions.product_name`, `date` y `cost`. Cuando se requiera un cambio futuro del esquema, se añadirá la migración correspondiente para conservar los datos existentes.
 
 ## Requisitos
 
 - PHP 8.4.28 o superior.
-- Extensiones `pdo_sqlite`, `mbstring`, `fileinfo` y sesiones de PHP.
+- Extensiones `pdo_sqlite` para desarrollo local y `pdo_mysql` para producción MySQL, además de `mbstring`, `fileinfo` y sesiones de PHP.
 - Apache con permiso de escritura en `storage` y `AllowOverride` habilitado para respetar la regla de acceso de `.htaccess`.
 
-La API verifica en el servidor las credenciales de Google y exige que el correo Gmail esté verificado y coincida con el `GOOGLE_CLIENT_ID` configurado. Las cuentas existentes se vinculan automáticamente al iniciar con el mismo Gmail; los usuarios agregados después deben ser dados de alta primero por un administrador. La sesión usa cookie `HttpOnly` y token CSRF en las operaciones de escritura. Para producción, habilita HTTPS y conserva copias de seguridad de `storage/bodega.sqlite`.
+La API verifica en el servidor las credenciales de Google y exige que el correo Gmail esté verificado y coincida con el `GOOGLE_CLIENT_ID` configurado. Las cuentas existentes se vinculan automáticamente al iniciar con el mismo Gmail; los usuarios agregados después deben ser dados de alta primero por un administrador. La sesión usa cookie `HttpOnly` y token CSRF en las operaciones de escritura. Para producción, habilita HTTPS y conserva copias de seguridad periódicas de la base MySQL configurada.
