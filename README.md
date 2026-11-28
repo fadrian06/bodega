@@ -3,6 +3,7 @@
 [![PHP 8.4.28+](https://img.shields.io/badge/PHP-8.4.28%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
 [![SQLite](https://img.shields.io/badge/SQLite-database-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![Google Identity Services](https://img.shields.io/badge/Auth-Google%20Identity%20Services-4285F4?logo=google&logoColor=white)](https://developers.google.com/identity/gsi/web)
+[![Website](https://img.shields.io/website?url=https%3A%2F%2Ffaslatam.000.pe%2Fbodega%2F)](https://faslatam.000.pe/bodega/)
 
 Aplicación web en español para administrar proveedores, compras, producciones, productos, fiados, clientes y usuarios. Está hecha con PHP y SQLite, sin bibliotecas PHP de terceros.
 
