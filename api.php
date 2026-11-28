@@ -51,54 +51,39 @@ function db(): PDO
     }
     $pdo->exec(<<<'SQL'
         CREATE TABLE IF NOT EXISTS users (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            email TEXT NOT NULL COLLATE NOCASE UNIQUE,
-            password_hash TEXT NOT NULL,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            email TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
         );
         CREATE TABLE IF NOT EXISTS suppliers (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL,
-            rif TEXT NOT NULL,
-            logo_mime TEXT,
-            logo_data BLOB,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            rif TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+            name TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS clients (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            nickname TEXT NOT NULL UNIQUE COLLATE NOCASE,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            nickname TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
         );
         CREATE TABLE IF NOT EXISTS products (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            name TEXT NOT NULL UNIQUE COLLATE NOCASE,
-            price_usd REAL NOT NULL DEFAULT 0,
-            stock REAL NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+            price_usd REAL NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS purchases (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            code TEXT NOT NULL UNIQUE COLLATE NOCASE,
-            business_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
-            purchase_date TEXT NOT NULL,
-            purchase_time TEXT NOT NULL,
+            id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+            purchases_supplier_rif TEXT NOT NULL REFERENCES suppliers(rif) ON UPDATE CASCADE ON DELETE RESTRICT,
+            date TEXT NOT NULL,
+            time TEXT NOT NULL,
             exchange_rate REAL NOT NULL,
             customer_name TEXT NOT NULL,
-            vat_usd REAL NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            vat_usd REAL NOT NULL DEFAULT 0
         );
         CREATE TABLE IF NOT EXISTS purchase_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
-            product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+            purchase_id TEXT NOT NULL REFERENCES purchases(id) ON UPDATE CASCADE ON DELETE CASCADE,
+            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             quantity REAL NOT NULL,
             subtotal REAL NOT NULL,
             currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS'))
         );
         CREATE TABLE IF NOT EXISTS purchase_payments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            purchase_id INTEGER NOT NULL REFERENCES purchases(id) ON DELETE CASCADE,
+            purchase_id TEXT NOT NULL REFERENCES purchases(id) ON UPDATE CASCADE ON DELETE CASCADE,
             amount REAL NOT NULL,
             currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS')),
             exchange_rate REAL NOT NULL,
@@ -106,17 +91,15 @@ function db(): PDO
         );
         CREATE TABLE IF NOT EXISTS fiados (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE RESTRICT,
-            fiado_date TEXT NOT NULL,
-            note TEXT NOT NULL DEFAULT '',
-            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            client_nickname TEXT NOT NULL REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT,
+            date TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS fiado_items (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             fiado_id INTEGER NOT NULL REFERENCES fiados(id) ON DELETE CASCADE,
-            product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             quantity REAL NOT NULL,
-            unit_price_usd REAL NOT NULL
+            product_price_usd REAL NOT NULL
         );
         CREATE TABLE IF NOT EXISTS fiado_payments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -126,12 +109,31 @@ function db(): PDO
             exchange_rate REAL NOT NULL,
             paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
-        CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(purchase_date);
-        CREATE INDEX IF NOT EXISTS idx_fiados_date ON fiados(fiado_date);
+        CREATE TABLE IF NOT EXISTS productions (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+            date TEXT NOT NULL,
+            quantity REAL NOT NULL,
+            cost REAL NOT NULL,
+            currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS')),
+            exchange_rate REAL NOT NULL DEFAULT 0
+        );
         SQL);
+    migrateGoogleUsers($pdo);
+    migrateClientsCreatedAt($pdo);
+    migrateSuppliersCreatedAt($pdo);
+    migrateProductsSchema($pdo);
     migrateProductItemTables($pdo);
+    migratePurchasesSchema($pdo);
     migrateGeneratedPurchaseCodes($pdo);
     migratePurchaseVatColumn($pdo);
+    migrateSupplierLogos($pdo);
+    migrateNaturalPrimaryKeys($pdo);
+    migrateRenamedColumns($pdo);
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_fiados_date ON fiados(date)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_date ON productions(date)');
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_product ON productions(product_name)');
 
     return $pdo;
 }
@@ -150,6 +152,583 @@ function tableColumns(PDO $pdo, string $table): array
         $columns[$column['name']] = $column;
     }
     return $columns;
+}
+
+function migrateGoogleUsers(PDO $pdo): void
+{
+    $columns = tableColumns($pdo, 'users');
+    if (($columns['email']['type'] ?? '') === 'TEXT' && (int)($columns['email']['pk'] ?? 0) === 1
+        && !isset($columns['id']) && !isset($columns['name']) && !isset($columns['google_sub']) && !isset($columns['avatar_url']) && !isset($columns['password_hash'])
+        && !isset($columns['created_at'])) {
+        return;
+    }
+
+    $rows = $pdo->query('SELECT email FROM users')->fetchAll();
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec('CREATE TABLE users_email_new (email TEXT PRIMARY KEY COLLATE NOCASE NOT NULL)');
+        $insert = $pdo->prepare('INSERT INTO users_email_new(email) VALUES (?)');
+        foreach ($rows as $row) {
+            $email = strtolower(trim((string)$row['email']));
+            if (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                throw new RuntimeException('No se pudo migrar un usuario sin un correo válido.');
+            }
+            $insert->execute([$email]);
+        }
+        $pdo->exec('DROP TABLE users');
+        $pdo->exec('ALTER TABLE users_email_new RENAME TO users');
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
+}
+
+function migrateClientsCreatedAt(PDO $pdo): void
+{
+    $columns = tableColumns($pdo, 'clients');
+    if (!isset($columns['created_at'])) {
+        return;
+    }
+
+    if (version_compare((string)$pdo->query('SELECT sqlite_version()')->fetchColumn(), '3.35.0', '>=')) {
+        $pdo->exec('ALTER TABLE clients DROP COLUMN created_at');
+        return;
+    }
+
+    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
+    if ($foreignKeysEnabled) {
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE clients_without_created_at (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                nickname TEXT NOT NULL UNIQUE COLLATE NOCASE
+            )
+            SQL);
+        $pdo->exec('INSERT INTO clients_without_created_at(id, nickname) SELECT id, nickname FROM clients');
+        $pdo->exec('DROP TABLE clients');
+        $pdo->exec('ALTER TABLE clients_without_created_at RENAME TO clients');
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    } finally {
+        if ($foreignKeysEnabled) {
+            $pdo->exec('PRAGMA foreign_keys = ON');
+        }
+    }
+}
+
+function migrateSuppliersCreatedAt(PDO $pdo): void
+{
+    $columns = tableColumns($pdo, 'suppliers');
+    if (!isset($columns['created_at'])) {
+        return;
+    }
+
+    if (version_compare((string)$pdo->query('SELECT sqlite_version()')->fetchColumn(), '3.35.0', '>=')) {
+        $pdo->exec('ALTER TABLE suppliers DROP COLUMN created_at');
+        return;
+    }
+
+    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
+    if ($foreignKeysEnabled) {
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE suppliers_without_created_at (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                rif TEXT NOT NULL
+            )
+            SQL);
+        $pdo->exec('INSERT INTO suppliers_without_created_at(id, name, rif) SELECT id, name, rif FROM suppliers');
+        $pdo->exec('DROP TABLE suppliers');
+        $pdo->exec('ALTER TABLE suppliers_without_created_at RENAME TO suppliers');
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    } finally {
+        if ($foreignKeysEnabled) {
+            $pdo->exec('PRAGMA foreign_keys = ON');
+        }
+    }
+}
+
+function migrateProductsSchema(PDO $pdo): void
+{
+    $columns = tableColumns($pdo, 'products');
+    $legacyColumns = array_values(array_intersect(['stock', 'created_at'], array_keys($columns)));
+    if (!$legacyColumns) {
+        return;
+    }
+
+    if (version_compare((string)$pdo->query('SELECT sqlite_version()')->fetchColumn(), '3.35.0', '>=')) {
+        foreach ($legacyColumns as $column) {
+            $pdo->exec("ALTER TABLE products DROP COLUMN {$column}");
+        }
+        return;
+    }
+
+    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
+    if ($foreignKeysEnabled) {
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE products_without_legacy_columns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                price_usd REAL NOT NULL DEFAULT 0
+            )
+            SQL);
+        $pdo->exec('INSERT INTO products_without_legacy_columns(id, name, price_usd) SELECT id, name, price_usd FROM products');
+        $pdo->exec('DROP TABLE products');
+        $pdo->exec('ALTER TABLE products_without_legacy_columns RENAME TO products');
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    } finally {
+        if ($foreignKeysEnabled) {
+            $pdo->exec('PRAGMA foreign_keys = ON');
+        }
+    }
+}
+
+function migrateSupplierLogos(PDO $pdo): void
+{
+    $columns = tableColumns($pdo, 'suppliers');
+    $logoColumns = array_values(array_intersect(['logo_mime', 'logo_data'], array_keys($columns)));
+    if (!$logoColumns) {
+        return;
+    }
+
+    $pdo->exec('UPDATE suppliers SET ' . implode(' = NULL, ', $logoColumns) . ' = NULL');
+    if (version_compare((string)$pdo->query('SELECT sqlite_version()')->fetchColumn(), '3.35.0', '>=')) {
+        foreach ($logoColumns as $column) {
+            $pdo->exec("ALTER TABLE suppliers DROP COLUMN {$column}");
+        }
+    }
+}
+
+function migrateNaturalPrimaryKeys(PDO $pdo): void
+{
+    $schemas = [
+        'suppliers' => ['rif', ['purchases' => [['supplier_id', 'purchases_supplier_rif'], 'rif']]],
+        'clients' => ['nickname', ['fiados' => [['client_id', 'client_nickname'], 'nickname']]],
+        'products' => ['name', [
+            'purchase_items' => [['product_id', 'product_name'], 'name'],
+            'fiado_items' => [['product_id', 'product_name'], 'name'],
+            'productions' => [['product_id', 'product_name'], 'name'],
+        ]],
+    ];
+    $alreadyMigrated = true;
+    foreach ($schemas as $table => [$key, $references]) {
+        $columns = tableColumns($pdo, $table);
+        if (isset($columns['id']) || ($columns[$key]['type'] ?? '') !== 'TEXT' || (int)($columns[$key]['pk'] ?? 0) !== 1) {
+            $alreadyMigrated = false;
+        }
+        foreach ($references as $referenceTable => [$referenceNames, $target]) {
+            $referenceColumns = tableColumns($pdo, $referenceTable);
+            $hasTextReference = false;
+            foreach ((array)$referenceNames as $referenceName) {
+                if (($referenceColumns[$referenceName]['type'] ?? '') === 'TEXT') {
+                    $hasTextReference = true;
+                    break;
+                }
+            }
+            if (!$hasTextReference || $target !== $key) {
+                $alreadyMigrated = false;
+            }
+        }
+    }
+    if ($alreadyMigrated) {
+        return;
+    }
+
+    foreach ([
+        'suppliers' => ['rif', 'RIF de proveedor'],
+        'clients' => ['nickname', 'apodo de cliente'],
+        'products' => ['name', 'nombre de producto'],
+    ] as $table => [$column, $label]) {
+        $duplicate = $pdo->query("SELECT 1 FROM {$table} GROUP BY {$column} COLLATE NOCASE HAVING COUNT(*) > 1 LIMIT 1")->fetchColumn();
+        if ($duplicate !== false) {
+            throw new ApiException("No se puede migrar: hay valores duplicados para {$label}. Deben ser únicos antes de volver a cargar la bodega.", 503);
+        }
+        $empty = $pdo->query("SELECT 1 FROM {$table} WHERE {$column} IS NULL OR TRIM({$column}) = '' LIMIT 1")->fetchColumn();
+        if ($empty !== false) {
+            throw new ApiException("No se puede migrar: hay registros con {$label} vacío.", 503);
+        }
+    }
+    if ($pdo->query('PRAGMA foreign_key_check')->fetchAll()) {
+        throw new ApiException('No se puede migrar porque existen referencias inválidas en la base de datos.', 503);
+    }
+
+    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
+    if ($foreignKeysEnabled) {
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE suppliers_natural (
+                rif TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+                name TEXT NOT NULL
+            );
+            INSERT INTO suppliers_natural(rif, name) SELECT rif, name FROM suppliers;
+            CREATE TABLE clients_natural (
+                nickname TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
+            );
+            INSERT INTO clients_natural(nickname) SELECT nickname FROM clients;
+            CREATE TABLE products_natural (
+                name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+                price_usd REAL NOT NULL DEFAULT 0
+            );
+            INSERT INTO products_natural(name, price_usd) SELECT name, price_usd FROM products;
+
+            CREATE TABLE purchases_natural (
+                id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+                supplier_id TEXT NOT NULL REFERENCES suppliers_natural(rif) ON UPDATE CASCADE ON DELETE RESTRICT,
+                purchase_date TEXT NOT NULL,
+                purchase_time TEXT NOT NULL,
+                exchange_rate REAL NOT NULL,
+                customer_name TEXT NOT NULL,
+                vat_usd REAL NOT NULL DEFAULT 0
+            );
+            INSERT INTO purchases_natural(id, supplier_id, purchase_date, purchase_time, exchange_rate, customer_name, vat_usd)
+            SELECT p.id, s.rif, p.purchase_date, p.purchase_time, p.exchange_rate, p.customer_name, p.vat_usd
+            FROM purchases p JOIN suppliers s ON s.id = p.supplier_id;
+
+            CREATE TABLE purchase_items_natural (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                purchase_id TEXT NOT NULL REFERENCES purchases_natural(id) ON UPDATE CASCADE ON DELETE CASCADE,
+                product_id TEXT NOT NULL REFERENCES products_natural(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+                quantity REAL NOT NULL,
+                subtotal REAL NOT NULL,
+                currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS'))
+            );
+            INSERT INTO purchase_items_natural(id, purchase_id, product_id, quantity, subtotal, currency)
+            SELECT i.id, i.purchase_id, p.name, i.quantity, i.subtotal, i.currency
+            FROM purchase_items i JOIN products p ON p.id = i.product_id;
+
+            CREATE TABLE purchase_payments_natural (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                purchase_id TEXT NOT NULL REFERENCES purchases_natural(id) ON UPDATE CASCADE ON DELETE CASCADE,
+                amount REAL NOT NULL,
+                currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS')),
+                exchange_rate REAL NOT NULL,
+                paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO purchase_payments_natural(id, purchase_id, amount, currency, exchange_rate, paid_at)
+            SELECT id, purchase_id, amount, currency, exchange_rate, paid_at FROM purchase_payments;
+
+            CREATE TABLE fiados_natural (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                client_id TEXT NOT NULL REFERENCES clients_natural(nickname) ON UPDATE CASCADE ON DELETE RESTRICT,
+                fiado_date TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO fiados_natural(id, client_id, fiado_date, note, created_at)
+            SELECT f.id, c.nickname, f.fiado_date, f.note, f.created_at
+            FROM fiados f JOIN clients c ON c.id = f.client_id;
+
+            CREATE TABLE fiado_items_natural (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                fiado_id INTEGER NOT NULL REFERENCES fiados_natural(id) ON DELETE CASCADE,
+                product_id TEXT NOT NULL REFERENCES products_natural(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+                quantity REAL NOT NULL,
+                unit_price_usd REAL NOT NULL
+            );
+            INSERT INTO fiado_items_natural(id, fiado_id, product_id, quantity, unit_price_usd)
+            SELECT i.id, i.fiado_id, p.name, i.quantity, i.unit_price_usd
+            FROM fiado_items i JOIN products p ON p.id = i.product_id;
+
+            CREATE TABLE fiado_payments_natural (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                fiado_id INTEGER NOT NULL REFERENCES fiados_natural(id) ON DELETE CASCADE,
+                amount REAL NOT NULL,
+                currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS')),
+                exchange_rate REAL NOT NULL,
+                paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO fiado_payments_natural(id, fiado_id, amount, currency, exchange_rate, paid_at)
+            SELECT id, fiado_id, amount, currency, exchange_rate, paid_at FROM fiado_payments;
+
+            CREATE TABLE productions_natural (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_id TEXT NOT NULL REFERENCES products_natural(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+                production_date TEXT NOT NULL,
+                quantity REAL NOT NULL,
+                cost_amount REAL NOT NULL,
+                currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS')),
+                exchange_rate REAL NOT NULL DEFAULT 0,
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            INSERT INTO productions_natural(id, product_id, production_date, quantity, cost_amount, currency, exchange_rate, note, created_at)
+            SELECT pr.id, p.name, pr.production_date, pr.quantity, pr.cost_amount, pr.currency, pr.exchange_rate, pr.note, pr.created_at
+            FROM productions pr JOIN products p ON p.id = pr.product_id;
+            SQL);
+
+        foreach ([
+            'purchase_items', 'purchase_payments', 'fiado_items', 'fiado_payments', 'productions',
+            'purchases', 'fiados', 'suppliers', 'clients', 'products',
+        ] as $table) {
+            $pdo->exec("DROP TABLE {$table}");
+        }
+        foreach ([
+            'suppliers', 'clients', 'products', 'purchases', 'purchase_items', 'purchase_payments',
+            'fiados', 'fiado_items', 'fiado_payments', 'productions',
+        ] as $table) {
+            $pdo->exec("ALTER TABLE {$table}_natural RENAME TO {$table}");
+        }
+        if ($pdo->query('PRAGMA foreign_key_check')->fetchAll()) {
+            throw new RuntimeException('La migración de claves naturales dejó referencias inválidas.');
+        }
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    } finally {
+        if ($foreignKeysEnabled) {
+            $pdo->exec('PRAGMA foreign_keys = ON');
+        }
+    }
+}
+
+function migrateRenamedColumns(PDO $pdo): void
+{
+    $renames = [
+        'purchases' => ['supplier_id' => 'purchases_supplier_rif', 'purchase_date' => 'date', 'purchase_time' => 'time'],
+        'purchase_items' => ['product_id' => 'product_name'],
+        'fiados' => ['client_id' => 'client_nickname', 'fiado_date' => 'date'],
+        'fiado_items' => ['product_id' => 'product_name', 'unit_price_usd' => 'product_price_usd'],
+        'productions' => ['product_id' => 'product_name', 'production_date' => 'date', 'cost_amount' => 'cost'],
+    ];
+    $pending = false;
+    foreach ($renames as $table => $columns) {
+        $existing = tableColumns($pdo, $table);
+        foreach ($columns as $old => $new) {
+            if (isset($existing[$old]) && !isset($existing[$new])) {
+                $pending = true;
+            }
+        }
+    }
+    $columnsToDrop = [];
+    foreach (['fiados', 'productions'] as $table) {
+        $columnsToDrop[$table] = array_values(array_intersect(['note', 'created_at'], array_keys(tableColumns($pdo, $table))));
+    }
+    $hasColumnsToDrop = (bool)array_filter($columnsToDrop);
+    if (!$pending && !$hasColumnsToDrop) {
+        return;
+    }
+
+    $sqliteVersion = (string)$pdo->query('SELECT sqlite_version()')->fetchColumn();
+    if (version_compare($sqliteVersion, '3.25.0', '<')) {
+        throw new ApiException('Actualiza SQLite para poder migrar el esquema de compras, fiados y producciones.', 503);
+    }
+    $rebuildTables = version_compare($sqliteVersion, '3.35.0', '<') ? array_keys(array_filter($columnsToDrop)) : [];
+    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
+    if ($rebuildTables && $foreignKeysEnabled) {
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        foreach ($renames as $table => $columns) {
+            foreach ($columns as $old => $new) {
+                $existing = tableColumns($pdo, $table);
+                if (isset($existing[$old]) && !isset($existing[$new])) {
+                    $pdo->exec("ALTER TABLE {$table} RENAME COLUMN {$old} TO {$new}");
+                }
+            }
+        }
+
+        foreach ($columnsToDrop as $table => $columns) {
+            if (!$columns) {
+                continue;
+            }
+            if (in_array($table, $rebuildTables, true)) {
+                if ($table === 'fiados') {
+                    $pdo->exec(<<<'SQL'
+                        CREATE TABLE fiados_without_legacy_columns (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            client_nickname TEXT NOT NULL REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT,
+                            date TEXT NOT NULL
+                        )
+                        SQL);
+                    $pdo->exec('INSERT INTO fiados_without_legacy_columns(id, client_nickname, date) SELECT id, client_nickname, date FROM fiados');
+                    $pdo->exec('DROP TABLE fiados');
+                    $pdo->exec('ALTER TABLE fiados_without_legacy_columns RENAME TO fiados');
+                } else {
+                    $pdo->exec(<<<'SQL'
+                        CREATE TABLE productions_without_legacy_columns (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT,
+                            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+                            date TEXT NOT NULL,
+                            quantity REAL NOT NULL,
+                            cost REAL NOT NULL,
+                            currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS')),
+                            exchange_rate REAL NOT NULL DEFAULT 0
+                        )
+                        SQL);
+                    $pdo->exec('INSERT INTO productions_without_legacy_columns(id, product_name, date, quantity, cost, currency, exchange_rate) SELECT id, product_name, date, quantity, cost, currency, exchange_rate FROM productions');
+                    $pdo->exec('DROP TABLE productions');
+                    $pdo->exec('ALTER TABLE productions_without_legacy_columns RENAME TO productions');
+                }
+            } else {
+                foreach ($columns as $column) {
+                    $pdo->exec("ALTER TABLE {$table} DROP COLUMN {$column}");
+                }
+            }
+        }
+        if ($pdo->query('PRAGMA foreign_key_check')->fetchAll()) {
+            throw new RuntimeException('La migración de columnas dejó referencias inválidas.');
+        }
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    } finally {
+        if ($rebuildTables && $foreignKeysEnabled) {
+            $pdo->exec('PRAGMA foreign_keys = ON');
+        }
+    }
+}
+
+function googleClientId(): string
+{
+    return trim((string)(getenv('GOOGLE_CLIENT_ID') ?: ''));
+}
+
+function validateGoogleClaims(array $claims, string $clientId, string $expectedNonce): array
+{
+    $email = strtolower(trim((string)($claims['email'] ?? '')));
+    $issuer = (string)($claims['iss'] ?? '');
+    $expiresAt = $claims['exp'] ?? null;
+    $emailVerified = filter_var($claims['email_verified'] ?? false, FILTER_VALIDATE_BOOLEAN);
+    if ($clientId === '' || $expectedNonce === '' || !hash_equals($clientId, (string)($claims['aud'] ?? ''))
+        || !in_array($issuer, ['accounts.google.com', 'https://accounts.google.com'], true)
+        || !is_numeric($expiresAt) || (int)$expiresAt <= time()
+        || !hash_equals($expectedNonce, (string)($claims['nonce'] ?? ''))
+        || !$emailVerified || !filter_var($email, FILTER_VALIDATE_EMAIL)
+        || !preg_match('/@gmail\.com$/i', $email)
+        || trim((string)($claims['sub'] ?? '')) === '') {
+        throw new ApiException('No se pudo verificar una cuenta de Google autorizada.', 401);
+    }
+
+    $name = trim((string)($claims['name'] ?? ''));
+    if ($name === '') {
+        $name = strstr($email, '@', true) ?: $email;
+    }
+    if (mb_strlen($name) > 180) {
+        $name = mb_substr($name, 0, 180);
+    }
+
+    $picture = $claims['picture'] ?? null;
+    $avatarUrl = null;
+    if (is_string($picture) && strlen($picture) <= 2048 && filter_var($picture, FILTER_VALIDATE_URL)) {
+        $parts = parse_url($picture);
+        if (is_array($parts)) {
+            $host = strtolower((string)($parts['host'] ?? ''));
+            if (($parts['scheme'] ?? '') === 'https'
+                && preg_match('/\A(?:[a-z0-9-]+\.)*googleusercontent\.com\z/i', $host)
+                && !isset($parts['user']) && !isset($parts['pass']) && !isset($parts['port'])) {
+                $avatarUrl = $picture;
+            }
+        }
+    }
+
+    return ['sub' => (string)$claims['sub'], 'email' => $email, 'name' => $name, 'avatar_url' => $avatarUrl];
+}
+
+function verifyGoogleCredential(string $credential, string $expectedNonce): array
+{
+    $clientId = googleClientId();
+    if ($clientId === '') {
+        throw new ApiException('La autenticación con Google no está configurada en el servidor.', 503);
+    }
+    if ($credential === '' || strlen($credential) > 20000 || !preg_match('/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/', $credential)) {
+        throw new ApiException('La credencial de Google no es válida.', 401);
+    }
+
+    $url = 'https://oauth2.googleapis.com/tokeninfo?id_token=' . rawurlencode($credential);
+    $context = stream_context_create(['http' => [
+        'method' => 'GET',
+        'timeout' => 8,
+        'ignore_errors' => true,
+        'header' => "Accept: application/json\r\n",
+    ]]);
+    $response = @file_get_contents($url, false, $context);
+    if ($response === false) {
+        throw new ApiException('No se pudo contactar a Google para verificar tu cuenta. Inténtalo nuevamente.', 503);
+    }
+    $claims = json_decode($response, true);
+    if (!is_array($claims)) {
+        throw new ApiException('Google rechazó la credencial enviada.', 401);
+    }
+    $segments = explode('.', $credential);
+    $payload = strtr($segments[1], '-_', '+/');
+    $payload .= str_repeat('=', (4 - strlen($payload) % 4) % 4);
+    $tokenClaims = json_decode(base64_decode($payload, true) ?: '', true);
+    if (!is_array($tokenClaims)) {
+        throw new ApiException('La credencial de Google no es válida.', 401);
+    }
+    $claims['nonce'] = $tokenClaims['nonce'] ?? '';
+    return validateGoogleClaims($claims, $clientId, $expectedNonce);
+}
+
+function resolveGoogleUser(PDO $pdo, array $identity): string
+{
+    $pdo->beginTransaction();
+    try {
+        $byEmail = $pdo->prepare('SELECT email FROM users WHERE email = ?');
+        $byEmail->execute([$identity['email']]);
+        $email = $byEmail->fetchColumn();
+        if ($email !== false) {
+            $pdo->commit();
+            return (string)$email;
+        }
+
+        if ((int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() !== 0) {
+            throw new ApiException('Esta cuenta de Google no tiene acceso a la bodega. Pide al administrador que la agregue.', 403);
+        }
+
+        $insert = $pdo->prepare('INSERT INTO users(email) VALUES (?)');
+        $insert->execute([$identity['email']]);
+        $pdo->commit();
+        return (string)$identity['email'];
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
 }
 
 function migratePurchaseVatColumn(PDO $pdo): void
@@ -180,7 +759,7 @@ function legacyProductId(PDO $pdo, ?int $productId, ?string $description, string
         return (int)$existingId;
     }
 
-    $stmt = $pdo->prepare('INSERT INTO products(name, price_usd, stock) VALUES (?, ?, 0)');
+    $stmt = $pdo->prepare('INSERT INTO products(name, price_usd) VALUES (?, ?)');
     $stmt->execute([$name, max(0, $price)]);
     return (int)$pdo->lastInsertId();
 }
@@ -189,8 +768,10 @@ function migrateProductItemTables(PDO $pdo): void
 {
     $purchaseColumns = tableColumns($pdo, 'purchase_items');
     $fiadoColumns = tableColumns($pdo, 'fiado_items');
-    $migratePurchases = isset($purchaseColumns['description']) || !isset($purchaseColumns['product_id']);
-    $migrateFiados = isset($fiadoColumns['description']) || !isset($fiadoColumns['product_id']) || !(bool)$fiadoColumns['product_id']['notnull'];
+    $migratePurchases = isset($purchaseColumns['description']) || (!isset($purchaseColumns['product_id']) && !isset($purchaseColumns['product_name']));
+    $migrateFiados = isset($fiadoColumns['description'])
+        || (!isset($fiadoColumns['product_id']) && !isset($fiadoColumns['product_name']))
+        || (isset($fiadoColumns['product_id']) && !(bool)$fiadoColumns['product_id']['notnull']);
     if (!$migratePurchases && !$migrateFiados) {
         return;
     }
@@ -230,6 +811,91 @@ function migrateProductItemTables(PDO $pdo): void
             $pdo->rollBack();
         }
         throw $error;
+    }
+}
+
+function migratePurchasesSchema(PDO $pdo): void
+{
+    $purchaseColumns = tableColumns($pdo, 'purchases');
+    $purchaseItemsColumns = tableColumns($pdo, 'purchase_items');
+    $purchasePaymentsColumns = tableColumns($pdo, 'purchase_payments');
+    $needsMigration = isset($purchaseColumns['code']) || isset($purchaseColumns['business_id'])
+        || isset($purchaseColumns['created_at']) || ($purchaseColumns['id']['type'] ?? '') !== 'TEXT'
+        || (!isset($purchaseColumns['supplier_id']) && !isset($purchaseColumns['purchases_supplier_rif']))
+        || ($purchaseItemsColumns['purchase_id']['type'] ?? '') !== 'TEXT'
+        || ($purchasePaymentsColumns['purchase_id']['type'] ?? '') !== 'TEXT';
+    if (!$needsMigration) {
+        return;
+    }
+
+    $purchaseIdColumn = isset($purchaseColumns['code']) ? 'code' : 'id';
+    $supplierIdColumn = isset($purchaseColumns['supplier_id']) ? 'supplier_id'
+        : (isset($purchaseColumns['purchases_supplier_rif']) ? 'purchases_supplier_rif' : 'business_id');
+    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
+    if ($foreignKeysEnabled) {
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE purchases_migrating (
+                id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+                supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE RESTRICT,
+                purchase_date TEXT NOT NULL,
+                purchase_time TEXT NOT NULL,
+                exchange_rate REAL NOT NULL,
+                customer_name TEXT NOT NULL,
+                vat_usd REAL NOT NULL DEFAULT 0
+            )
+            SQL);
+        $pdo->exec("INSERT INTO purchases_migrating(rowid, id, supplier_id, purchase_date, purchase_time, exchange_rate, customer_name, vat_usd) SELECT rowid, {$purchaseIdColumn}, {$supplierIdColumn}, purchase_date, purchase_time, exchange_rate, customer_name, vat_usd FROM purchases");
+
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE purchase_items_migrating (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                purchase_id TEXT NOT NULL REFERENCES purchases(id) ON UPDATE CASCADE ON DELETE CASCADE,
+                product_id INTEGER NOT NULL REFERENCES products(id) ON DELETE RESTRICT,
+                quantity REAL NOT NULL,
+                subtotal REAL NOT NULL,
+                currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS'))
+            )
+            SQL);
+        $pdo->exec("INSERT INTO purchase_items_migrating(id, purchase_id, product_id, quantity, subtotal, currency) SELECT i.id, p.{$purchaseIdColumn}, i.product_id, i.quantity, i.subtotal, i.currency FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id");
+
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE purchase_payments_migrating (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                purchase_id TEXT NOT NULL REFERENCES purchases(id) ON UPDATE CASCADE ON DELETE CASCADE,
+                amount REAL NOT NULL,
+                currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS')),
+                exchange_rate REAL NOT NULL,
+                paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            )
+            SQL);
+        $pdo->exec("INSERT INTO purchase_payments_migrating(id, purchase_id, amount, currency, exchange_rate, paid_at) SELECT pp.id, p.{$purchaseIdColumn}, pp.amount, pp.currency, pp.exchange_rate, pp.paid_at FROM purchase_payments pp JOIN purchases p ON p.id = pp.purchase_id");
+
+        $pdo->exec('DROP TABLE purchase_items');
+        $pdo->exec('DROP TABLE purchase_payments');
+        $pdo->exec('DROP TABLE purchases');
+        $pdo->exec('ALTER TABLE purchases_migrating RENAME TO purchases');
+        $pdo->exec('ALTER TABLE purchase_items_migrating RENAME TO purchase_items');
+        $pdo->exec('ALTER TABLE purchase_payments_migrating RENAME TO purchase_payments');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(purchase_date)');
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    } finally {
+        if ($foreignKeysEnabled) {
+            $pdo->exec('PRAGMA foreign_keys = ON');
+        }
+    }
+
+    if ($pdo->query('PRAGMA foreign_key_check')->fetchAll()) {
+        throw new RuntimeException('La migración de compras dejó referencias inválidas.');
     }
 }
 
@@ -295,7 +961,7 @@ function validDate(array $data, string $key, bool $required = true): string
 
 function requireAuth(): void
 {
-    if (empty($_SESSION['user_id'])) {
+    if (empty($_SESSION['user_email'])) {
         throw new ApiException('Tu sesión ha expirado. Inicia sesión nuevamente.', 401);
     }
 }
@@ -313,31 +979,59 @@ function makeCsrf(): string
     return $_SESSION['csrf'] ??= bin2hex(random_bytes(32));
 }
 
-function publicUser(PDO $pdo, int $id): ?array
+function publicUser(PDO $pdo, string $email, array $profile = []): ?array
 {
-    $stmt = $pdo->prepare('SELECT id, name, email FROM users WHERE id = ?');
-    $stmt->execute([$id]);
+    $stmt = $pdo->prepare('SELECT email FROM users WHERE email = ?');
+    $stmt->execute([$email]);
     $user = $stmt->fetch();
-    return $user ?: null;
+    if (!$user) {
+        return null;
+    }
+    $userEmail = (string)$user['email'];
+    $name = trim((string)($profile['name'] ?? ''));
+    return [
+        'email' => $userEmail,
+        'name' => $name !== '' ? $name : (strstr($userEmail, '@', true) ?: $userEmail),
+        'avatar_url' => is_string($profile['avatar_url'] ?? null) ? $profile['avatar_url'] : null,
+    ];
 }
 
 function dashboardData(PDO $pdo): array
 {
-    $businesses = $pdo->query('SELECT id, name, rif, logo_mime IS NOT NULL AS has_logo FROM suppliers ORDER BY name')->fetchAll();
-    $clients = $pdo->query('SELECT id, nickname FROM clients ORDER BY nickname')->fetchAll();
+    $businesses = $pdo->query('SELECT rif AS id, name, rif FROM suppliers ORDER BY name')->fetchAll();
+    $clients = $pdo->query('SELECT nickname AS id, nickname FROM clients ORDER BY nickname')->fetchAll();
     $products = $pdo->query(<<<'SQL'
-        SELECT p.id, p.name, p.price_usd,
-               COALESCE((SELECT SUM(i.quantity) FROM purchase_items i WHERE i.product_id = p.id), 0) -
-               COALESCE((SELECT SUM(i.quantity) FROM fiado_items i WHERE i.product_id = p.id), 0) AS stock
-        FROM products p ORDER BY p.name
+        WITH purchase_totals AS (
+            SELECT i.product_name, SUM(i.quantity) AS quantity,
+                   SUM(CASE WHEN i.currency = 'BS' THEN i.subtotal / NULLIF(p.exchange_rate, 0) ELSE i.subtotal END) AS cost_usd
+            FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
+            GROUP BY i.product_name
+        ), production_totals AS (
+            SELECT product_name, SUM(quantity) AS quantity,
+                   SUM(CASE WHEN currency = 'BS' THEN cost / NULLIF(exchange_rate, 0) ELSE cost END) AS cost_usd
+            FROM productions GROUP BY product_name
+        ), fiado_totals AS (
+            SELECT product_name, SUM(quantity) AS quantity FROM fiado_items GROUP BY product_name
+        )
+        SELECT p.name AS id, p.name, p.price_usd,
+               COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) AS stock,
+               CASE WHEN COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) > 0
+                    THEN (COALESCE(pt.cost_usd, 0) + COALESCE(prt.cost_usd, 0)) /
+                         (COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0))
+                    ELSE 0 END AS average_cost_usd
+        FROM products p
+        LEFT JOIN purchase_totals pt ON pt.product_name = p.name
+        LEFT JOIN production_totals prt ON prt.product_name = p.name
+        LEFT JOIN fiado_totals ft ON ft.product_name = p.name
+        ORDER BY p.name
         SQL)->fetchAll();
-    $users = $pdo->query('SELECT id, name, email, created_at FROM users ORDER BY name')->fetchAll();
+    $users = $pdo->query('SELECT email FROM users ORDER BY email')->fetchAll();
 
     $purchases = $pdo->query(<<<'SQL'
-        SELECT p.id, p.code, p.business_id, s.name AS business_name, p.purchase_date,
-               p.purchase_time, p.exchange_rate, p.customer_name, p.vat_usd
-        FROM purchases p JOIN suppliers s ON s.id = p.business_id
-        ORDER BY p.purchase_date DESC, p.purchase_time DESC, p.id DESC
+        SELECT p.id, p.purchases_supplier_rif AS supplier_id, s.name AS supplier_name, p.date AS purchase_date,
+               p.time AS purchase_time, p.exchange_rate, p.customer_name, p.vat_usd
+        FROM purchases p JOIN suppliers s ON s.rif = p.purchases_supplier_rif
+        ORDER BY p.date DESC, p.time DESC, p.rowid DESC
         SQL)->fetchAll();
     $purchaseIndex = [];
     foreach ($purchases as $index => &$purchase) {
@@ -349,13 +1043,13 @@ function dashboardData(PDO $pdo): array
         $purchase['paid_usd'] = 0.0;
         $purchase['_has_usd_items'] = false;
         $purchase['_has_bs_items'] = false;
-        $purchaseIndex[(int)$purchase['id']] = $index;
+        $purchaseIndex[(string)$purchase['id']] = $index;
     }
     unset($purchase);
 
-    $items = $pdo->query('SELECT i.id, i.purchase_id, i.product_id, p.name AS description, p.price_usd, i.quantity, i.subtotal, i.currency FROM purchase_items i JOIN products p ON p.id = i.product_id ORDER BY i.id')->fetchAll();
+    $items = $pdo->query('SELECT i.id, i.purchase_id, i.product_name AS product_id, p.name AS description, p.price_usd, i.quantity, i.subtotal, i.currency FROM purchase_items i JOIN products p ON p.name = i.product_name ORDER BY i.id')->fetchAll();
     foreach ($items as $item) {
-        $purchaseId = (int)$item['purchase_id'];
+        $purchaseId = (string)$item['purchase_id'];
         if (!isset($purchaseIndex[$purchaseId])) {
             continue;
         }
@@ -377,7 +1071,7 @@ function dashboardData(PDO $pdo): array
         unset($purchase);
     }
     foreach ($pdo->query('SELECT * FROM purchase_payments ORDER BY paid_at DESC, id DESC')->fetchAll() as $payment) {
-        $purchaseId = (int)$payment['purchase_id'];
+        $purchaseId = (string)$payment['purchase_id'];
         if (!isset($purchaseIndex[$purchaseId])) {
             continue;
         }
@@ -412,10 +1106,30 @@ function dashboardData(PDO $pdo): array
     }
     unset($purchase);
 
+    $productions = $pdo->query(<<<'SQL'
+        SELECT pr.id, pr.product_name AS product_id, p.name AS product_name, pr.date AS production_date, pr.quantity,
+               pr.cost AS cost_amount, pr.currency, pr.exchange_rate
+        FROM productions pr JOIN products p ON p.name = pr.product_name
+        ORDER BY pr.date DESC, pr.id DESC
+        SQL)->fetchAll();
+    foreach ($productions as &$production) {
+        $rate = (float)$production['exchange_rate'];
+        $production['total_cost_usd'] = $production['currency'] === 'BS'
+            ? (float)$production['cost_amount'] / $rate
+            : (float)$production['cost_amount'];
+        $production['total_cost_bs'] = $production['currency'] === 'BS'
+            ? (float)$production['cost_amount']
+            : ($rate > 0 ? (float)$production['cost_amount'] * $rate : null);
+        $production['unit_cost_usd'] = (float)$production['quantity'] > 0
+            ? $production['total_cost_usd'] / (float)$production['quantity']
+            : 0.0;
+    }
+    unset($production);
+
     $fiados = $pdo->query(<<<'SQL'
-        SELECT f.id, f.client_id, c.nickname AS client_name, f.fiado_date, f.note
-        FROM fiados f JOIN clients c ON c.id = f.client_id
-        ORDER BY f.fiado_date DESC, f.id DESC
+        SELECT f.id, f.client_nickname AS client_id, c.nickname AS client_name, f.date AS fiado_date
+        FROM fiados f JOIN clients c ON c.nickname = f.client_nickname
+        ORDER BY f.date DESC, f.id DESC
         SQL)->fetchAll();
     $fiadoIndex = [];
     foreach ($fiados as $index => &$fiado) {
@@ -426,7 +1140,7 @@ function dashboardData(PDO $pdo): array
         $fiadoIndex[(int)$fiado['id']] = $index;
     }
     unset($fiado);
-    foreach ($pdo->query('SELECT i.id, i.fiado_id, i.product_id, p.name AS description, i.quantity, i.unit_price_usd FROM fiado_items i JOIN products p ON p.id = i.product_id ORDER BY i.id')->fetchAll() as $item) {
+    foreach ($pdo->query('SELECT i.id, i.fiado_id, i.product_name AS product_id, p.name AS description, i.quantity, i.product_price_usd AS unit_price_usd FROM fiado_items i JOIN products p ON p.name = i.product_name ORDER BY i.id')->fetchAll() as $item) {
         $fiadoId = (int)$item['fiado_id'];
         if (!isset($fiadoIndex[$fiadoId])) {
             continue;
@@ -453,16 +1167,17 @@ function dashboardData(PDO $pdo): array
     }
     unset($fiado);
 
-    return compact('businesses', 'clients', 'products', 'users', 'purchases', 'fiados');
+    return compact('businesses', 'clients', 'products', 'users', 'purchases', 'fiados', 'productions');
 }
 
-function availableProductStock(PDO $pdo, int $productId): float
+function availableProductStock(PDO $pdo, string $productName): float
 {
     $stmt = $pdo->prepare(<<<'SQL'
-        SELECT COALESCE((SELECT SUM(quantity) FROM purchase_items WHERE product_id = ?), 0) -
-               COALESCE((SELECT SUM(quantity) FROM fiado_items WHERE product_id = ?), 0)
+        SELECT COALESCE((SELECT SUM(quantity) FROM purchase_items WHERE product_name = ?), 0) +
+               COALESCE((SELECT SUM(quantity) FROM productions WHERE product_name = ?), 0) -
+               COALESCE((SELECT SUM(quantity) FROM fiado_items WHERE product_name = ?), 0)
         SQL);
-    $stmt->execute([$productId, $productId]);
+    $stmt->execute([$productName, $productName, $productName]);
     return (float)$stmt->fetchColumn();
 }
 
@@ -475,108 +1190,59 @@ function currency(array $data, string $key = 'currency'): string
     return $value;
 }
 
-function saveBusiness(PDO $pdo, array $data): int
+function saveBusiness(PDO $pdo, array $data): string
 {
-    $id = (int)($data['id'] ?? 0);
+    $originalRif = text($data, 'original_rif', 40, false);
     $name = text($data, 'name');
     $rif = text($data, 'rif', 40);
-    $upload = $_FILES['logo'] ?? null;
-    $logoData = null;
-    $logoMime = null;
-    if (is_array($upload) && ($upload['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE) {
-        if (($upload['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK || (int)$upload['size'] > 2 * 1024 * 1024) {
-            throw new ApiException('El logo no se pudo cargar o supera los 2 MB.');
-        }
-        $image = @getimagesize($upload['tmp_name']);
-        $logoMime = $image['mime'] ?? '';
-        if (!$image || !in_array($logoMime, ['image/jpeg', 'image/png', 'image/webp'], true)) {
-            throw new ApiException('El logo debe ser una imagen PNG, JPG o WEBP.');
-        }
-        $logoData = file_get_contents($upload['tmp_name']);
-        if ($logoData === false) {
-            throw new ApiException('No fue posible leer el logo.');
-        }
-    }
 
-    if ($id > 0) {
-        $current = $pdo->prepare('SELECT id FROM suppliers WHERE id = ?');
-        $current->execute([$id]);
+    if ($originalRif !== '') {
+        $current = $pdo->prepare('SELECT rif FROM suppliers WHERE rif = ?');
+        $current->execute([$originalRif]);
         if (!$current->fetch()) {
             throw new ApiException('El proveedor ya no existe.', 404);
         }
-        if ($logoData !== null) {
-            $stmt = $pdo->prepare('UPDATE suppliers SET name = ?, rif = ?, logo_mime = ?, logo_data = ? WHERE id = ?');
-            $stmt->bindValue(1, $name);
-            $stmt->bindValue(2, $rif);
-            $stmt->bindValue(3, $logoMime);
-            $stmt->bindValue(4, $logoData, PDO::PARAM_LOB);
-            $stmt->bindValue(5, $id, PDO::PARAM_INT);
-            $stmt->execute();
-        } elseif (($data['remove_logo'] ?? '') === '1') {
-            $stmt = $pdo->prepare('UPDATE suppliers SET name = ?, rif = ?, logo_mime = NULL, logo_data = NULL WHERE id = ?');
-            $stmt->execute([$name, $rif, $id]);
-        } else {
-            $stmt = $pdo->prepare('UPDATE suppliers SET name = ?, rif = ? WHERE id = ?');
-            $stmt->execute([$name, $rif, $id]);
-        }
-        return $id;
+        $stmt = $pdo->prepare('UPDATE suppliers SET name = ?, rif = ? WHERE rif = ?');
+        $stmt->execute([$name, $rif, $originalRif]);
+        return $rif;
     }
 
-    if ($logoData !== null) {
-        $stmt = $pdo->prepare('INSERT INTO suppliers(name, rif, logo_mime, logo_data) VALUES (?, ?, ?, ?)');
-        $stmt->bindValue(1, $name);
-        $stmt->bindValue(2, $rif);
-        $stmt->bindValue(3, $logoMime);
-        $stmt->bindValue(4, $logoData, PDO::PARAM_LOB);
-        $stmt->execute();
-    } else {
-        $stmt = $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)');
-        $stmt->execute([$name, $rif]);
-    }
-    return (int)$pdo->lastInsertId();
+    $stmt = $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)');
+    $stmt->execute([$name, $rif]);
+    return $rif;
 }
 
-function saveUser(PDO $pdo, array $data): int
+function saveUser(PDO $pdo, array $data): string
 {
-    $id = (int)($data['id'] ?? 0);
-    $name = text($data, 'name');
+    $originalEmail = strtolower(trim((string)($data['original_email'] ?? $data['id'] ?? '')));
     $email = strtolower(text($data, 'email', 180));
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !preg_match('/@gmail\.com$/i', $email)) {
         throw new ApiException('Ingresa una dirección válida de Gmail.');
     }
-    $password = (string)($data['password'] ?? '');
-    if ($id > 0) {
-        if ($password !== '' && mb_strlen($password) < 8) {
-            throw new ApiException('La contraseña debe tener al menos 8 caracteres.');
-        }
-        if ($password !== '') {
-            $stmt = $pdo->prepare('UPDATE users SET name = ?, email = ?, password_hash = ? WHERE id = ?');
-            $stmt->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT), $id]);
-        } else {
-            $stmt = $pdo->prepare('UPDATE users SET name = ?, email = ? WHERE id = ?');
-            $stmt->execute([$name, $email, $id]);
-        }
-        if ($stmt->rowCount() === 0 && !publicUser($pdo, $id)) {
+    if ($originalEmail !== '') {
+        $stmt = $pdo->prepare('UPDATE users SET email = ? WHERE email = ?');
+        $stmt->execute([$email, $originalEmail]);
+        if ($stmt->rowCount() === 0 && !publicUser($pdo, $originalEmail)) {
             throw new ApiException('El usuario ya no existe.', 404);
         }
-        return $id;
+        if (strcasecmp((string)($_SESSION['user_email'] ?? ''), $originalEmail) === 0) {
+            $_SESSION['user_email'] = $email;
+        }
+        return $email;
     }
-    if (mb_strlen($password) < 8) {
-        throw new ApiException('La contraseña debe tener al menos 8 caracteres.');
-    }
-    $stmt = $pdo->prepare('INSERT INTO users(name, email, password_hash) VALUES (?, ?, ?)');
-    $stmt->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT)]);
-    return (int)$pdo->lastInsertId();
+    $stmt = $pdo->prepare('INSERT INTO users(email) VALUES (?)');
+    $stmt->execute([$email]);
+    return $email;
 }
 
 function migrateGeneratedPurchaseCodes(PDO $pdo): void
 {
-    $rows = $pdo->query('SELECT id, code FROM purchases')->fetchAll();
-    $exists = $pdo->prepare('SELECT 1 FROM purchases WHERE code = ? AND id <> ?');
-    $update = $pdo->prepare('UPDATE purchases SET code = ? WHERE id = ?');
+    $rows = $pdo->query('SELECT id FROM purchases')->fetchAll();
+    $exists = $pdo->prepare('SELECT 1 FROM purchases WHERE id = ? AND id <> ?');
+    $update = $pdo->prepare('UPDATE purchases SET id = ? WHERE id = ?');
 
     foreach ($rows as $row) {
-        if (!preg_match('/^COMPRA-(\d{6,}(?:-\d+)?)$/i', (string)$row['code'], $matches)) {
+        if (!preg_match('/^COMPRA-(\d{6,}(?:-\d+)?)$/i', (string)$row['id'], $matches)) {
             continue;
         }
 
@@ -584,25 +1250,25 @@ function migrateGeneratedPurchaseCodes(PDO $pdo): void
         $candidate = $base;
         $suffix = 1;
         do {
-            $exists->execute([$candidate, (int)$row['id']]);
+            $exists->execute([$candidate, (string)$row['id']]);
             if ($exists->fetchColumn() === false) {
                 break;
             }
             $candidate = $base . '-' . $suffix++;
         } while (true);
 
-        $update->execute([$candidate, (int)$row['id']]);
+        $update->execute([$candidate, (string)$row['id']]);
     }
 }
 
-function generatedPurchaseCode(PDO $pdo, int $id): string
+function generatedPurchaseCode(PDO $pdo, int $sequence, string $excludeId): string
 {
-    $base = str_pad((string)$id, 6, '0', STR_PAD_LEFT);
+    $base = str_pad((string)$sequence, 6, '0', STR_PAD_LEFT);
     $candidate = $base;
     $suffix = 1;
-    $exists = $pdo->prepare('SELECT 1 FROM purchases WHERE code = ? AND id <> ?');
+    $exists = $pdo->prepare('SELECT 1 FROM purchases WHERE id = ? AND id <> ?');
     do {
-        $exists->execute([$candidate, $id]);
+        $exists->execute([$candidate, $excludeId]);
         if ($exists->fetchColumn() === false) {
             return $candidate;
         }
@@ -610,12 +1276,12 @@ function generatedPurchaseCode(PDO $pdo, int $id): string
     } while (true);
 }
 
-function savePurchase(PDO $pdo, array $data): int
+function savePurchase(PDO $pdo, array $data): string
 {
-    $id = (int)($data['id'] ?? 0);
-    $isNew = $id === 0;
-    $code = text($data, 'code', 60, false);
-    $businessId = (int)($data['business_id'] ?? 0);
+    $originalId = text($data, 'original_id', 60, false);
+    $id = text($data, 'id', 60, false);
+    $isNew = $originalId === '';
+    $supplierRif = text($data, 'supplier_id', 40);
     $date = validDate($data, 'purchase_date');
     $time = text($data, 'purchase_time', 5, false);
     if ($time !== '' && !preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $time)) {
@@ -632,48 +1298,49 @@ function savePurchase(PDO $pdo, array $data): int
     if (!is_array($items) || count($items) < 1 || count($items) > 100) {
         throw new ApiException('Agrega al menos un producto a la compra.');
     }
-    $business = $pdo->prepare('SELECT id FROM suppliers WHERE id = ?');
-    $business->execute([$businessId]);
-    if (!$business->fetch()) {
+    $supplier = $pdo->prepare('SELECT rif FROM suppliers WHERE rif = ?');
+    $supplier->execute([$supplierRif]);
+    if (!$supplier->fetch()) {
         throw new ApiException('Selecciona un proveedor válido.');
     }
     $pdo->beginTransaction();
     try {
         $stockBefore = [];
-        if ($id > 0) {
-            if ($code === '') {
-                $code = generatedPurchaseCode($pdo, $id);
+        if (!$isNew) {
+            if ($id === '') {
+                $id = $originalId;
             }
-            $stmt = $pdo->prepare('UPDATE purchases SET code = ?, business_id = ?, purchase_date = ?, purchase_time = ?, exchange_rate = ?, customer_name = ?, vat_usd = ? WHERE id = ?');
-            $stmt->execute([$code, $businessId, $date, $time, $rate, $customer, $vatUsd, $id]);
+            $stmt = $pdo->prepare('UPDATE purchases SET id = ?, purchases_supplier_rif = ?, date = ?, time = ?, exchange_rate = ?, customer_name = ?, vat_usd = ? WHERE id = ?');
+            $stmt->execute([$id, $supplierRif, $date, $time, $rate, $customer, $vatUsd, $originalId]);
             if ($stmt->rowCount() === 0) {
                 $exists = $pdo->prepare('SELECT id FROM purchases WHERE id = ?');
-                $exists->execute([$id]);
+                $exists->execute([$originalId]);
                 if (!$exists->fetch()) {
                     throw new ApiException('La compra ya no existe.', 404);
                 }
             }
-            $oldItems = $pdo->prepare('SELECT product_id FROM purchase_items WHERE purchase_id = ?');
+            $oldItems = $pdo->prepare('SELECT product_name FROM purchase_items WHERE purchase_id = ?');
             $oldItems->execute([$id]);
-            foreach ($oldItems->fetchAll(PDO::FETCH_COLUMN) as $productId) {
-                $productId = (int)$productId;
-                $stockBefore[$productId] = availableProductStock($pdo, $productId);
+            foreach ($oldItems->fetchAll(PDO::FETCH_COLUMN) as $productName) {
+                $stockBefore[(string)$productName] = availableProductStock($pdo, (string)$productName);
             }
             $pdo->prepare('DELETE FROM purchase_items WHERE purchase_id = ?')->execute([$id]);
         } else {
-            $codeToSave = $code !== '' ? $code : 'PENDING-' . bin2hex(random_bytes(16));
-            $stmt = $pdo->prepare('INSERT INTO purchases(code, business_id, purchase_date, purchase_time, exchange_rate, customer_name, vat_usd) VALUES (?, ?, ?, ?, ?, ?, ?)');
-            $stmt->execute([$codeToSave, $businessId, $date, $time, $rate, $customer, $vatUsd]);
-            $id = (int)$pdo->lastInsertId();
-            if ($code === '') {
-                $code = generatedPurchaseCode($pdo, $id);
-                $pdo->prepare('UPDATE purchases SET code = ? WHERE id = ?')->execute([$code, $id]);
+            $needsGeneratedId = $id === '';
+            $temporaryId = $needsGeneratedId ? 'PENDING-' . bin2hex(random_bytes(16)) : $id;
+            $stmt = $pdo->prepare('INSERT INTO purchases(id, purchases_supplier_rif, date, time, exchange_rate, customer_name, vat_usd) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            $stmt->execute([$temporaryId, $supplierRif, $date, $time, $rate, $customer, $vatUsd]);
+            $sequence = (int)$pdo->lastInsertId();
+            $id = $temporaryId;
+            if ($needsGeneratedId) {
+                $id = generatedPurchaseCode($pdo, $sequence, $temporaryId);
+                $pdo->prepare('UPDATE purchases SET id = ? WHERE id = ?')->execute([$id, $temporaryId]);
             }
         }
-        $productLookup = $pdo->prepare('SELECT id FROM products WHERE name = ? COLLATE NOCASE');
-        $productUpdate = $pdo->prepare('UPDATE products SET price_usd = ? WHERE id = ?');
-        $productInsert = $pdo->prepare('INSERT INTO products(name, price_usd, stock) VALUES (?, ?, 0)');
-        $insert = $pdo->prepare('INSERT INTO purchase_items(purchase_id, product_id, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?)');
+        $productLookup = $pdo->prepare('SELECT name FROM products WHERE name = ? COLLATE NOCASE');
+        $productUpdate = $pdo->prepare('UPDATE products SET price_usd = ? WHERE name = ?');
+        $productInsert = $pdo->prepare('INSERT INTO products(name, price_usd) VALUES (?, ?)');
+        $insert = $pdo->prepare('INSERT INTO purchase_items(purchase_id, product_name, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?)');
         $itemsTotalBs = 0.0;
         foreach ($items as $item) {
             if (!is_array($item)) {
@@ -682,16 +1349,16 @@ function savePurchase(PDO $pdo, array $data): int
             $description = text($item, 'description', 180);
             $price = numberValue($item, 'price_usd', 0);
             $productLookup->execute([$description]);
-            $productId = $productLookup->fetchColumn();
-            if ($productId === false) {
+            $productName = $productLookup->fetchColumn();
+            if ($productName === false) {
                 $productInsert->execute([$description, $price]);
-                $productId = (int)$pdo->lastInsertId();
+                $productName = $description;
             } else {
-                $productId = (int)$productId;
-                $productUpdate->execute([$price, $productId]);
+                $productName = (string)$productName;
+                $productUpdate->execute([$price, $productName]);
             }
-            if (!array_key_exists($productId, $stockBefore)) {
-                $stockBefore[$productId] = availableProductStock($pdo, $productId);
+            if (!array_key_exists($productName, $stockBefore)) {
+                $stockBefore[$productName] = availableProductStock($pdo, $productName);
             }
             $itemCurrency = currency($item);
             $subtotal = numberValue($item, 'subtotal', 0);
@@ -701,7 +1368,7 @@ function savePurchase(PDO $pdo, array $data): int
             $itemsTotalBs += $itemCurrency === 'BS' ? $subtotal : $subtotal * $rate;
             $insert->execute([
                 $id,
-                $productId,
+                $productName,
                 numberValue($item, 'quantity', 0.000001),
                 $subtotal,
                 $itemCurrency,
@@ -710,12 +1377,11 @@ function savePurchase(PDO $pdo, array $data): int
         if ($vatBs > $itemsTotalBs + 0.005) {
             throw new ApiException('El I.V.A. no puede superar el total estimado de la compra.');
         }
-        foreach ($stockBefore as $productId => $previousStock) {
-            $available = availableProductStock($pdo, (int)$productId);
+        foreach ($stockBefore as $productName => $previousStock) {
+            $productName = (string)$productName;
+            $available = availableProductStock($pdo, $productName);
             if ($available < -0.0000001 && $available < $previousStock - 0.0000001) {
-                $product = $pdo->prepare('SELECT name FROM products WHERE id = ?');
-                $product->execute([$productId]);
-                throw new ApiException('No puedes reducir la compra: ya hay unidades fiadas de ' . $product->fetchColumn() . '.');
+                throw new ApiException('No puedes reducir la compra: ya hay unidades fiadas de ' . $productName . '.');
             }
         }
         if ($isNew && trim((string)($data['initial_payment_amount'] ?? '')) !== '') {
@@ -739,15 +1405,14 @@ function savePurchase(PDO $pdo, array $data): int
 function saveFiado(PDO $pdo, array $data): int
 {
     $id = (int)($data['id'] ?? 0);
-    $clientId = (int)($data['client_id'] ?? 0);
+    $clientNickname = text($data, 'client_id', 80);
     $date = validDate($data, 'fiado_date');
-    $note = text($data, 'note', 500, false);
     $items = $data['items'] ?? [];
     if (!is_array($items) || count($items) < 1 || count($items) > 100) {
         throw new ApiException('Agrega al menos un producto al fiao.');
     }
-    $client = $pdo->prepare('SELECT id FROM clients WHERE id = ?');
-    $client->execute([$clientId]);
+    $client = $pdo->prepare('SELECT nickname FROM clients WHERE nickname = ?');
+    $client->execute([$clientNickname]);
     if (!$client->fetch()) {
         throw new ApiException('Selecciona un cliente válido.');
     }
@@ -756,8 +1421,8 @@ function saveFiado(PDO $pdo, array $data): int
         if (!is_array($item)) {
             throw new ApiException('Hay un producto fiado inválido.');
         }
-        $productId = (int)($item['product_id'] ?? 0);
-        if ($productId < 1) {
+        $productName = trim((string)($item['product_id'] ?? ''));
+        if ($productName === '') {
             throw new ApiException('Selecciona un producto del catálogo para el fiao.');
         }
         $unitPrice = $item['unit_price_usd'] ?? null;
@@ -771,7 +1436,7 @@ function saveFiado(PDO $pdo, array $data): int
             }
         }
         $normalizedItems[] = [
-            'product_id' => $productId,
+            'product_id' => $productName,
             'quantity' => numberValue($item, 'quantity', 0.000001),
             'unit_price_usd' => numberValue(['unit_price_usd' => $unitPrice], 'unit_price_usd', 0.000001),
         ];
@@ -780,8 +1445,8 @@ function saveFiado(PDO $pdo, array $data): int
     $pdo->beginTransaction();
     try {
         if ($id > 0) {
-            $stmt = $pdo->prepare('UPDATE fiados SET client_id = ?, fiado_date = ?, note = ? WHERE id = ?');
-            $stmt->execute([$clientId, $date, $note, $id]);
+            $stmt = $pdo->prepare('UPDATE fiados SET client_nickname = ?, date = ? WHERE id = ?');
+            $stmt->execute([$clientNickname, $date, $id]);
             if ($stmt->rowCount() === 0) {
                 $exists = $pdo->prepare('SELECT id FROM fiados WHERE id = ?');
                 $exists->execute([$id]);
@@ -791,14 +1456,14 @@ function saveFiado(PDO $pdo, array $data): int
             }
             $pdo->prepare('DELETE FROM fiado_items WHERE fiado_id = ?')->execute([$id]);
         } else {
-            $stmt = $pdo->prepare('INSERT INTO fiados(client_id, fiado_date, note) VALUES (?, ?, ?)');
-            $stmt->execute([$clientId, $date, $note]);
+            $stmt = $pdo->prepare('INSERT INTO fiados(client_nickname, date) VALUES (?, ?)');
+            $stmt->execute([$clientNickname, $date]);
             $id = (int)$pdo->lastInsertId();
         }
 
-        $insert = $pdo->prepare('INSERT INTO fiado_items(fiado_id, product_id, quantity, unit_price_usd) VALUES (?, ?, ?, ?)');
+        $insert = $pdo->prepare('INSERT INTO fiado_items(fiado_id, product_name, quantity, product_price_usd) VALUES (?, ?, ?, ?)');
         foreach ($normalizedItems as $item) {
-            $product = $pdo->prepare('SELECT name FROM products WHERE id = ?');
+            $product = $pdo->prepare('SELECT name FROM products WHERE name = ?');
             $product->execute([$item['product_id']]);
             $productName = $product->fetchColumn();
             if ($productName === false) {
@@ -819,12 +1484,103 @@ function saveFiado(PDO $pdo, array $data): int
     }
 }
 
+function productionDecimalInput(mixed $value): mixed
+{
+    if (!is_string($value)) {
+        return $value;
+    }
+    $value = trim($value);
+    if (str_contains($value, ',') && str_contains($value, '.')) {
+        throw new ApiException('Revisa los valores numéricos ingresados.');
+    }
+    return str_replace(',', '.', $value);
+}
+
+function saveProduction(PDO $pdo, array $data): int
+{
+    $id = (int)($data['id'] ?? 0);
+    $date = validDate($data, 'production_date');
+    $quantity = numberValue(['quantity' => productionDecimalInput($data['quantity'] ?? null)], 'quantity', 0.000001);
+    $cost = numberValue(['cost_amount' => productionDecimalInput($data['cost_amount'] ?? null)], 'cost_amount', 0);
+    $currency = currency($data);
+    $rate = optionalNumberValue(['exchange_rate' => productionDecimalInput($data['exchange_rate'] ?? null)], 'exchange_rate', 0.000001) ?? 0;
+    if ($currency === 'BS' && $rate <= 0) {
+        throw new ApiException('Indica la tasa de producción para convertir el costo en bolívares a dólares.');
+    }
+    $productId = trim((string)($data['product_id'] ?? ''));
+    $productName = text($data, 'product_name', 180, false);
+
+    $pdo->beginTransaction();
+    try {
+        $previousProductId = '';
+        if ($id > 0) {
+            $current = $pdo->prepare('SELECT product_name FROM productions WHERE id = ?');
+            $current->execute([$id]);
+            $previousProductId = (string)$current->fetchColumn();
+            if ($previousProductId === '') {
+                throw new ApiException('La producción ya no existe.', 404);
+            }
+        }
+
+        if ($productId === '' || $productId === '0') {
+            if ($productName === '') {
+                throw new ApiException('Selecciona un producto o escribe el nombre para crearlo.');
+            }
+            $existing = $pdo->prepare('SELECT name FROM products WHERE name = ? COLLATE NOCASE');
+            $existing->execute([$productName]);
+            $existingName = $existing->fetchColumn();
+            if ($existingName === false) {
+                $pdo->prepare('INSERT INTO products(name, price_usd) VALUES (?, 0)')->execute([$productName]);
+                $productId = $productName;
+            } else {
+                $productId = (string)$existingName;
+            }
+        } else {
+            $product = $pdo->prepare('SELECT name FROM products WHERE name = ?');
+            $product->execute([$productId]);
+            $existingName = $product->fetchColumn();
+            if ($existingName === false) {
+                throw new ApiException('Selecciona un producto válido.');
+            }
+            $productId = (string)$existingName;
+        }
+
+        if ($id > 0) {
+            $stmt = $pdo->prepare('UPDATE productions SET product_name = ?, date = ?, quantity = ?, cost = ?, currency = ?, exchange_rate = ? WHERE id = ?');
+            $stmt->execute([$productId, $date, $quantity, $cost, $currency, $rate, $id]);
+        } else {
+            $stmt = $pdo->prepare('INSERT INTO productions(product_name, date, quantity, cost, currency, exchange_rate) VALUES (?, ?, ?, ?, ?, ?)');
+            $stmt->execute([$productId, $date, $quantity, $cost, $currency, $rate]);
+            $id = (int)$pdo->lastInsertId();
+        }
+
+        foreach (array_unique(array_filter([$previousProductId, $productId])) as $stockProductName) {
+            if (availableProductStock($pdo, $stockProductName) < -0.0000001) {
+                throw new ApiException('No puedes reducir esta producción: ya hay unidades fiadas de ' . $stockProductName . '.');
+            }
+        }
+
+        $pdo->commit();
+        return $id;
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
+}
+
 function savePayment(PDO $pdo, string $entity, array $data): int
 {
     if (!in_array($entity, ['purchase', 'fiado'], true)) {
         throw new ApiException('El tipo de pago no es válido.');
     }
-    $parentId = (int)($data[$entity . '_id'] ?? 0);
+    $parentId = $entity === 'purchase'
+        ? trim((string)($data['purchase_id'] ?? ''))
+        : (int)($data['fiado_id'] ?? 0);
+    if ($parentId === '' || $parentId === 0) {
+        throw new ApiException('Selecciona un registro válido para asociar el pago.');
+    }
     $amount = numberValue($data, 'amount', 0.000001);
     $currency = currency($data);
     $rate = optionalNumberValue($data, 'exchange_rate', 0.000001);
@@ -846,7 +1602,7 @@ function savePayment(PDO $pdo, string $entity, array $data): int
     return (int)$pdo->lastInsertId();
 }
 
-function saveEntity(PDO $pdo, string $entity, array $data): int
+function saveEntity(PDO $pdo, string $entity, array $data): int|string
 {
     switch ($entity) {
         case 'business':
@@ -857,66 +1613,109 @@ function saveEntity(PDO $pdo, string $entity, array $data): int
             return savePurchase($pdo, $data);
         case 'fiado':
             return saveFiado($pdo, $data);
+        case 'production':
+            return saveProduction($pdo, $data);
         case 'client':
-            $id = (int)($data['id'] ?? 0);
+            $originalNickname = text($data, 'original_nickname', 80, false);
             $nickname = text($data, 'nickname', 80);
-            if ($id > 0) {
-                $stmt = $pdo->prepare('UPDATE clients SET nickname = ? WHERE id = ?');
-                $stmt->execute([$nickname, $id]);
+            if ($originalNickname !== '') {
+                $stmt = $pdo->prepare('UPDATE clients SET nickname = ? WHERE nickname = ?');
+                $stmt->execute([$nickname, $originalNickname]);
                 if ($stmt->rowCount() === 0) {
-                    $exists = $pdo->prepare('SELECT id FROM clients WHERE id = ?');
-                    $exists->execute([$id]);
+                    $exists = $pdo->prepare('SELECT nickname FROM clients WHERE nickname = ?');
+                    $exists->execute([$originalNickname]);
                     if (!$exists->fetch()) {
                         throw new ApiException('El cliente ya no existe.', 404);
                     }
                 }
-                return $id;
+                return $nickname;
             }
             $stmt = $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)');
             $stmt->execute([$nickname]);
-            return (int)$pdo->lastInsertId();
+            return $nickname;
         default:
             throw new ApiException('El tipo de registro solicitado no es válido.', 404);
     }
 }
 
-function deleteEntity(PDO $pdo, string $entity, int $id): void
+function deleteEntity(PDO $pdo, string $entity, int|string $id): void
 {
-    if ($id < 1) {
-        throw new ApiException('El registro seleccionado no es válido.');
-    }
     if ($entity === 'user') {
-        if ($id === (int)$_SESSION['user_id']) {
+        $email = strtolower(trim((string)$id));
+        if ($email === '') {
+            throw new ApiException('El registro seleccionado no es válido.');
+        }
+        if (hash_equals(strtolower((string)($_SESSION['user_email'] ?? '')), $email)) {
             throw new ApiException('No puedes eliminar el usuario con el que tienes la sesión abierta.');
         }
         if ((int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() <= 1) {
             throw new ApiException('Debe existir al menos un usuario administrador.');
         }
-        $table = 'users';
-    } elseif ($entity === 'business') {
+        $stmt = $pdo->prepare('DELETE FROM users WHERE email = ?');
+        $stmt->execute([$email]);
+        if ($stmt->rowCount() === 0) {
+            throw new ApiException('El registro ya no existe.', 404);
+        }
+        return;
+    }
+
+    if (in_array($entity, ['business', 'client', 'product', 'purchase'], true)) {
+        $id = trim((string)$id);
+        if ($id === '') {
+            throw new ApiException('El registro seleccionado no es válido.');
+        }
+    } else {
+        $id = (int)$id;
+        if ($id < 1) {
+            throw new ApiException('El registro seleccionado no es válido.');
+        }
+    }
+    if ($entity === 'business') {
         $table = 'suppliers';
     } elseif ($entity === 'client') {
         $table = 'clients';
     } elseif ($entity === 'product') {
-        $usage = $pdo->prepare('SELECT 1 FROM purchase_items WHERE product_id = ? UNION ALL SELECT 1 FROM fiado_items WHERE product_id = ? LIMIT 1');
-        $usage->execute([$id, $id]);
+        $usage = $pdo->prepare('SELECT 1 FROM purchase_items WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_items WHERE product_name = ? LIMIT 1');
+        $usage->execute([$id, $id, $id]);
         if ($usage->fetchColumn() !== false) {
-            throw new ApiException('No puedes eliminar un producto registrado en compras o fiados.', 409);
+            throw new ApiException('No puedes eliminar un producto registrado en compras, producción o fiados.', 409);
         }
         $table = 'products';
+    } elseif ($entity === 'production') {
+        $pdo->beginTransaction();
+        try {
+            $item = $pdo->prepare('SELECT product_name FROM productions WHERE id = ?');
+            $item->execute([$id]);
+            $productName = (string)$item->fetchColumn();
+            if ($productName === '') {
+                throw new ApiException('La producción ya no existe.', 404);
+            }
+            $stmt = $pdo->prepare('DELETE FROM productions WHERE id = ?');
+            $stmt->execute([$id]);
+            if (availableProductStock($pdo, $productName) < -0.0000001) {
+                throw new ApiException('No puedes eliminar esta producción: hay unidades fiadas de uno de sus productos.');
+            }
+            $pdo->commit();
+            return;
+        } catch (Throwable $error) {
+            if ($pdo->inTransaction()) {
+                $pdo->rollBack();
+            }
+            throw $error;
+        }
     } elseif ($entity === 'purchase') {
         $pdo->beginTransaction();
         try {
-            $items = $pdo->prepare('SELECT product_id FROM purchase_items WHERE purchase_id = ?');
+            $items = $pdo->prepare('SELECT product_name FROM purchase_items WHERE purchase_id = ?');
             $items->execute([$id]);
-            $productIds = array_map('intval', $items->fetchAll(PDO::FETCH_COLUMN));
+            $productNames = array_map('strval', $items->fetchAll(PDO::FETCH_COLUMN));
             $stmt = $pdo->prepare('DELETE FROM purchases WHERE id = ?');
             $stmt->execute([$id]);
             if ($stmt->rowCount() === 0) {
                 throw new ApiException('El registro ya no existe.', 404);
             }
-            foreach (array_unique($productIds) as $productId) {
-                if (availableProductStock($pdo, $productId) < -0.0000001) {
+            foreach (array_unique($productNames) as $productName) {
+                if (availableProductStock($pdo, $productName) < -0.0000001) {
                     throw new ApiException('No puedes eliminar esta compra: hay unidades fiadas de uno de sus productos.');
                 }
             }
@@ -933,7 +1732,13 @@ function deleteEntity(PDO $pdo, string $entity, int $id): void
     } else {
         throw new ApiException('El tipo de registro solicitado no es válido.', 404);
     }
-    $stmt = $pdo->prepare("DELETE FROM {$table} WHERE id = ?");
+    $key = match ($entity) {
+        'business' => 'rif',
+        'client' => 'nickname',
+        'product' => 'name',
+        default => 'id',
+    };
+    $stmt = $pdo->prepare("DELETE FROM {$table} WHERE {$key} = ?");
     $stmt->execute([$id]);
     if ($stmt->rowCount() === 0) {
         throw new ApiException('El registro ya no existe.', 404);
@@ -947,54 +1752,34 @@ try {
 
     if ($action === 'status' && $method === 'GET') {
         $userCount = (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
-        $user = !empty($_SESSION['user_id']) ? publicUser($pdo, (int)$_SESSION['user_id']) : null;
+        $user = !empty($_SESSION['user_email']) ? publicUser($pdo, (string)$_SESSION['user_email'], $_SESSION['google_profile'] ?? []) : null;
         if (!$user) {
-            unset($_SESSION['user_id']);
+            unset($_SESSION['user_id'], $_SESSION['user_email'], $_SESSION['google_profile']);
         }
+        $googleNonce = !$user && googleClientId() !== ''
+            ? ($_SESSION['google_nonce'] ??= bin2hex(random_bytes(32)))
+            : null;
         respond([
             'setup_required' => $userCount === 0,
             'authenticated' => $user !== null,
             'user' => $user,
             'csrf' => $user ? makeCsrf() : null,
+            'google_client_id' => googleClientId(),
+            'google_nonce' => $googleNonce,
         ]);
     }
 
-    if ($action === 'setup' && $method === 'POST') {
-        if ((int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() !== 0) {
-            throw new ApiException('La configuración inicial ya fue completada.', 409);
-        }
+    if ($action === 'google_login' && $method === 'POST') {
         $data = input();
-        $name = text($data, 'name');
-        $email = strtolower(text($data, 'email', 180));
-        $password = (string)($data['password'] ?? '');
-        if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !preg_match('/@gmail\.com$/i', $email)) {
-            throw new ApiException('Ingresa una dirección válida de Gmail.');
-        }
-        if (mb_strlen($password) < 8) {
-            throw new ApiException('La contraseña debe tener al menos 8 caracteres.');
-        }
-        $stmt = $pdo->prepare('INSERT INTO users(name, email, password_hash) VALUES (?, ?, ?)');
-        $stmt->execute([$name, $email, password_hash($password, PASSWORD_DEFAULT)]);
+        $identity = verifyGoogleCredential((string)($data['credential'] ?? ''), (string)($_SESSION['google_nonce'] ?? ''));
+        $userEmail = resolveGoogleUser($pdo, $identity);
         session_regenerate_id(true);
-        $_SESSION['user_id'] = (int)$pdo->lastInsertId();
+        unset($_SESSION['google_nonce']);
+        unset($_SESSION['user_id']);
+        $_SESSION['user_email'] = $userEmail;
+        $_SESSION['google_profile'] = ['name' => $identity['name'], 'avatar_url' => $identity['avatar_url']];
         $_SESSION['csrf'] = bin2hex(random_bytes(32));
-        respond(['ok' => true, 'csrf' => $_SESSION['csrf'], 'user' => publicUser($pdo, (int)$_SESSION['user_id'])], 201);
-    }
-
-    if ($action === 'login' && $method === 'POST') {
-        $data = input();
-        $email = strtolower(text($data, 'email', 180));
-        $password = (string)($data['password'] ?? '');
-        $stmt = $pdo->prepare('SELECT id, password_hash FROM users WHERE email = ?');
-        $stmt->execute([$email]);
-        $record = $stmt->fetch();
-        if (!$record || !password_verify($password, $record['password_hash'])) {
-            throw new ApiException('El correo o la contraseña no son correctos.', 401);
-        }
-        session_regenerate_id(true);
-        $_SESSION['user_id'] = (int)$record['id'];
-        $_SESSION['csrf'] = bin2hex(random_bytes(32));
-        respond(['ok' => true, 'csrf' => $_SESSION['csrf'], 'user' => publicUser($pdo, (int)$record['id'])]);
+        respond(['ok' => true, 'csrf' => $_SESSION['csrf'], 'user' => publicUser($pdo, $userEmail, $_SESSION['google_profile'])]);
     }
 
     if ($action === 'logout' && $method === 'POST') {
@@ -1010,21 +1795,8 @@ try {
     }
 
     requireAuth();
-    if ($action === 'logo' && $method === 'GET') {
-        $stmt = $pdo->prepare('SELECT logo_mime, logo_data FROM suppliers WHERE id = ?');
-        $stmt->execute([(int)($_GET['id'] ?? 0)]);
-        $logo = $stmt->fetch();
-        if (!$logo || !$logo['logo_data']) {
-            http_response_code(404);
-            exit;
-        }
-        header('Content-Type: ' . $logo['logo_mime']);
-        header('Cache-Control: private, max-age=3600');
-        echo $logo['logo_data'];
-        exit;
-    }
     if ($action === 'data' && $method === 'GET') {
-        respond(['data' => dashboardData($pdo), 'user' => publicUser($pdo, (int)$_SESSION['user_id']), 'csrf' => makeCsrf()]);
+        respond(['data' => dashboardData($pdo), 'user' => publicUser($pdo, (string)$_SESSION['user_email'], $_SESSION['google_profile'] ?? []), 'csrf' => makeCsrf()]);
     }
 
     if ($method !== 'POST') {
@@ -1042,7 +1814,7 @@ try {
         respond(['ok' => true, 'id' => $id], 201);
     }
     if ($action === 'delete') {
-        deleteEntity($pdo, (string)($_GET['entity'] ?? ''), (int)($data['id'] ?? 0));
+        deleteEntity($pdo, (string)($_GET['entity'] ?? ''), $data['id'] ?? 0);
         respond(['ok' => true]);
     }
     if ($action === 'delete_payment') {

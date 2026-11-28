@@ -14,9 +14,8 @@ register_shutdown_function(static function (): void {
     try {
         $pdo = db();
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor de prueba', 'J-12345678-9']);
-        $businessId = (int)$pdo->lastInsertId();
         $purchaseId = savePurchase($pdo, [
-            'business_id' => $businessId,
+            'supplier_id' => 'J-12345678-9',
             'purchase_date' => '2026-11-27',
             'purchase_time' => '',
             'exchange_rate' => '919.82',
@@ -35,7 +34,7 @@ register_shutdown_function(static function (): void {
 
         $purchase = null;
         foreach (dashboardData($pdo)['purchases'] as $row) {
-            if ((int)$row['id'] === $purchaseId) {
+            if ((string)$row['id'] === $purchaseId) {
                 $purchase = $row;
                 break;
             }
@@ -58,7 +57,7 @@ register_shutdown_function(static function (): void {
 
         try {
             savePurchase($pdo, [
-                'business_id' => $businessId,
+                'supplier_id' => 'J-12345678-9',
                 'purchase_date' => '2026-11-27',
                 'exchange_rate' => '919.82',
                 'vat_bs' => '448301.27',
