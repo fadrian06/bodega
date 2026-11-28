@@ -998,7 +998,7 @@ function publicUser(PDO $pdo, string $email, array $profile = []): ?array
 
 function dashboardData(PDO $pdo): array
 {
-    $businesses = $pdo->query('SELECT rif AS id, name, rif FROM suppliers ORDER BY name')->fetchAll();
+    $suppliers = $pdo->query('SELECT rif AS id, name, rif FROM suppliers ORDER BY name')->fetchAll();
     $clients = $pdo->query('SELECT nickname AS id, nickname FROM clients ORDER BY nickname')->fetchAll();
     $products = $pdo->query(<<<'SQL'
         WITH purchase_totals AS (
@@ -1167,7 +1167,7 @@ function dashboardData(PDO $pdo): array
     }
     unset($fiado);
 
-    return compact('businesses', 'clients', 'products', 'users', 'purchases', 'fiados', 'productions');
+    return compact('suppliers', 'clients', 'products', 'users', 'purchases', 'fiados', 'productions');
 }
 
 function availableProductStock(PDO $pdo, string $productName): float
@@ -1190,7 +1190,7 @@ function currency(array $data, string $key = 'currency'): string
     return $value;
 }
 
-function saveBusiness(PDO $pdo, array $data): string
+function saveSupplier(PDO $pdo, array $data): string
 {
     $originalRif = text($data, 'original_rif', 40, false);
     $name = text($data, 'name');
@@ -1605,8 +1605,8 @@ function savePayment(PDO $pdo, string $entity, array $data): int
 function saveEntity(PDO $pdo, string $entity, array $data): int|string
 {
     switch ($entity) {
-        case 'business':
-            return saveBusiness($pdo, $data);
+        case 'supplier':
+            return saveSupplier($pdo, $data);
         case 'user':
             return saveUser($pdo, $data);
         case 'purchase':
@@ -1659,7 +1659,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id): void
         return;
     }
 
-    if (in_array($entity, ['business', 'client', 'product', 'purchase'], true)) {
+    if (in_array($entity, ['supplier', 'client', 'product', 'purchase'], true)) {
         $id = trim((string)$id);
         if ($id === '') {
             throw new ApiException('El registro seleccionado no es válido.');
@@ -1670,7 +1670,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id): void
             throw new ApiException('El registro seleccionado no es válido.');
         }
     }
-    if ($entity === 'business') {
+    if ($entity === 'supplier') {
         $table = 'suppliers';
     } elseif ($entity === 'client') {
         $table = 'clients';
@@ -1733,7 +1733,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id): void
         throw new ApiException('El tipo de registro solicitado no es válido.', 404);
     }
     $key = match ($entity) {
-        'business' => 'rif',
+        'supplier' => 'rif',
         'client' => 'nickname',
         'product' => 'name',
         default => 'id',

@@ -9,7 +9,7 @@
         { id: 'fiados', label: 'Fiados', icon: 'credit', group: 'Operaciones' },
         { id: 'products', label: 'Productos', icon: 'box', group: 'Inventario' },
         { id: 'productions', label: 'Producciones', icon: 'factory', group: 'Inventario' },
-        { id: 'businesses', label: 'Proveedores', icon: 'store', group: 'Administración' },
+        { id: 'suppliers', label: 'Proveedores', icon: 'store', group: 'Administración' },
         { id: 'clients', label: 'Clientes', icon: 'users', group: 'Administración' },
         { id: 'users', label: 'Usuarios', icon: 'shield', group: 'Administración' },
     ];
@@ -18,7 +18,7 @@
         fiados: { entity: 'fiado', title: 'Fiados', singular: 'fiao', icon: 'credit', description: 'Controla las cuentas por cobrar de tus clientes.' },
         products: { entity: 'product', title: 'Productos', singular: 'producto', icon: 'box', description: 'Consulta las existencias calculadas a partir de compras, producción y fiados.' },
         productions: { entity: 'production', title: 'Producciones', singular: 'producción', icon: 'factory', description: 'Registra lo que elaboras en la bodega, sus cantidades y costos.' },
-        businesses: { entity: 'business', title: 'Proveedores', singular: 'proveedor', icon: 'store', description: 'Gestiona los proveedores de tu bodega.' },
+        suppliers: { entity: 'supplier', title: 'Proveedores', singular: 'proveedor', icon: 'store', description: 'Gestiona los proveedores de tu bodega.' },
         clients: { entity: 'client', title: 'Clientes', singular: 'cliente', icon: 'users', description: 'Mantén a la mano los clientes que compran fiado.' },
         users: { entity: 'user', title: 'Usuarios', singular: 'usuario', icon: 'shield', description: 'Administra los accesos del equipo de trabajo.' },
     };
@@ -331,7 +331,7 @@
             </section>
             <section class="dashboard-grid"><div class="panel recent-panel"><div class="panel-heading"><div><h2>Actividad reciente</h2><p>Los últimos movimientos de tu bodega.</p></div><button class="text-link" data-view="purchases">Ver movimientos ${icon('chevron', 14)}</button></div>${latest.length ? `<div class="activity-list">${latest.map((item) => renderActivity(item)).join('')}</div>` : emptyState('receipt', 'Tu actividad aparecerá aquí', 'Cuando registres compras, producción o fiados, verás tus movimientos más recientes.')}</div>
                 <div class="panel quick-panel"><div class="panel-heading"><div><h2>Accesos rápidos</h2><p>¿Qué vas a registrar hoy?</p></div><span class="quick-spark">${icon('spark', 18)}</span></div><div class="quick-actions"><button class="quick-action" data-action="new-purchase"><span class="quick-icon quick-icon-green">${icon('cart', 20)}</span><span><strong>Registrar compra</strong><small>Guarda costos y pagos</small></span>${icon('chevron', 17)}</button><button class="quick-action" data-action="new-production"><span class="quick-icon quick-icon-blue">${icon('factory', 20)}</span><span><strong>Registrar producción</strong><small>Agrega lo que elaboras</small></span>${icon('chevron', 17)}</button><button class="quick-action" data-action="new-fiado"><span class="quick-icon quick-icon-orange">${icon('credit', 20)}</span><span><strong>Anotar fiao</strong><small>Registra una cuenta pendiente</small></span>${icon('chevron', 17)}</button></div><div class="quick-note">${icon('check', 16)} <span>Tu información se guarda automáticamente.</span></div></div></section>
-            <section class="dashboard-bottom"><div class="panel mini-panel"><div class="mini-icon mint-icon">${icon('store', 20)}</div><div><span class="mini-label">PROVEEDORES</span><strong>${number(state.data.businesses.length, 0)}</strong><small>Proveedores registrados</small></div><button data-view="businesses" aria-label="Ver proveedores">${icon('arrow', 17)}</button></div><div class="panel mini-panel"><div class="mini-icon blue-icon">${icon('users', 20)}</div><div><span class="mini-label">CLIENTES</span><strong>${number(state.data.clients.length, 0)}</strong><small>Clientes de confianza</small></div><button data-view="clients" aria-label="Ver clientes">${icon('arrow', 17)}</button></div><div class="panel mini-panel mini-alert"><div class="mini-icon peach-icon">${icon('alert', 20)}</div><div><span class="mini-label">POR REPONER</span><strong>${number(lowStock, 0)}</strong><small>Productos con poco stock</small></div><button data-view="products" aria-label="Ver inventario">${icon('arrow', 17)}</button></div></section>`;
+            <section class="dashboard-bottom"><div class="panel mini-panel"><div class="mini-icon mint-icon">${icon('store', 20)}</div><div><span class="mini-label">PROVEEDORES</span><strong>${number(state.data.suppliers.length, 0)}</strong><small>Proveedores registrados</small></div><button data-view="suppliers" aria-label="Ver proveedores">${icon('arrow', 17)}</button></div><div class="panel mini-panel"><div class="mini-icon blue-icon">${icon('users', 20)}</div><div><span class="mini-label">CLIENTES</span><strong>${number(state.data.clients.length, 0)}</strong><small>Clientes de confianza</small></div><button data-view="clients" aria-label="Ver clientes">${icon('arrow', 17)}</button></div><div class="panel mini-panel mini-alert"><div class="mini-icon peach-icon">${icon('alert', 20)}</div><div><span class="mini-label">POR REPONER</span><strong>${number(lowStock, 0)}</strong><small>Productos con poco stock</small></div><button data-view="products" aria-label="Ver inventario">${icon('arrow', 17)}</button></div></section>`;
     }
 
     function statCard(label, value, note, iconName, color) {
@@ -356,12 +356,12 @@
         const query = state.query.trim().toLocaleLowerCase('es');
         const filtered = query ? items.filter((item) => JSON.stringify(item).toLocaleLowerCase('es').includes(query)) : items;
         const label = config.singular[0].toUpperCase() + config.singular.slice(1);
-        const createButton = view === 'products' ? '' : `<button class="button button-primary" data-action="create" data-entity="${config.entity}">${icon('plus', 18)}<span>${view === 'purchases' ? 'Registrar compra' : view === 'fiados' ? 'Anotar fiao' : view === 'productions' ? 'Registrar producción' : view === 'businesses' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : `Nuevo ${config.singular}`}</span></button>`;
+        const createButton = view === 'products' ? '' : `<button class="button button-primary" data-action="create" data-entity="${config.entity}">${icon('plus', 18)}<span>${view === 'purchases' ? 'Registrar compra' : view === 'fiados' ? 'Anotar fiao' : view === 'productions' ? 'Registrar producción' : view === 'suppliers' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : `Nuevo ${config.singular}`}</span></button>`;
         const emptyAction = query || view === 'products' ? '' : `<button class="button button-primary button-small" data-action="create" data-entity="${config.entity}">${icon('plus', 16)} ${view === 'purchases' ? 'Registrar compra' : view === 'fiados' ? 'Anotar fiao' : view === 'productions' ? 'Registrar producción' : `Agregar ${config.singular}`}</button>`;
         return `<section class="collection-heading"><div><div class="heading-kicker"><span>${icon(config.icon, 15)}</span> ADMINISTRACIÓN</div><h1>${config.title}</h1><p>${config.description}</p></div><div class="heading-actions">${createButton}</div></section>
             <section class="collection-summary"><div class="summary-intro"><span class="summary-icon">${icon(config.icon, 20)}</span><span><strong>${number(items.length, 0)} ${items.length === 1 ? config.singular : config.title.toLocaleLowerCase('es')}</strong><small>${summaryHint(view)}</small></span></div><div class="summary-count"><span class="summary-dot"></span>Información actualizada</div></section>
             <section class="panel table-panel"><div class="table-toolbar"><div><h2>${view === 'purchases' ? 'Historial de compras' : view === 'fiados' ? 'Cuentas de clientes' : `Listado de ${config.title.toLocaleLowerCase('es')}`}</h2><p>${filtered.length} ${filtered.length === 1 ? label.toLocaleLowerCase('es') : config.title.toLocaleLowerCase('es')}</p></div><label class="table-search">${icon('search', 17)}<input type="search" placeholder="Buscar ${config.title.toLocaleLowerCase('es')}..." value="${escapeHtml(state.query)}" data-search aria-label="Buscar ${config.title.toLocaleLowerCase('es')}"></label></div>
-                ${filtered.length ? renderTable(view, filtered) : emptyState(query ? 'search' : config.icon, query ? 'No encontramos resultados' : `Todavía no hay ${config.title.toLocaleLowerCase('es')}`, query ? 'Prueba con otro término de búsqueda.' : view === 'purchases' ? 'Registra tu primera compra para empezar a llevar el control.' : view === 'fiados' ? 'Anota tu primer fiao para empezar a llevar el control.' : view === 'products' ? 'Los productos aparecerán al registrarlos en una compra o producción.' : view === 'productions' ? 'Registra tu primera producción para sumar productos elaborados al inventario.' : view === 'businesses' ? 'Agrega tu primer proveedor para empezar a llevar el control.' : view === 'clients' ? 'Agrega tu primer cliente para empezar a llevar el control.' : `Crea tu primer ${config.singular} para empezar a llevar el control.`, emptyAction)}
+                ${filtered.length ? renderTable(view, filtered) : emptyState(query ? 'search' : config.icon, query ? 'No encontramos resultados' : `Todavía no hay ${config.title.toLocaleLowerCase('es')}`, query ? 'Prueba con otro término de búsqueda.' : view === 'purchases' ? 'Registra tu primera compra para empezar a llevar el control.' : view === 'fiados' ? 'Anota tu primer fiao para empezar a llevar el control.' : view === 'products' ? 'Los productos aparecerán al registrarlos en una compra o producción.' : view === 'productions' ? 'Registra tu primera producción para sumar productos elaborados al inventario.' : view === 'suppliers' ? 'Agrega tu primer proveedor para empezar a llevar el control.' : view === 'clients' ? 'Agrega tu primer cliente para empezar a llevar el control.' : `Crea tu primer ${config.singular} para empezar a llevar el control.`, emptyAction)}
             </section>`;
     }
 
@@ -379,12 +379,12 @@
     }
 
     function renderTable(view, items) {
-        const renderers = { businesses: businessTable, clients: clientTable, products: productTable, users: userTable, purchases: purchaseTable, fiados: fiadoTable, productions: productionTable };
+        const renderers = { suppliers: supplierTable, clients: clientTable, products: productTable, users: userTable, purchases: purchaseTable, fiados: fiadoTable, productions: productionTable };
         return renderers[view](items);
     }
 
-    function businessTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>PROVEEDOR</th><th>RIF</th><th>COMPRAS</th><th></th></tr></thead><tbody>${items.map((item) => `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>Proveedor registrado</small></span></td><td><span class="mono-text">${escapeHtml(item.rif)}</span></td><td><span class="count-chip">${number(state.data.purchases.filter((purchase) => String(purchase.supplier_id).toLowerCase() === String(item.id).toLowerCase()).length, 0)} compras</span></td><td>${rowActions('business', item.id)}</td></tr>`).join('')}</tbody></table></div>`;
+    function supplierTable(items) {
+        return `<div class="table-scroll"><table><thead><tr><th>PROVEEDOR</th><th>RIF</th><th>COMPRAS</th><th></th></tr></thead><tbody>${items.map((item) => `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>Proveedor registrado</small></span></td><td><span class="mono-text">${escapeHtml(item.rif)}</span></td><td><span class="count-chip">${number(state.data.purchases.filter((purchase) => String(purchase.supplier_id).toLowerCase() === String(item.id).toLowerCase()).length, 0)} compras</span></td><td>${rowActions('supplier', item.id)}</td></tr>`).join('')}</tbody></table></div>`;
     }
 
     function clientTable(items) {
@@ -434,10 +434,10 @@
     }
 
     function itemFor(entity, id) {
-        const key = { business: 'businesses', client: 'clients', product: 'products', user: 'users', purchase: 'purchases', fiado: 'fiados', production: 'productions' }[entity];
+        const key = { supplier: 'suppliers', client: 'clients', product: 'products', user: 'users', purchase: 'purchases', fiado: 'fiados', production: 'productions' }[entity];
         return (state.data?.[key] || []).find((item) => entity === 'user'
             ? String(item.email).toLowerCase() === String(id).toLowerCase()
-            : ['business', 'client', 'product', 'purchase'].includes(entity)
+            : ['supplier', 'client', 'product', 'purchase'].includes(entity)
                 ? String(item.id).toLowerCase() === String(id).toLowerCase()
                 : Number(item.id) === Number(id));
     }
@@ -465,7 +465,7 @@
 
     function formContent(entity, item = null) {
         switch (entity) {
-            case 'business':
+            case 'supplier':
                 return `<input type="hidden" name="original_rif" value="${escapeHtml(item?.rif || '')}"><div class="form-grid">${field('name', 'Nombre del proveedor', item?.name || '', 'text', { placeholder: 'Ej. Distribuidora El Sol' })}${field('rif', 'RIF', item?.rif || '', 'text', { placeholder: 'J-12345678-9', maxLength: 40 })}</div>`;
             case 'client':
                 return `<input type="hidden" name="original_nickname" value="${escapeHtml(item?.nickname || '')}">${field('nickname', 'Apodo del cliente', item?.nickname || '', 'text', { placeholder: 'Ej. La señora Ana', maxLength: 80 })}<div class="info-callout">${icon('credit', 17)}<span>Los clientes se usan para registrar ventas fiadas y consultar sus saldos.</span></div>`;
@@ -483,7 +483,7 @@
     }
 
     function purchaseForm(item) {
-        const supplierOptions = state.data.businesses.map((business) => ({ id: business.id, label: business.name }));
+        const supplierOptions = state.data.suppliers.map((supplier) => ({ id: supplier.id, label: supplier.name }));
         const items = item?.items?.length ? item.items : [{ description: '', price_usd: '', quantity: 1, subtotal: '', currency: 'USD' }];
         const date = item ? item.purchase_date || '' : new Date().toISOString().slice(0, 10);
         const time = item ? item.purchase_time || '' : new Date().toTimeString().slice(0, 5);
@@ -523,13 +523,13 @@
     function editEntity(entity, id) {
         const item = id ? itemFor(entity, id) : null;
         if (id && !item) return toast('El registro ya no está disponible.', 'error');
-        if (entity === 'purchase' && !state.data.businesses.length) return toast('Primero agrega un proveedor para asociarlo a la compra.', 'error');
+        if (entity === 'purchase' && !state.data.suppliers.length) return toast('Primero agrega un proveedor para asociarlo a la compra.', 'error');
         if (entity === 'fiado' && !state.data.clients.length) return toast('Primero agrega un cliente para registrar un fiao.', 'error');
         if (entity === 'fiado' && !state.data.products.length) return toast('Primero registra una compra o producción para agregar productos al inventario.', 'error');
         if (entity === 'product') return toast('Los productos se agregan al registrar una compra o producción.', 'error');
-        const title = item ? `Editar ${meta[`${entity}s`]?.singular || 'registro'}` : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'production' ? 'Registrar producción' : entity === 'business' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
+        const title = item ? `Editar ${meta[`${entity}s`]?.singular || 'registro'}` : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
         const wide = entity === 'purchase' || entity === 'fiado' || entity === 'production';
-        const submitLabel = item ? 'Guardar cambios' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'production' ? 'Registrar producción' : entity === 'business' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : 'Crear registro';
+        const submitLabel = item ? 'Guardar cambios' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : 'Crear registro';
         showModal(formShell(title, item ? 'Actualiza la información cuando lo necesites.' : 'Completa los datos para agregarlo a tu bodega.', formContent(entity, item), submitLabel, wide, entity), false);
     }
 
@@ -780,7 +780,7 @@
 
     async function deleteRecord(entity, id) {
         const item = itemFor(entity, id);
-        const label = entity === 'purchase' ? `la compra ${item?.id || ''}` : entity === 'fiado' ? `el fiao de ${item?.client_name || ''}` : entity === 'production' ? `la producción de ${item?.product_name || ''}` : entity === 'business' ? `el proveedor ${item?.name || ''}` : entity === 'client' ? `el cliente ${item?.nickname || ''}` : entity === 'product' ? `el producto ${item?.name || ''}` : 'este usuario';
+        const label = entity === 'purchase' ? `la compra ${item?.id || ''}` : entity === 'fiado' ? `el fiao de ${item?.client_name || ''}` : entity === 'production' ? `la producción de ${item?.product_name || ''}` : entity === 'supplier' ? `el proveedor ${item?.name || ''}` : entity === 'client' ? `el cliente ${item?.nickname || ''}` : entity === 'product' ? `el producto ${item?.name || ''}` : 'este usuario';
         if (!await askConfirmation('Eliminar registro', `¿Seguro que quieres eliminar ${label}? Esta acción no se puede deshacer.`, { confirmLabel: 'Eliminar', iconName: 'trash' })) return;
         try {
             await request(`${API}?action=delete&entity=${entity}`, { method: 'POST', body: JSON.stringify({ id }) });
