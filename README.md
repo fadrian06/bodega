@@ -51,10 +51,6 @@ Reemplaza todos los valores de ejemplo con los datos del panel del hosting. Sube
 
 **El cambio de motor no copia datos de SQLite a MySQL.** Si ya tienes registros en producción, conserva una copia de `storage/bodega.sqlite` y migra esos datos antes de cambiar la configuración; al apuntar a una base MySQL vacía, la aplicación iniciará allí con datos vacíos.
 
-## PWA y uso sin conexión
-
-La aplicación se puede instalar desde el menú del navegador cuando se sirve por HTTPS (o desde `localhost`). Después de abrirla al menos una vez con conexión, el service worker conserva únicamente la interfaz y sus recursos estáticos para volver a abrirla sin internet. Compras, productos, pagos, inicio de sesión y el resto de los datos siguen requiriendo conexión con el servidor; por seguridad, la API y sus respuestas no se guardan en la caché del dispositivo.
-
 ## Despliegue por FTPS
 
 El workflow `.github/workflows/deploy.yml` despliega automáticamente cada push a `main` y también se puede iniciar manualmente desde la pestaña **Actions** de GitHub. En **Settings → Secrets and variables → Actions**, crea estos secretos:
