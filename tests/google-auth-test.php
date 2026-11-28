@@ -18,6 +18,20 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('El estado inicial no expone la configuración de Google correctamente.');
         }
 
+        $configPath = tempnam(__DIR__, 'google-config-');
+        if ($configPath === false) {
+            throw new RuntimeException('No se pudo crear el archivo temporal de configuración de Google.');
+        }
+        try {
+            if (file_put_contents($configPath, "<?php\nreturn ['google_client_id' => 'local-client-id'];\n") === false
+                || googleClientId($configPath) !== 'local-client-id'
+                || googleClientId($configPath . '.missing') !== 'test-client-id') {
+                throw new RuntimeException('La configuración local de Google o su alternativa de entorno no se leyó correctamente.');
+            }
+        } finally {
+            unlink($configPath);
+        }
+
         $pdo = db();
         $columns = testTableColumns($pdo, 'users');
         $supplierColumns = testTableColumns($pdo, 'suppliers');

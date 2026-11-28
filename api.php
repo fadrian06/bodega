@@ -135,8 +135,17 @@ function db(): PDO
     return $pdo;
 }
 
-function googleClientId(): string
+function googleClientId(?string $configPath = null): string
 {
+    $configPath ??= __DIR__ . '/storage/config.local.php';
+    if (is_file($configPath)) {
+        $config = require $configPath;
+        $clientId = is_array($config) ? ($config['google_client_id'] ?? null) : null;
+        if (is_string($clientId) && trim($clientId) !== '') {
+            return trim($clientId);
+        }
+    }
+
     return trim((string)(getenv('GOOGLE_CLIENT_ID') ?: ''));
 }
 

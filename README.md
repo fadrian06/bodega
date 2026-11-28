@@ -12,7 +12,16 @@ Aplicación web en español para administrar proveedores, compras, producciones,
 1. Copia la carpeta `bodega` dentro de `C:\xampp\htdocs`.
 2. Inicia Apache desde el panel de XAMPP.
 3. En Google Cloud Console, crea un cliente OAuth 2.0 de tipo **Aplicación web** y agrega `http://localhost` como origen JavaScript autorizado. No se requiere una URL de redirección: el inicio usa Google Identity Services en modo emergente.
-4. Define la variable de entorno `GOOGLE_CLIENT_ID` con el ID de cliente creado, en el entorno de Apache/PHP. En XAMPP puedes usar `SetEnv GOOGLE_CLIENT_ID "tu-id-de-cliente"` en la configuración de Apache y reiniciar Apache.
+4. Crea `storage/config.local.php` con el ID de cliente creado:
+
+   ```php
+   <?php
+   return [
+       'google_client_id' => 'TU-ID.apps.googleusercontent.com',
+   ];
+   ```
+
+   Reemplaza el valor de ejemplo por el ID real. El archivo está excluido de Git y del despliegue automático por FTP; en el servidor, súbelo manualmente una sola vez a `storage/config.local.php`. La carpeta `storage` ya está protegida contra acceso web. También se admite la variable de entorno `GOOGLE_CLIENT_ID` como alternativa.
 5. Abre `http://localhost/bodega/` y usa el botón de Google. La primera cuenta Gmail verificada se registra como administradora; luego el administrador debe agregar los demás usuarios antes de que inicien sesión.
 
 La base de datos se crea automáticamente en `storage/bodega.sqlite`. Apache debe poder escribir dentro de `storage`; esa carpeta está protegida con `.htaccess` para impedir que el navegador descargue la base de datos. El servidor necesita conexión HTTPS saliente a Google para verificar cada credencial.
@@ -29,7 +38,7 @@ El workflow `.github/workflows/deploy.yml` despliega automáticamente cada push 
 - `FTP_USERNAME` y `FTP_PASSWORD`: credenciales de una cuenta FTPS con acceso al directorio web.
 - `FTP_SERVER_DIR`: directorio remoto de la aplicación, por ejemplo `public_html/bodega/`; debe terminar en `/`.
 
-El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye la base SQLite y sus archivos auxiliares para conservar los datos existentes, además de omitir pruebas y documentación.
+El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye `storage/config.local.php` y la base SQLite con sus archivos auxiliares, además de omitir pruebas y documentación.
 
 ## Qué incluye
 
