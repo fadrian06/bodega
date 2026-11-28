@@ -16,6 +16,16 @@ Aplicación web en español para administrar proveedores, compras, producciones,
 
 La base de datos se crea automáticamente en `storage/bodega.sqlite`. Apache debe poder escribir dentro de `storage`; esa carpeta está protegida con `.htaccess` para impedir que el navegador descargue la base de datos. El servidor necesita conexión HTTPS saliente a Google para verificar cada credencial.
 
+## Despliegue por FTPS
+
+El workflow `.github/workflows/deploy.yml` despliega automáticamente cada push a `main` y también se puede iniciar manualmente desde la pestaña **Actions** de GitHub. En **Settings → Secrets and variables → Actions**, crea estos secretos:
+
+- `FTP_SERVER`: host FTP, sin `ftp://` ni `https://`.
+- `FTP_USERNAME` y `FTP_PASSWORD`: credenciales de una cuenta FTPS con acceso al directorio web.
+- `FTP_SERVER_DIR`: directorio remoto de la aplicación, por ejemplo `public_html/bodega/`; debe terminar en `/`.
+
+El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye la base SQLite y sus archivos auxiliares para conservar los datos existentes, además de omitir pruebas y documentación.
+
 ## Qué incluye
 
 - Resumen con compras, inventario, pagos de fiados y saldos por cobrar.
