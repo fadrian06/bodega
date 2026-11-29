@@ -72,6 +72,10 @@ function initializeSqliteSchema(PDO $pdo): void
             name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
             price_usd REAL NOT NULL DEFAULT 0
         );
+        CREATE TABLE IF NOT EXISTS product_opening_stocks (
+            product_name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE,
+            quantity REAL NOT NULL CHECK(quantity >= 0)
+        );
         CREATE TABLE IF NOT EXISTS purchases (
             id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
             supplier_rif TEXT NOT NULL REFERENCES suppliers(rif) ON UPDATE CASCADE ON DELETE RESTRICT,
@@ -160,6 +164,14 @@ function initializeMysqlSchema(PDO $pdo): void
                 name VARCHAR(180) NOT NULL,
                 price_usd DOUBLE NOT NULL DEFAULT 0,
                 PRIMARY KEY (name)
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS product_opening_stocks (
+                product_name VARCHAR(180) NOT NULL,
+                quantity DOUBLE NOT NULL,
+                PRIMARY KEY (product_name),
+                CONSTRAINT fk_product_opening_stocks_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
@@ -473,6 +485,18 @@ function optionalNumberValue(array $data, string $key, float $minimum, ?float $m
     return numberValue($data, $key, $minimum, $maximum);
 }
 
+function decimalInput(mixed $value): mixed
+{
+    if (!is_string($value)) {
+        return $value;
+    }
+    $value = trim($value);
+    if (str_contains($value, ',') && str_contains($value, '.')) {
+        throw new ApiException('Revisa los valores numéricos ingresados.');
+    }
+    return str_replace(',', '.', $value);
+}
+
 function validDate(array $data, string $key, bool $required = true): string
 {
     $value = text($data, $key, 10, $required);
@@ -529,12 +553,13 @@ function dashboardData(PDO $pdo): array
     $clients = $pdo->query('SELECT nickname AS id, nickname FROM clients ORDER BY nickname')->fetchAll();
     $products = $pdo->query(<<<'SQL'
         SELECT p.name AS id, p.name, p.price_usd,
-               COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) AS stock,
+               COALESCE(pos.quantity, 0) + COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) AS stock,
                CASE WHEN COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) > 0
                     THEN (COALESCE(pt.cost_usd, 0) + COALESCE(prt.cost_usd, 0)) /
                          (COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0))
                     ELSE 0 END AS average_cost_usd
         FROM products p
+        LEFT JOIN product_opening_stocks pos ON pos.product_name = p.name
         LEFT JOIN (
             SELECT i.product_name, SUM(i.quantity) AS quantity,
                    SUM(CASE WHEN i.currency = 'BS' THEN i.subtotal / NULLIF(p.exchange_rate, 0) ELSE i.subtotal END) AS cost_usd
@@ -700,10 +725,11 @@ function availableProductStock(PDO $pdo, string $productName): float
 {
     $stmt = $pdo->prepare(<<<'SQL'
         SELECT COALESCE((SELECT SUM(quantity) FROM purchase_items WHERE product_name = ?), 0) +
+               COALESCE((SELECT quantity FROM product_opening_stocks WHERE product_name = ?), 0) +
                COALESCE((SELECT SUM(quantity) FROM productions WHERE product_name = ?), 0) -
                COALESCE((SELECT SUM(quantity) FROM fiado_items WHERE product_name = ?), 0)
         SQL);
-    $stmt->execute([$productName, $productName, $productName]);
+    $stmt->execute([$productName, $productName, $productName, $productName]);
     return (float)$stmt->fetchColumn();
 }
 
@@ -736,6 +762,46 @@ function saveSupplier(PDO $pdo, array $data): string
     $stmt = $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)');
     $stmt->execute([$name, $rif]);
     return $rif;
+}
+
+function saveProduct(PDO $pdo, array $data): string
+{
+    $originalName = text($data, 'original_name', 180, false);
+    $name = text($data, 'name', 180);
+    $price = numberValue(['price_usd' => decimalInput($data['price_usd'] ?? null)], 'price_usd', 0);
+
+    if ($originalName !== '') {
+        $exists = $pdo->prepare('SELECT name FROM products WHERE name = ?');
+        $exists->execute([$originalName]);
+        if ($exists->fetchColumn() === false) {
+            throw new ApiException('El producto ya no existe.', 404);
+        }
+        $stmt = $pdo->prepare('UPDATE products SET name = ?, price_usd = ? WHERE name = ?');
+        $stmt->execute([$name, $price, $originalName]);
+        return $name;
+    }
+
+    $initialStock = optionalNumberValue(
+        ['initial_stock' => decimalInput($data['initial_stock'] ?? null)],
+        'initial_stock',
+        0
+    ) ?? 0;
+    $pdo->beginTransaction();
+    try {
+        $stmt = $pdo->prepare('INSERT INTO products(name, price_usd) VALUES (?, ?)');
+        $stmt->execute([$name, $price]);
+        if ($initialStock > 0) {
+            $openingStock = $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?)');
+            $openingStock->execute([$name, $initialStock]);
+        }
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
+    return $name;
 }
 
 function saveUser(PDO $pdo, array $data): string
@@ -984,26 +1050,14 @@ function saveFiado(PDO $pdo, array $data): int
     }
 }
 
-function productionDecimalInput(mixed $value): mixed
-{
-    if (!is_string($value)) {
-        return $value;
-    }
-    $value = trim($value);
-    if (str_contains($value, ',') && str_contains($value, '.')) {
-        throw new ApiException('Revisa los valores numéricos ingresados.');
-    }
-    return str_replace(',', '.', $value);
-}
-
 function saveProduction(PDO $pdo, array $data): int
 {
     $id = (int)($data['id'] ?? 0);
     $date = validDate($data, 'production_date');
-    $quantity = numberValue(['quantity' => productionDecimalInput($data['quantity'] ?? null)], 'quantity', 0.000001);
-    $cost = numberValue(['cost_amount' => productionDecimalInput($data['cost_amount'] ?? null)], 'cost_amount', 0);
+    $quantity = numberValue(['quantity' => decimalInput($data['quantity'] ?? null)], 'quantity', 0.000001);
+    $cost = numberValue(['cost_amount' => decimalInput($data['cost_amount'] ?? null)], 'cost_amount', 0);
     $currency = currency($data);
-    $rate = optionalNumberValue(['exchange_rate' => productionDecimalInput($data['exchange_rate'] ?? null)], 'exchange_rate', 0.000001) ?? 0;
+    $rate = optionalNumberValue(['exchange_rate' => decimalInput($data['exchange_rate'] ?? null)], 'exchange_rate', 0.000001) ?? 0;
     if ($currency === 'BS' && $rate <= 0) {
         throw new ApiException('Indica la tasa de producción para convertir el costo en bolívares a dólares.');
     }
@@ -1107,6 +1161,8 @@ function saveEntity(PDO $pdo, string $entity, array $data): int|string
     switch ($entity) {
         case 'supplier':
             return saveSupplier($pdo, $data);
+        case 'product':
+            return saveProduct($pdo, $data);
         case 'user':
             return saveUser($pdo, $data);
         case 'purchase':

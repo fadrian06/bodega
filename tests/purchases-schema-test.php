@@ -40,11 +40,16 @@ register_shutdown_function(static function (): void {
             'items' => [[
                 'description' => 'Artículo de prueba',
                 'price_usd' => '4',
-                'quantity' => '3',
+                'quantity' => '1.145',
                 'subtotal' => '6',
                 'currency' => 'USD',
             ]],
         ]);
+        $quantity = $pdo->prepare('SELECT quantity FROM purchase_items WHERE purchase_id = ?');
+        $quantity->execute([$purchaseId]);
+        if (abs((float)$quantity->fetchColumn() - 1.145) > 0.000001) {
+            throw new RuntimeException('La cantidad de compra debe conservar tres decimales.');
+        }
         savePayment($pdo, 'purchase', [
             'purchase_id' => $purchaseId,
             'amount' => '2',

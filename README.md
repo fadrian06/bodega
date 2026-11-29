@@ -68,14 +68,14 @@ El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye 
 - Compras relacionadas con un proveedor, ID personalizado, fecha, hora, tasa, cliente, productos con subtotal en USD o Bs, precio de venta editable y cálculo del costo unitario en USD. Un producto escrito que no exista se agrega automáticamente al catálogo.
 - Pagos de compras en USD o Bs con tasa de conversión individual.
 - Registro de producción por lote, con producto existente o nuevo, fecha, cantidades y costo total en USD o Bs; el costo en Bs requiere tasa de cambio.
-- Productos agregados desde compras o producción, con precio de venta en USD y existencias calculadas automáticamente.
+- Productos que se pueden agregar y editar desde su sección, compras o producciones; al agregarlos se puede indicar la cantidad disponible inicial, y el nombre y el precio de venta en USD se pueden actualizar.
 - Fiados asociados a clientes, con productos del catálogo, cantidades y pagos en USD o Bs.
-- Las existencias son las cantidades compradas más las producidas menos las fiadas. Al editar o eliminar movimientos, el stock se recalcula y se impide reducirlo por debajo de lo ya fiado.
+- Las existencias son la cantidad inicial registrada al agregar el producto, más las cantidades compradas y producidas, menos las fiadas. Al editar o eliminar movimientos, el stock se recalcula y se impide reducirlo por debajo de lo ya fiado.
 - Costo unitario de cada lote de producción y costo promedio ponderado en el inventario, combinando compras y producción.
 - CRUD de clientes por apodo y usuarios registrados por Gmail; todos ingresan exclusivamente mediante Google.
 - Búsqueda en los listados.
 
-Las cantidades admiten fracciones. Los costos de producción se conservan en su moneda original y se convierten a USD para calcular el costo unitario; el inventario muestra el costo promedio ponderado de compras y producción como referencia, sin modificar automáticamente el precio de venta. Registrar compras actualiza los precios de venta. No hay ajuste manual del stock: los productos y sus existencias provienen del historial de compras, producción y fiados.
+Las cantidades admiten fracciones. La cantidad disponible inicial se registra al agregar el producto; después, las existencias se calculan con compras, producciones y fiados. Los costos de producción se conservan en su moneda original y se convierten a USD para calcular el costo unitario; el inventario muestra el costo promedio ponderado de compras y producción como referencia, sin modificar automáticamente el precio de venta. Registrar compras actualiza los precios de venta.
 
 La aplicación crea las tablas que falten con el esquema SQL vigente; no ejecuta migraciones históricas ni importa datos entre motores. El esquema incluye `purchases.supplier_rif`, `purchases.date`, `purchases.time`, `purchase_items.product_name`, `fiados.client_nickname`, `fiados.date`, `fiado_items.product_name`, `fiado_items.product_price_usd` y `productions.product_name`, `date` y `cost`. Cuando se requiera un cambio futuro del esquema, se añadirá la migración correspondiente para conservar los datos existentes.
 
