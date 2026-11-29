@@ -19,11 +19,50 @@ register_shutdown_function(static function (): void {
         }
 
         $columns = array_column($pdo->query('PRAGMA table_info(stock_withdrawals)')->fetchAll(), 'name');
-        foreach (['id', 'product_name', 'date', 'quantity', 'reason'] as $column) {
+        foreach (['id', 'product_name', 'date', 'quantity', 'reason', 'user_email'] as $column) {
             if (!in_array($column, $columns, true)) {
                 throw new RuntimeException("Falta la columna {$column} en el historial de retiros.");
             }
         }
+        $userForeignKey = array_filter(
+            $pdo->query('PRAGMA foreign_key_list(stock_withdrawals)')->fetchAll(),
+            static fn(array $foreignKey): bool => $foreignKey['table'] === 'users'
+                && $foreignKey['from'] === 'user_email'
+                && $foreignKey['to'] === 'email'
+                && strtoupper($foreignKey['on_update']) === 'CASCADE'
+                && strtoupper($foreignKey['on_delete']) === 'RESTRICT'
+        );
+        if ($userForeignKey === []) {
+            throw new RuntimeException('El correo del usuario del retiro debe tener una clave foránea a users.email.');
+        }
+
+        $legacyPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $legacyPdo->exec(<<<'SQL'
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE users (email TEXT PRIMARY KEY COLLATE NOCASE NOT NULL);
+            CREATE TABLE stock_withdrawals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_name TEXT NOT NULL,
+                date TEXT NOT NULL,
+                quantity REAL NOT NULL,
+                reason TEXT NOT NULL
+            );
+            INSERT INTO stock_withdrawals(product_name, date, quantity, reason)
+            VALUES ('Producto anterior', '2026-11-29', 1, 'personal');
+            SQL);
+        ensureStockWithdrawalUserEmailColumn($legacyPdo);
+        ensureStockWithdrawalUserEmailColumn($legacyPdo);
+        $legacyWithdrawal = $legacyPdo->query('SELECT id, user_email FROM stock_withdrawals')->fetch();
+        $legacyForeignKeys = $legacyPdo->query('PRAGMA foreign_key_list(stock_withdrawals)')->fetchAll();
+        if (!$legacyWithdrawal || $legacyWithdrawal['user_email'] !== null
+            || !array_filter($legacyForeignKeys, static fn(array $foreignKey): bool => $foreignKey['table'] === 'users'
+                && $foreignKey['from'] === 'user_email' && $foreignKey['to'] === 'email')) {
+            throw new RuntimeException('La migración debe preservar los retiros existentes y añadir la FK de forma idempotente.');
+        }
+
+        $pdo->prepare('INSERT INTO users(email) VALUES (?)')->execute(['retirador@gmail.com']);
+        $pdo->prepare('INSERT INTO users(email) VALUES (?)')->execute(['editor@gmail.com']);
+        $_SESSION['user_email'] = 'retirador@gmail.com';
 
         $productName = saveEntity($pdo, 'product', [
             'name' => 'Arroz para retiros',
@@ -39,6 +78,9 @@ register_shutdown_function(static function (): void {
         ]);
         if (!is_int($personalWithdrawalId) || abs(availableProductStock($pdo, $productName) - 6.5) > 0.0001) {
             throw new RuntimeException('El retiro por consumo debe descontarse del inventario.');
+        }
+        if ($pdo->query('SELECT user_email FROM stock_withdrawals WHERE id = ' . $personalWithdrawalId)->fetchColumn() !== 'retirador@gmail.com') {
+            throw new RuntimeException('Cada retiro nuevo debe guardar el correo del usuario que lo registra.');
         }
 
         $giftWithdrawalId = saveEntity($pdo, 'withdrawal', [
@@ -81,6 +123,7 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('Una edición rechazada debe revertirse sin cambiar el inventario.');
         }
 
+        $_SESSION['user_email'] = 'editor@gmail.com';
         saveEntity($pdo, 'withdrawal', [
             'id' => $personalWithdrawalId,
             'product_name' => $productName,
@@ -88,6 +131,9 @@ register_shutdown_function(static function (): void {
             'quantity' => '2,5',
             'reason' => 'gift',
         ]);
+        if ($pdo->query('SELECT user_email FROM stock_withdrawals WHERE id = ' . $personalWithdrawalId)->fetchColumn() !== 'retirador@gmail.com') {
+            throw new RuntimeException('Editar un retiro no debe reemplazar el usuario que lo registró.');
+        }
         $withdrawals = dashboardData($pdo)['withdrawals'];
         if (count($withdrawals) !== 2 || $withdrawals[1]['reason'] !== 'gift'
             || $withdrawals[1]['product_name'] !== $productName || $withdrawals[1]['quantity'] != 2.5

@@ -89,7 +89,7 @@ register_shutdown_function(static function (): void {
             'name' => 'Producto dinámico',
             'sale_price_usd' => '12',
             'fiado_price_usd' => '10',
-            'category' => '',
+            'category_name' => '',
         ]);
         $assertNear((float)$getFiado($partiallyPaidFiado)['items'][0]['unit_price_usd'], 10, 'Cambiar solo el precio de venta no debe ajustar fiados abiertos');
         $assertNear((float)$getFiado($openFiado)['items'][0]['unit_price_usd'], 11, 'Cambiar solo el precio de venta conserva los precios particulares de los fiados');
@@ -100,7 +100,7 @@ register_shutdown_function(static function (): void {
             'name' => 'Producto dinámico',
             'sale_price_usd' => '12',
             'fiado_price_usd' => '12',
-            'category' => '',
+            'category_name' => '',
         ]);
         $assertNear((float)$getFiado($partiallyPaidFiado)['items'][0]['unit_price_usd'], 12, 'Actualizar el producto debe ajustar un fiao parcialmente pagado');
         $assertNear((float)$getFiado($openFiado)['items'][0]['unit_price_usd'], 12, 'Actualizar el producto debe ajustar un fiao abierto');
@@ -137,12 +137,11 @@ register_shutdown_function(static function (): void {
         $assertNear((float)$getFiado($partiallyPaidFiado)['items'][0]['unit_price_usd'], 13, 'Editar un fiao no debe propagar su precio a otro fiao');
         $assertNear((float)$pdo->query("SELECT fiado_price_usd FROM products WHERE name = 'Producto dinámico'")->fetchColumn(), 13, 'Editar un fiao no debe cambiar el precio del catálogo');
 
-        $pdo->exec("INSERT INTO product_opening_stocks(product_name, quantity) VALUES ('Leche', 5)");
         $productionId = saveProduction($pdo, [
-            'product_name' => 'Queso',
+            'production_description' => 'Queso',
             'production_date' => '2026-11-27',
             'quantity' => '5',
-            'milk_quantity' => '1',
+            'inputs' => [['product_name' => 'Producto dinámico', 'quantity' => '1']],
             'sale_price_usd' => '8',
             'fiado_price_usd' => '8',
         ]);
@@ -151,20 +150,20 @@ register_shutdown_function(static function (): void {
         savePayment($pdo, 'fiado', ['fiado_id' => $paidCheeseFiado, 'amount' => '8', 'currency' => 'USD']);
         saveProduction($pdo, [
             'id' => $productionId,
-            'product_name' => 'Queso',
+            'production_description' => 'Queso',
             'production_date' => '2026-11-27',
             'quantity' => '5',
-            'milk_quantity' => '1',
+            'inputs' => [['product_name' => 'Producto dinámico', 'quantity' => '1']],
             'sale_price_usd' => '9',
             'fiado_price_usd' => '8',
         ]);
         $assertNear((float)$getFiado($openCheeseFiado)['items'][0]['unit_price_usd'], 8, 'Cambiar el precio de venta en Producciones no debe cambiar los fiados');
         saveProduction($pdo, [
             'id' => $productionId,
-            'product_name' => 'Queso',
+            'production_description' => 'Queso',
             'production_date' => '2026-11-27',
             'quantity' => '5',
-            'milk_quantity' => '1',
+            'inputs' => [['product_name' => 'Producto dinámico', 'quantity' => '1']],
             'sale_price_usd' => '9',
             'fiado_price_usd' => '9',
         ]);

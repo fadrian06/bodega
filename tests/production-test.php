@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require __DIR__ . '/schema-test-helpers.php';
+
 putenv('BODEGA_DB_PATH=:memory:');
 $_GET['action'] = 'status';
 $_SERVER['REQUEST_METHOD'] = 'GET';
@@ -13,40 +15,32 @@ register_shutdown_function(static function (): void {
 
     try {
         $pdo = db();
-        $products = $pdo->query('SELECT name FROM products ORDER BY name')->fetchAll(PDO::FETCH_COLUMN);
-        foreach (['Leche', 'Queso'] as $requiredProduct) {
-            if (!in_array($requiredProduct, $products, true)) {
-                throw new RuntimeException("Debe existir el producto preinstalado {$requiredProduct}.");
+        $assertNear = static function (float $actual, float $expected, string $field): void {
+            if (abs($actual - $expected) > 0.0001) {
+                throw new RuntimeException("{$field}: esperado {$expected}, recibido {$actual}.");
             }
+        };
+        $initialProducts = $pdo->query('SELECT name FROM products')->fetchAll(PDO::FETCH_COLUMN);
+        if ($initialProducts !== []) {
+            throw new RuntimeException('Una base nueva no debe iniciar con productos preinstalados.');
         }
-        $pdo->exec("DELETE FROM products WHERE name IN ('Leche', 'Queso')");
-        ensureProductionMilkQuantityColumn($pdo);
-        $seededAgain = $pdo->query("SELECT name FROM products WHERE name IN ('Leche', 'Queso') ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
-        if ($seededAgain !== ['Leche', 'Queso']) {
-            throw new RuntimeException('Los productos permanentes deben reponerse si faltan.');
+        $initialCategories = $pdo->query('SELECT name, is_active FROM categories ORDER BY name')->fetchAll();
+        if ($initialCategories !== []) {
+            throw new RuntimeException('Una base nueva no debe iniciar con categorías preinstaladas.');
         }
 
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor de prueba', 'J-12345678-9']);
-        $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Cliente de prueba']);
         savePurchase($pdo, [
             'id' => 'PRODUCTION-TEST-PURCHASE',
             'supplier_id' => 'J-12345678-9',
             'purchase_date' => '2026-11-27',
             'exchange_rate' => '',
             'items' => [[
-                'description' => 'Leche',
-                'sale_price_usd' => '3',
-                'fiado_price_usd' => '2,75',
-                'quantity' => '10',
-                'subtotal' => '20',
-                'currency' => 'USD',
+                'description' => 'Leche', 'sale_price_usd' => '3', 'fiado_price_usd' => '2,75',
+                'quantity' => '10', 'subtotal' => '20', 'currency' => 'USD',
             ], [
-                'description' => 'Queso',
-                'sale_price_usd' => '4',
-                'fiado_price_usd' => '3,50',
-                'quantity' => '5',
-                'subtotal' => '10',
-                'currency' => 'USD',
+                'description' => 'Harina', 'sale_price_usd' => '2,50', 'fiado_price_usd' => '2,25',
+                'quantity' => '10', 'subtotal' => '20', 'currency' => 'USD',
             ]],
         ]);
         savePurchase($pdo, [
@@ -55,140 +49,141 @@ register_shutdown_function(static function (): void {
             'purchase_date' => '2026-11-28',
             'exchange_rate' => '50',
             'items' => [[
-                'description' => 'Leche',
-                'sale_price_usd' => '3',
-                'fiado_price_usd' => '2,75',
-                'quantity' => '10',
-                'subtotal' => '1500',
-                'currency' => 'BS',
+                'description' => 'Leche', 'sale_price_usd' => '3', 'fiado_price_usd' => '2,75',
+                'quantity' => '10', 'subtotal' => '1500', 'currency' => 'BS',
             ]],
         ]);
 
         $productionId = saveProduction($pdo, [
-            'product_name' => 'Queso',
+            'production_description' => 'Queso',
             'production_date' => '2026-11-27',
             'quantity' => '4',
-            'milk_quantity' => '6',
+            'inputs' => [
+                ['product_name' => 'Leche', 'quantity' => '6'],
+                ['product_name' => 'Harina', 'quantity' => '2'],
+            ],
             'sale_price_usd' => '5,25',
             'fiado_price_usd' => '4,75',
+            'save_recipe' => '1',
         ]);
         $data = dashboardData($pdo);
         $production = array_values(array_filter($data['productions'], static fn(array $item): bool => (int)$item['id'] === $productionId))[0] ?? null;
-        $product = array_values(array_filter($data['products'], static fn(array $item): bool => $item['id'] === 'Queso'))[0] ?? null;
-        $milk = array_values(array_filter($data['products'], static fn(array $item): bool => $item['id'] === 'Leche'))[0] ?? null;
-        if (!$production || !$product) {
-            throw new RuntimeException('No se encontró la producción o el producto registrado.');
+        $product = array_values(array_filter($data['products'], static fn(array $item): bool => $item['name'] === 'Queso'))[0] ?? null;
+        $milk = array_values(array_filter($data['products'], static fn(array $item): bool => $item['name'] === 'Leche'))[0] ?? null;
+        if (!$production || !$product || count($production['inputs']) !== 2 || count($data['productionRecipes']) !== 1) {
+            throw new RuntimeException('La producción debe guardar el producto, sus insumos y su configuración reutilizable.');
         }
+        $assertNear((float)$production['total_cost_usd'], 22, 'Costo estimado con el mayor costo de compra de cada insumo');
+        $assertNear((float)$production['unit_cost_usd'], 5.5, 'Costo estimado por unidad producida');
+        $assertNear((float)$product['sale_price_usd'], 5.25, 'Precio de venta aplicado al producto producido');
+        $assertNear((float)$product['fiado_price_usd'], 4.75, 'Precio de fiado aplicado al producto producido');
+        $assertNear((float)$product['stock'], 4, 'Existencias de producto producido');
+        $assertNear((float)$milk['highest_purchase_cost_usd'], 3, 'Mayor costo por unidad de Leche convertido desde Bs');
+        $assertNear((float)$milk['stock'], 14, 'Stock de Leche tras consumo');
+        $assertNear(availableProductStock($pdo, 'Harina'), 8, 'Stock de Harina tras consumo');
 
-        $assertNear = static function (float $actual, float $expected, string $field): void {
-            if (abs($actual - $expected) > 0.0001) {
-                throw new RuntimeException("{$field}: esperado {$expected}, recibido {$actual}.");
-            }
-        };
-        $assertNear((float)$production['milk_quantity'], 6, 'Leche consumida en el lote');
-        $assertNear((float)$production['total_cost_usd'], 18, 'Costo estimado usando la compra de leche más cara convertida a USD');
-        $assertNear((float)$production['unit_cost_usd'], 4.5, 'Costo estimado por kilo de queso con el mayor costo de leche');
-        $assertNear((float)$product['sale_price_usd'], 5.25, 'Precio de venta del queso actualizado desde Producciones');
-        $assertNear((float)$product['fiado_price_usd'], 4.75, 'Precio de fiado del queso actualizado desde Producciones');
-        $assertNear((float)$product['stock'], 9, 'Existencias de queso con producción');
-        $assertNear((float)$product['highest_purchase_cost_usd'], 2, 'Costo unitario más alto de compra del queso');
-        $assertNear((float)$milk['highest_purchase_cost_usd'], 3, 'Costo unitario más alto de compra de leche convertido a USD');
-        $assertNear((float)$milk['stock'], 14, 'Existencias de leche luego de consumir seis litros');
-        if ($product['stock_unit'] !== 'kilos' || $milk['stock_unit'] !== 'litros') {
-            throw new RuntimeException('Leche debe mostrarse por litros y Queso por kilos.');
-        }
-        saveProduction($pdo, [
-            'id' => $productionId,
-            'product_name' => 'Queso',
-            'production_date' => '2026-11-27',
-            'quantity' => '4',
-            'milk_quantity' => '6',
-            'sale_price_usd' => '6,50',
-            'fiado_price_usd' => '5,50',
+        $recipe = $data['productionRecipes'][0];
+        $assertNear((float)$recipe['inputs'][0]['quantity'], 2, 'Cantidad guardada en la receta');
+        $secondProductionId = saveProduction($pdo, [
+            'production_description' => $recipe['product_name'],
+            'production_date' => '2026-11-28',
+            'quantity' => '1',
+            'inputs' => $recipe['inputs'],
+            'sale_price_usd' => '5,25',
+            'fiado_price_usd' => '4,75',
         ]);
-        $assertNear((float)$pdo->query("SELECT sale_price_usd FROM products WHERE name = 'Queso'")->fetchColumn(), 6.5, 'Precio de venta del queso actualizado al editar una producción');
-        $assertNear((float)$pdo->query("SELECT fiado_price_usd FROM products WHERE name = 'Queso'")->fetchColumn(), 5.5, 'Precio de fiado del queso actualizado al editar una producción');
+        $assertNear(availableProductStock($pdo, 'Leche'), 8, 'La segunda producción consume los insumos de la receta guardada');
+        $assertNear(availableProductStock($pdo, 'Harina'), 6, 'El segundo lote consume harina según su receta');
 
-        foreach ([
-            static fn() => saveProduction($pdo, [
-                'product_name' => 'Harina',
-                'production_date' => '2026-11-27',
-                'quantity' => '1',
-                'milk_quantity' => '1',
-            ]),
-            static fn() => saveProduction($pdo, [
-                'product_name' => 'Queso',
-                'production_date' => '2026-11-27',
-                'quantity' => '1',
-                'milk_quantity' => '21',
-            ]),
-        ] as $invalidProduction) {
-            try {
-                $invalidProduction();
-                throw new RuntimeException('Debe rechazarse producir otro producto o consumir más leche que la disponible.');
-            } catch (ApiException) {
-            }
+        saveEntity($pdo, 'recipe', [
+            'product_name' => 'Queso',
+            'inputs' => [['product_name' => 'Leche', 'quantity' => '3']],
+        ]);
+        $updatedRecipeInputs = $pdo->query("SELECT input_product_name, quantity FROM production_recipe_inputs WHERE production_product_name = 'Queso'")->fetchAll();
+        if (count($updatedRecipeInputs) !== 1 || $updatedRecipeInputs[0]['input_product_name'] !== 'Leche') {
+            throw new RuntimeException('Editar una receta debe reemplazar sus insumos.');
         }
+        $assertNear((float)$updatedRecipeInputs[0]['quantity'], 3, 'Cantidad editada en la receta');
+        deleteEntity($pdo, 'recipe', 'Queso');
+        if ((int)$pdo->query("SELECT COUNT(*) FROM production_recipes WHERE product_name = 'Queso'")->fetchColumn() !== 0) {
+            throw new RuntimeException('Eliminar una receta no debe dejarla disponible en Producciones.');
+        }
+
+        saveProduction($pdo, [
+            'id' => $secondProductionId,
+            'production_description' => 'Pan',
+            'production_date' => '2026-11-29',
+            'quantity' => '3',
+            'inputs' => [['product_name' => 'Harina', 'quantity' => '1,5']],
+            'sale_price_usd' => '0,99',
+            'fiado_price_usd' => '0,88',
+        ]);
+        $assertNear(availableProductStock($pdo, 'Pan'), 3, 'Crear un producto nuevo al registrar una producción');
+        $assertNear(availableProductStock($pdo, 'Queso'), 4, 'Cambiar producto producido al editar un lote');
+        $assertNear(availableProductStock($pdo, 'Harina'), 6.5, 'Restaurar/recalcular los insumos al editar un lote');
+        $assertNear((float)$pdo->query("SELECT sale_price_usd FROM products WHERE name = 'Pan'")->fetchColumn(), 0.99, 'Precio de venta de producto producido');
+
+        try {
+            saveProduction($pdo, [
+                'production_description' => 'Pan',
+                'production_date' => '2026-11-29',
+                'quantity' => '1',
+                'inputs' => [['product_name' => 'Leche', 'quantity' => '100']],
+                'sale_price_usd' => '1',
+                'fiado_price_usd' => '1',
+            ]);
+            throw new RuntimeException('No debe consumirse más inventario del disponible.');
+        } catch (ApiException) {
+        }
+        $assertNear(availableProductStock($pdo, 'Leche'), 14, 'El rechazo por insuficiencia no debe alterar el stock');
 
         $fiadoId = saveFiado($pdo, [
-            'client_id' => 'Cliente de prueba',
-            'fiado_date' => '2026-11-27',
-            'items' => [[
-                'product_id' => 'Queso',
-                'quantity' => '8',
-                'unit_price_usd' => '3',
-            ]],
+            'client_id' => 'Cliente de producción',
+            'fiado_date' => '2026-11-29',
+            'items' => [['product_id' => 'Queso', 'quantity' => '4', 'unit_price_usd' => '4,75']],
         ]);
-        $assertNear(availableProductStock($pdo, 'Queso'), 1, 'Stock de queso luego de registrar fiados');
-        $assertNear(availableProductStock($pdo, 'Leche'), 14, 'Stock de leche luego del fiao de queso');
-
+        if ((int)$pdo->query("SELECT COUNT(*) FROM clients WHERE nickname = 'Cliente de producción'")->fetchColumn() !== 1) {
+            throw new RuntimeException('Guardar un fiao con un cliente nuevo debe registrar también al cliente.');
+        }
         foreach ([
             static fn() => saveProduction($pdo, [
-                'id' => $productionId,
-                'product_name' => 'Queso',
-                'production_date' => '2026-11-27',
-                'quantity' => '2',
-                'milk_quantity' => '5',
+                'id' => $productionId, 'production_description' => 'Queso', 'production_date' => '2026-11-27',
+                'quantity' => '2', 'inputs' => [['product_name' => 'Leche', 'quantity' => '1']],
+                'sale_price_usd' => '5,25', 'fiado_price_usd' => '4,75',
             ]),
             static fn() => deleteEntity($pdo, 'production', $productionId),
         ] as $unsafeChange) {
             try {
                 $unsafeChange();
-                throw new RuntimeException('Se permitió reducir la producción por debajo de las unidades fiadas.');
+                throw new RuntimeException('No debe reducirse el producto producido por debajo de lo fiado.');
             } catch (ApiException $error) {
-                if (!str_contains($error->getMessage(), 'fiad')) {
+                if (!str_contains($error->getMessage(), 'Queso')) {
                     throw $error;
                 }
             }
         }
-        $assertNear(availableProductStock($pdo, 'Queso'), 1, 'Stock conservado al rechazar cambios inseguros');
-        $assertNear(availableProductStock($pdo, 'Leche'), 14, 'Consumo de leche conservado al rechazar cambios inseguros');
-
+        $assertNear(availableProductStock($pdo, 'Queso'), 0, 'El inventario queda intacto tras rechazar reducciones inseguras');
         deleteEntity($pdo, 'fiado', $fiadoId);
         deleteEntity($pdo, 'production', $productionId);
-        $assertNear(availableProductStock($pdo, 'Queso'), 5, 'Stock de queso luego de eliminar producción');
-        $assertNear(availableProductStock($pdo, 'Leche'), 20, 'La leche vuelve al inventario al eliminar producción');
-
-        try {
-            saveProduction($pdo, [
-                'product_name' => 'Queso',
-                'production_date' => '2026-11-27',
-                'quantity' => '1',
-                'milk_quantity' => '0',
-            ]);
-            throw new RuntimeException('No debe aceptarse una producción sin indicar leche consumida.');
-        } catch (ApiException) {
-        }
+        deleteEntity($pdo, 'production', $secondProductionId);
+        $assertNear(availableProductStock($pdo, 'Queso'), 0, 'Eliminar lotes restaura el stock producido');
+        $assertNear(availableProductStock($pdo, 'Leche'), 20, 'Eliminar lote restaura los insumos');
+        $assertNear(availableProductStock($pdo, 'Harina'), 10, 'Eliminar todos los lotes restaura los insumos');
 
         $legacy = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-        $legacy->exec("CREATE TABLE products (name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL, price_usd REAL NOT NULL DEFAULT 0)");
-        $legacy->exec("CREATE TABLE productions (id INTEGER PRIMARY KEY AUTOINCREMENT, product_name TEXT NOT NULL, date TEXT NOT NULL, quantity REAL NOT NULL, cost REAL NOT NULL, currency TEXT NOT NULL, exchange_rate REAL NOT NULL DEFAULT 0)");
+        $legacy->exec('PRAGMA foreign_keys = ON');
+        $legacy->exec("CREATE TABLE products (name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL, fiado_price_usd REAL NOT NULL DEFAULT 0, sale_price_usd REAL NOT NULL DEFAULT 0, category TEXT NOT NULL DEFAULT '')");
+        $legacy->exec("CREATE TABLE productions (id INTEGER PRIMARY KEY AUTOINCREMENT, product_name TEXT NOT NULL, date TEXT NOT NULL, quantity REAL NOT NULL, cost REAL NOT NULL, currency TEXT NOT NULL, exchange_rate REAL NOT NULL DEFAULT 0, milk_quantity REAL NOT NULL DEFAULT 0)");
         $legacy->exec("INSERT INTO products(name) VALUES ('Queso')");
-        $legacy->exec("INSERT INTO productions(product_name, date, quantity, cost, currency, exchange_rate) VALUES ('Queso', '2026-11-27', 2, 4, 'USD', 0)");
+        $legacy->exec("INSERT INTO productions(product_name, date, quantity, cost, currency, exchange_rate, milk_quantity) VALUES ('Queso', '2026-11-27', 2, 4, 'USD', 0, 3)");
         initializeSqliteSchema($legacy);
-        $legacyProduction = $legacy->query('SELECT quantity, cost, milk_quantity FROM productions')->fetch();
-        if (!$legacyProduction || (float)$legacyProduction['quantity'] !== 2.0 || (float)$legacyProduction['cost'] !== 4.0 || (float)$legacyProduction['milk_quantity'] !== 0.0) {
-            throw new RuntimeException('La migración debe preservar las producciones existentes y agregar leche consumida en cero.');
+        $legacyProduction = $legacy->query('SELECT quantity, cost FROM productions')->fetch();
+        $legacyInputs = $legacy->query("SELECT product_name, quantity FROM production_inputs WHERE production_id = 1")->fetch();
+        if (!$legacyProduction || (float)$legacyProduction['quantity'] !== 2.0 || (float)$legacyProduction['cost'] !== 4.0
+            || !$legacyInputs || $legacyInputs['product_name'] !== 'Leche' || (float)$legacyInputs['quantity'] !== 3.0
+            || isset(testTableColumns($legacy, 'productions')['milk_quantity'])
+            || isset(testTableColumns($legacy, 'products')['category'])) {
+            throw new RuntimeException('La migración debe conservar los lotes y convertir el consumo de leche en insumos genéricos.');
         }
 
         fwrite(STDOUT, "production-test-passed\n");

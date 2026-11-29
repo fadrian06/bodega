@@ -13,40 +13,11 @@ register_shutdown_function(static function (): void {
 
     try {
         $pdo = db();
-        foreach (['Leche', 'Queso'] as $requiredProduct) {
-            try {
-                deleteEntity($pdo, 'product', $requiredProduct);
-                throw new RuntimeException("No debe poder eliminarse el producto permanente {$requiredProduct}.");
-            } catch (ApiException) {
-            }
-        }
-        try {
-            saveEntity($pdo, 'product', [
-                'original_name' => 'Queso',
-                'name' => 'Queso fresco',
-                'sale_price_usd' => '2,50',
-                'fiado_price_usd' => '2,25',
-            ]);
-            throw new RuntimeException('No debe poder renombrarse el producto permanente Queso.');
-        } catch (ApiException) {
-        }
-        $updatedCheeseName = saveEntity($pdo, 'product', [
-            'original_name' => 'Queso',
-            'name' => 'Queso',
-            'sale_price_usd' => '3,75',
-            'fiado_price_usd' => '3,25',
-        ]);
-        $cheese = array_values(array_filter(
-            dashboardData($pdo)['products'],
-            static fn(array $item): bool => $item['name'] === 'Queso'
-        ))[0] ?? null;
-        if ($updatedCheeseName !== 'Queso' || !$cheese || abs((float)$cheese['sale_price_usd'] - 3.75) > 0.0001
-            || abs((float)$cheese['fiado_price_usd'] - 3.25) > 0.0001) {
-            throw new RuntimeException('Deben poder actualizarse por separado los precios de venta y fiado de Queso.');
-        }
+        saveEntity($pdo, 'category', ['name' => 'Abarrotes', 'is_active' => '1']);
+        saveEntity($pdo, 'category', ['name' => 'Limpieza', 'is_active' => '1']);
         $productName = saveEntity($pdo, 'product', [
             'name' => 'Producto editable de prueba',
-            'category' => 'Abarrotes',
+            'category_name' => 'Abarrotes',
             'sale_price_usd' => '1,25',
             'fiado_price_usd' => '1,10',
             'initial_stock' => '5,5',
@@ -73,7 +44,7 @@ register_shutdown_function(static function (): void {
             dashboardData($pdo)['products'],
             static fn(array $item): bool => $item['name'] === $zeroStockName
         ))[0] ?? null;
-        if (!$zeroStockProduct || (int)$zeroStockProduct['can_delete'] !== 1 || ($zeroStockProduct['category'] ?? null) !== '') {
+        if (!$zeroStockProduct || (int)$zeroStockProduct['can_delete'] !== 1 || $zeroStockProduct['category'] !== null) {
             throw new RuntimeException('Un producto sin existencias iniciales ni movimientos debe poder eliminarse.');
         }
         deleteEntity($pdo, 'product', $zeroStockName);
@@ -95,6 +66,16 @@ register_shutdown_function(static function (): void {
         if (!$openingStockOnly || (int)$openingStockOnly['can_delete'] !== 0) {
             throw new RuntimeException('El stock inicial debe impedir que se elimine un producto sin movimientos.');
         }
+        saveEntity($pdo, 'product', [
+            'original_name' => $openingStockOnlyName,
+            'name' => $openingStockOnlyName,
+            'sale_price_usd' => '2,00',
+            'fiado_price_usd' => '1,75',
+            'initial_stock' => '2,5',
+        ]);
+        if (abs(availableProductStock($pdo, $openingStockOnlyName) - 2.5) > 0.0001) {
+            throw new RuntimeException('La cantidad disponible inicial debe poder actualizarse desde el producto.');
+        }
         try {
             deleteEntity($pdo, 'product', $openingStockOnlyName);
             throw new RuntimeException('No debe permitirse eliminar un producto con existencias iniciales.');
@@ -113,6 +94,55 @@ register_shutdown_function(static function (): void {
 
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor de prueba', 'J-12345678-9']);
         $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Cliente de prueba']);
+        $stockEditName = saveEntity($pdo, 'product', [
+            'name' => 'Producto para editar stock inicial',
+            'sale_price_usd' => '2,00',
+            'fiado_price_usd' => '2,00',
+            'initial_stock' => '1,5',
+        ]);
+        savePurchase($pdo, [
+            'id' => 'PRODUCT-INITIAL-STOCK-PURCHASE',
+            'supplier_id' => 'J-12345678-9',
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => $stockEditName,
+                'sale_price_usd' => '2,00',
+                'fiado_price_usd' => '2,00',
+                'quantity' => '1',
+                'subtotal' => '1',
+                'currency' => 'USD',
+            ]],
+        ]);
+        saveFiado($pdo, [
+            'client_id' => 'Cliente de prueba',
+            'fiado_date' => '2026-11-27',
+            'items' => [['product_id' => $stockEditName, 'quantity' => '2.25', 'unit_price_usd' => '2']],
+        ]);
+        try {
+            saveEntity($pdo, 'product', [
+                'original_name' => $stockEditName,
+                'name' => $stockEditName,
+                'sale_price_usd' => '2,00',
+                'fiado_price_usd' => '2,00',
+                'initial_stock' => '0',
+            ]);
+            throw new RuntimeException('No debe reducirse el stock inicial y dejar existencias negativas.');
+        } catch (ApiException) {
+        }
+        if (abs(availableProductStock($pdo, $stockEditName) - 0.25) > 0.0001) {
+            throw new RuntimeException('Un cambio rechazado debe conservar el stock inicial anterior.');
+        }
+        saveEntity($pdo, 'product', [
+            'original_name' => $stockEditName,
+            'name' => $stockEditName,
+            'sale_price_usd' => '2,00',
+            'fiado_price_usd' => '2,00',
+            'initial_stock' => '2',
+        ]);
+        if (abs(availableProductStock($pdo, $stockEditName) - 0.75) > 0.0001) {
+            throw new RuntimeException('La cantidad inicial actualizada debe reflejarse en el inventario.');
+        }
         $purchaseId = savePurchase($pdo, [
             'id' => 'PRODUCT-TEST-PURCHASE',
             'supplier_id' => 'J-12345678-9',
@@ -143,10 +173,10 @@ register_shutdown_function(static function (): void {
         $renamedProduct = saveEntity($pdo, 'product', [
             'original_name' => $productName,
             'name' => 'Producto editable renombrado',
-            'category' => 'Limpieza',
+            'category_name' => 'Limpieza',
             'sale_price_usd' => '2,50',
             'fiado_price_usd' => '2,00',
-            'initial_stock' => '100',
+            'initial_stock' => '5,5',
         ]);
         if ($renamedProduct !== 'Producto editable renombrado') {
             throw new RuntimeException('La edición debe devolver el nombre actualizado.');

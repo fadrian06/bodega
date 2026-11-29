@@ -8,8 +8,11 @@
         { id: 'purchases', label: 'Compras', icon: 'cart', group: 'Operaciones' },
         { id: 'fiados', label: 'Fiados', icon: 'credit', group: 'Operaciones' },
         { id: 'products', label: 'Productos', icon: 'box', group: 'Inventario' },
+        { id: 'combos', label: 'Combos', icon: 'box', group: 'Inventario' },
+        { id: 'categories', label: 'Categorías', icon: 'grid', group: 'Inventario' },
         { id: 'withdrawals', label: 'Retiros', icon: 'gift', group: 'Inventario' },
         { id: 'productions', label: 'Producciones', icon: 'factory', group: 'Inventario' },
+        { id: 'recipes', label: 'Recetas', icon: 'receipt', group: 'Inventario' },
         { id: 'suppliers', label: 'Proveedores', icon: 'store', group: 'Administración' },
         { id: 'clients', label: 'Clientes', icon: 'users', group: 'Administración' },
         { id: 'users', label: 'Usuarios', icon: 'shield', group: 'Administración' },
@@ -18,8 +21,11 @@
         purchases: { entity: 'purchase', title: 'Compras', singular: 'compra', icon: 'cart', description: 'Registra compras, costos y pagos a proveedores.' },
         fiados: { entity: 'fiado', title: 'Fiados', singular: 'fiao', icon: 'credit', description: 'Controla las cuentas por cobrar de tus clientes.' },
         products: { entity: 'product', title: 'Productos', singular: 'producto', icon: 'box', description: 'Administra el catálogo y los precios de venta y de fiado.' },
+        combos: { entity: 'combo', title: 'Combos', singular: 'combo', icon: 'box', description: 'Agrupa productos y calcula las unidades disponibles según sus componentes.' },
         withdrawals: { entity: 'withdrawal', title: 'Retiros', singular: 'retiro', icon: 'gift', description: 'Registra productos que salen del inventario por consumo o para regalar.' },
-        productions: { entity: 'production', title: 'Producciones', singular: 'producción', icon: 'factory', description: 'Registra los lotes de queso, la leche utilizada y sus costos estimados.' },
+        productions: { entity: 'production', title: 'Producciones', singular: 'producción', icon: 'factory', description: 'Registra lo que produces, los insumos consumidos y sus costos estimados.' },
+        recipes: { entity: 'recipe', title: 'Recetas', singular: 'receta', icon: 'receipt', description: 'Guarda y administra recetas para reutilizar insumos en tus producciones.' },
+        categories: { entity: 'category', title: 'Categorías', singular: 'categoría', icon: 'grid', description: 'Organiza los productos con categorías activas o inactivas.' },
         suppliers: { entity: 'supplier', title: 'Proveedores', singular: 'proveedor', icon: 'store', description: 'Gestiona los proveedores de tu bodega.' },
         clients: { entity: 'client', title: 'Clientes', singular: 'cliente', icon: 'users', description: 'Mantén a la mano los clientes que compran fiado.' },
         users: { entity: 'user', title: 'Usuarios', singular: 'usuario', icon: 'shield', description: 'Administra los accesos del equipo de trabajo.' },
@@ -353,16 +359,15 @@
     function renderActivity(item) {
         const isPurchase = item.type === 'purchase';
         const isProduction = item.type === 'production';
-        const editableProduction = isProduction && String(item.product_name).toLocaleLowerCase('es') === 'queso';
-        const element = isProduction && !editableProduction ? 'div' : 'button';
+        const element = 'button';
         const entity = isPurchase ? 'purchase' : isProduction ? 'production' : 'fiado';
         const title = isPurchase ? escapeHtml(item.id) : isProduction ? escapeHtml(item.product_name) : `Fiao de ${escapeHtml(item.client_name)}`;
-        const subtitle = isPurchase ? `${escapeHtml(item.supplier_name)} · ${item.items.length} productos` : isProduction ? `${number(item.quantity)} ${editableProduction ? 'kg de queso' : 'unidades producidas'}` : `${item.items.length} ${item.items.length === 1 ? 'producto' : 'productos'}`;
+        const subtitle = isPurchase ? `${escapeHtml(item.supplier_name)} · ${item.items.length} productos` : isProduction ? `${number(item.quantity)} unidades producidas` : `${item.items.length} ${item.items.length === 1 ? 'producto' : 'productos'}`;
         const date = isPurchase ? item.purchase_date : isProduction ? item.production_date : item.fiado_date;
         const amount = isPurchase ? item.total_usd : isProduction ? item.total_cost_usd : item.balance_usd;
-        const amountLabel = isPurchase ? 'compra' : isProduction ? editableProduction ? 'costo estimado' : 'costo' : item.balance_usd > 0 ? 'por cobrar' : 'saldado';
+        const amountLabel = isPurchase ? 'compra' : isProduction ? 'costo estimado' : item.balance_usd > 0 ? 'por cobrar' : 'saldado';
         const action = isProduction ? 'edit' : 'details';
-        const actionAttributes = element === 'button' ? `data-action="${action}" data-entity="${entity}" data-id="${escapeHtml(item.id)}"` : '';
+        const actionAttributes = `data-action="${action}" data-entity="${entity}" data-id="${escapeHtml(item.id)}"`;
         return `<${element} class="activity-row" ${actionAttributes}><span class="activity-icon ${isPurchase ? 'activity-purchase' : isProduction ? 'activity-production' : 'activity-fiado'}">${icon(isPurchase ? 'cart' : isProduction ? 'factory' : 'credit', 18)}</span><span class="activity-copy"><strong>${title}</strong><small>${subtitle}</small></span><span class="activity-date">${dateLabel(date)}</span><span class="activity-amount">${money(amount)}<small>${amountLabel}</small></span></${element}>`;
     }
 
@@ -372,22 +377,25 @@
 
     function renderCollection(view) {
         const config = meta[view];
-        const items = state.data?.[view] || [];
+        const items = view === 'recipes' ? state.data?.productionRecipes || [] : state.data?.[view] || [];
         const query = normalizeSearchText(state.query.trim());
         const filtered = query ? items.filter((item) => normalizeSearchText(JSON.stringify(item)).includes(query)) : items;
         const label = config.singular[0].toUpperCase() + config.singular.slice(1);
-        const createButton = `<button class="button button-primary" data-action="create" data-entity="${config.entity}">${icon('plus', 18)}<span>${view === 'products' ? 'Agregar producto' : view === 'purchases' ? 'Registrar compra' : view === 'fiados' ? 'Anotar fiao' : view === 'withdrawals' ? 'Registrar retiro' : view === 'productions' ? 'Registrar producción' : view === 'suppliers' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : `Nuevo ${config.singular}`}</span></button>`;
-        const emptyAction = query ? '' : `<button class="button button-primary button-small" data-action="create" data-entity="${config.entity}">${icon('plus', 16)} ${view === 'products' ? 'Agregar producto' : view === 'purchases' ? 'Registrar compra' : view === 'fiados' ? 'Anotar fiao' : view === 'withdrawals' ? 'Registrar retiro' : view === 'productions' ? 'Registrar producción' : `Agregar ${config.singular}`}</button>`;
+        const createLabel = view === 'products' ? 'Agregar producto' : view === 'combos' ? 'Crear combo' : view === 'recipes' ? 'Crear receta' : view === 'categories' ? 'Agregar categoría' : view === 'purchases' ? 'Registrar compra' : view === 'fiados' ? 'Anotar fiao' : view === 'withdrawals' ? 'Registrar retiro' : view === 'productions' ? 'Registrar producción' : view === 'suppliers' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : `Nuevo ${config.singular}`;
+        const createButton = `<button class="button button-primary" data-action="create" data-entity="${config.entity}">${icon('plus', 18)}<span>${createLabel}</span></button>`;
+        const emptyAction = query ? '' : `<button class="button button-primary button-small" data-action="create" data-entity="${config.entity}">${icon('plus', 16)} ${createLabel}</button>`;
         return `<section class="collection-heading"><div><div class="heading-kicker"><span>${icon(config.icon, 15)}</span> ADMINISTRACIÓN</div><h1>${config.title}</h1><p>${config.description}</p></div><div class="heading-actions">${createButton}</div></section>
             <section class="collection-summary"><div class="summary-intro"><span class="summary-icon">${icon(config.icon, 20)}</span><span><strong>${number(items.length, 0)} ${items.length === 1 ? config.singular : config.title.toLocaleLowerCase('es')}</strong><small>${summaryHint(view)}</small></span></div><div class="summary-count"><span class="summary-dot"></span>Información actualizada</div></section>
             <section class="panel table-panel"><div class="table-toolbar"><div><h2>${view === 'purchases' ? 'Historial de compras' : view === 'fiados' ? 'Cuentas de clientes' : `Listado de ${config.title.toLocaleLowerCase('es')}`}</h2><p>${filtered.length} ${filtered.length === 1 ? label.toLocaleLowerCase('es') : config.title.toLocaleLowerCase('es')}</p></div><label class="table-search">${icon('search', 17)}<input type="search" placeholder="Buscar ${config.title.toLocaleLowerCase('es')}..." value="${escapeHtml(state.query)}" data-search aria-label="Buscar ${config.title.toLocaleLowerCase('es')}"></label></div>
-                ${filtered.length ? renderTable(view, filtered) : emptyState(query ? 'search' : config.icon, query ? 'No encontramos resultados' : `Todavía no hay ${config.title.toLocaleLowerCase('es')}`, query ? 'Prueba con otro término de búsqueda.' : view === 'purchases' ? 'Registra tu primera compra para empezar a llevar el control.' : view === 'fiados' ? 'Anota tu primer fiao para empezar a llevar el control.' : view === 'products' ? 'Agrega productos desde aquí o al registrar compras y producciones. Puedes indicar las existencias iniciales y el stock se actualizará con esos movimientos menos los fiados y retiros.' : view === 'withdrawals' ? 'Registra los productos que retires del inventario por consumo o para regalar.' : view === 'productions' ? 'Registra tu primera producción de queso; se descontará la leche utilizada.' : view === 'suppliers' ? 'Agrega tu primer proveedor para empezar a llevar el control.' : view === 'clients' ? 'Agrega tu primer cliente para empezar a llevar el control.' : `Crea tu primer ${config.singular} para empezar a llevar el control.`, emptyAction)}
+                ${filtered.length ? renderTable(view, filtered) : emptyState(query ? 'search' : config.icon, query ? 'No encontramos resultados' : `Todavía no hay ${config.title.toLocaleLowerCase('es')}`, query ? 'Prueba con otro término de búsqueda.' : view === 'purchases' ? 'Registra tu primera compra para empezar a llevar el control.' : view === 'fiados' ? 'Anota tu primer fiao para empezar a llevar el control.' : view === 'products' ? 'Agrega productos desde aquí o al registrar compras y producciones. Puedes indicar las existencias iniciales y el stock se actualizará con esos movimientos menos los fiados y retiros.' : view === 'combos' ? 'Crea combos con productos del catálogo; sus existencias se calculan automáticamente según los componentes.' : view === 'withdrawals' ? 'Registra productos o combos que retires del inventario por consumo o para regalar.' : view === 'productions' ? 'Registra lo que produces y usa recetas para reutilizar insumos.' : view === 'recipes' ? 'Crea recetas reutilizables con el producto que elaboras y sus insumos.' : `Crea tu primer ${config.singular} para empezar a llevar el control.`, emptyAction)}
             </section>`;
     }
 
     function summaryHint(view) {
         if (view === 'fiados') return `${number(dueBalance(), 0)} cuentas por cobrar`;
         if (view === 'products') return `${number(state.data.products.reduce((sum, product) => sum + Number(product.stock), 0), 0)} unidades disponibles`;
+        if (view === 'combos') return `${number((state.data.combos || []).reduce((sum, combo) => sum + Number(combo.available), 0), 0)} unidades de combos disponibles`;
+        if (view === 'categories') return `${state.data.categories.filter((category) => Number(category.is_active) === 1).length} activas · ${state.data.categories.filter((category) => Number(category.is_active) !== 1).length} inactivas`;
         if (view === 'withdrawals') {
             const withdrawals = state.data.withdrawals || [];
             const consumptionCount = withdrawals.filter((item) => item.reason === 'personal').length;
@@ -395,9 +403,10 @@
             return `${consumptionCount} por consumo · ${gifts} ${gifts === 1 ? 'regalo' : 'regalos'}`;
         }
         if (view === 'purchases') return `${money(state.data.purchases.reduce((sum, item) => sum + Number(item.total_usd), 0))} en compras`;
+        if (view === 'recipes') return `${number(state.data.productionRecipes.length, 0)} recetas reutilizables`;
         if (view === 'productions') {
-            const cheeseProductions = state.data.productions.filter((item) => String(item.product_name).toLocaleLowerCase('es') === 'queso');
-            return `${number(cheeseProductions.reduce((sum, item) => sum + Number(item.quantity), 0))} kg de queso · ${money(cheeseProductions.reduce((sum, item) => sum + Number(item.total_cost_usd), 0))} en costos estimados`;
+            const productions = state.data.productions || [];
+            return `${number(productions.reduce((sum, item) => sum + Number(item.quantity), 0))} unidades producidas · ${money(productions.reduce((sum, item) => sum + Number(item.total_cost_usd), 0))} en costos estimados`;
         }
         if (view === 'users') return 'Accesos de tu equipo';
         return 'Todo en un mismo lugar';
@@ -407,9 +416,24 @@
         return `<div class="empty-state"><span class="empty-icon">${icon(iconName, 23)}</span><h3>${title}</h3><p>${description}</p>${extra}</div>`;
     }
 
+
     function renderTable(view, items) {
-        const renderers = { suppliers: supplierTable, clients: clientTable, products: productTable, users: userTable, purchases: purchaseTable, fiados: fiadoTable, productions: productionTable, withdrawals: withdrawalTable };
+        const renderers = { suppliers: supplierTable, clients: clientTable, products: productTable, combos: comboTable, recipes: recipeTable, categories: categoryTable, users: userTable, purchases: purchaseTable, fiados: fiadoTable, productions: productionTable, withdrawals: withdrawalTable };
         return renderers[view](items);
+    }
+
+    function recipeTable(items) {
+        return `<div class="table-scroll"><table><thead><tr><th>PRODUCTO ELABORADO</th><th>INSUMOS Y CANTIDADES POR LOTE</th><th></th></tr></thead><tbody>${items.map((recipe) => {
+            const inputs = recipe.inputs.map((input) => `${escapeHtml(input.product_name)} × ${number(input.quantity)}`).join('<br>');
+            return `<tr><td><strong>${escapeHtml(recipe.product_name)}</strong></td><td>${inputs}</td><td>${rowActions('recipe', recipe.product_name)}</td></tr>`;
+        }).join('')}</tbody></table></div>`;
+    }
+
+    function comboTable(items) {
+        return `<div class="table-scroll"><table><thead><tr><th>COMBO</th><th>PRODUCTOS INCLUIDOS</th><th>DISPONIBLES</th><th>PRECIO DE VENTA</th><th>PRECIO DE FIADO</th><th></th></tr></thead><tbody>${items.map((item) => {
+            const components = item.items.map((component) => `${escapeHtml(component.product_name)} × ${number(component.quantity)}`).join('<br>');
+            return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>${item.items.length} ${item.items.length === 1 ? 'producto componente' : 'productos componentes'}</small></span></td><td>${components}</td><td><span class="count-chip">${number(item.available, 0)} combos</span></td><td><strong class="price-cell">${money(item.sale_price_usd)}</strong></td><td><strong class="price-cell">${money(item.fiado_price_usd)}</strong></td><td>${rowActions('combo', item.id)}</td></tr>`;
+        }).join('')}</tbody></table></div>`;
     }
 
     function supplierTable(items) {
@@ -417,7 +441,7 @@
     }
 
     function clientTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>CLIENTE</th><th>FIADOS</th><th>SALDO PENDIENTE</th><th></th></tr></thead><tbody>${items.map((item) => {
+        return `<div class="table-scroll"><table><thead><tr><th>CLIENTE</th><th>FIADOS</th><th>PAGO PENDIENTE</th><th></th></tr></thead><tbody>${items.map((item) => {
             const records = state.data.fiados.filter((fiado) => String(fiado.client_id).toLowerCase() === String(item.id).toLowerCase());
             const balance = records.reduce((sum, fiado) => sum + Math.max(0, Number(fiado.balance_usd)), 0);
             return `<tr><td><div class="entity-cell"><span class="table-avatar avatar-tone-${toneIndex(item.id)}">${escapeHtml(initials(item.nickname))}</span><span class="entity-primary"><strong>${escapeHtml(item.nickname)}</strong><small>Cliente de la bodega</small></span></div></td><td><span class="count-chip">${number(records.length, 0)} ${records.length === 1 ? 'fiao' : 'fiados'}</span></td><td><span class="balance-cell ${balance > 0.005 ? 'balance-open' : 'balance-paid'}">${money(balance)}</span></td><td>${rowActions('client', item.id)}</td></tr>`;
@@ -430,10 +454,19 @@
             const stockClass = stock < 1 ? 'stock-empty' : stock < 5 ? 'stock-low' : 'stock-ok';
             const deleteAction = Number(item.can_delete) === 1 ? `<button class="row-action row-action-delete" data-action="delete" data-entity="product" data-id="${escapeHtml(item.id)}" aria-label="Eliminar producto ${escapeHtml(item.name)}" title="Eliminar producto">${icon('trash', 16)}</button>` : '';
             const unit = item.stock_unit || 'unidades';
-            const unitHint = unit === 'litros' ? 'Venta por litro' : unit === 'kilos' ? 'Venta por kilo' : 'Inicial + compras y producción − fiados y retiros';
+            const unitHint = 'Inicial + compras y producción − insumos, fiados y retiros';
             const categoryHint = item.category ? `<small>Categoría: ${escapeHtml(item.category)}</small>` : '';
-            const editLabel = ['Leche', 'Queso'].includes(item.name) ? `Actualizar precios de ${item.name}` : `Editar producto ${item.name}`;
+            const editLabel = `Editar producto ${item.name}`;
             return `<tr><td><div class="entity-cell"><span class="product-table-icon">${icon('box', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>${unitHint}</small>${categoryHint}</span></div></td><td><strong class="price-cell">${money(item.highest_purchase_cost_usd)}</strong></td><td><strong class="price-cell">${money(item.sale_price_usd)}</strong></td><td><strong class="price-cell">${money(item.fiado_price_usd)}</strong></td><td><span class="stock-number">${number(stock)}</span><small class="stock-unit">${escapeHtml(unit)}</small></td><td><span class="status-pill ${stockClass}"><i></i>${stock < 1 ? 'Agotado' : stock < 5 ? 'Por reponer' : 'Disponible'}</span></td><td><div class="row-actions"><button class="row-action" data-action="edit" data-entity="product" data-id="${escapeHtml(item.id)}" aria-label="${editLabel}" title="${editLabel}">${icon('edit', 16)}</button>${deleteAction}</div></td></tr>`;
+        }).join('')}</tbody></table></div>`;
+    }
+
+    function categoryTable(items) {
+        return `<div class="table-scroll"><table><thead><tr><th>CATEGORÍA</th><th>PRODUCTOS</th><th>ESTADO</th><th></th></tr></thead><tbody>${items.map((item) => {
+            const active = Number(item.is_active) === 1;
+            const productCount = state.data.products.filter((product) => String(product.category_id || '').toLocaleLowerCase('es') === String(item.name).toLocaleLowerCase('es')).length;
+            const deleteButton = `<button class="row-action row-action-delete" data-action="delete" data-entity="category" data-id="${escapeHtml(item.id)}" aria-label="Eliminar categoría ${escapeHtml(item.name)}" title="Eliminar categoría">${icon('trash', 16)}</button>`;
+            return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>Categoría de productos</small></span></td><td><span class="count-chip">${number(productCount, 0)} ${productCount === 1 ? 'producto' : 'productos'}</span></td><td><button class="status-pill ${active ? 'status-active' : 'status-pending'}" data-action="toggle-category" data-id="${escapeHtml(item.id)}" aria-label="${active ? 'Desactivar' : 'Activar'} categoría ${escapeHtml(item.name)}"><i></i>${active ? 'Activa' : 'Inactiva'}</button></td><td><div class="row-actions"><button class="row-action" data-action="edit" data-entity="category" data-id="${escapeHtml(item.id)}" aria-label="Editar categoría ${escapeHtml(item.name)}" title="Editar categoría">${icon('edit', 16)}</button>${deleteButton}</div></td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -454,21 +487,22 @@
     }
 
     function productionTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>FECHA</th><th>DESCRIPCIÓN</th><th>CANTIDAD PRODUCIDA</th><th>LECHE GASTADA</th><th>COSTO ESTIMADO</th><th>COSTO ESTIMADO POR KILO</th><th></th></tr></thead><tbody>${items.map((item) => {
-            const isCheese = String(item.product_name).toLocaleLowerCase('es') === 'queso';
-            const actions = isCheese
-                ? rowActions('production', item.id)
-                : `<div class="row-actions"><button class="row-action row-action-delete" data-action="delete" data-entity="production" data-id="${escapeHtml(item.id)}" aria-label="Eliminar producción">${icon('trash', 16)}</button></div>`;
-            return `<tr><td><span class="date-cell">${dateLabel(item.production_date)}</span></td><td><div class="entity-cell"><span class="product-table-icon">${icon('factory', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.product_name)}</strong><small>${isCheese ? 'Lote de queso' : 'Producción anterior'}</small></span></div></td><td><span class="count-chip">${number(item.quantity)} ${isCheese ? 'kg' : 'unidades'}</span></td><td>${isCheese ? `${number(item.milk_quantity)} litros` : '—'}</td><td><strong class="price-cell">${money(item.total_cost_usd)}</strong></td><td><strong class="price-cell">${money(item.unit_cost_usd)}</strong></td><td>${actions}</td></tr>`;
+        return `<div class="table-scroll"><table><thead><tr><th>FECHA</th><th>DESCRIPCIÓN</th><th>CANTIDAD PRODUCIDA</th><th>INSUMOS CONSUMIDOS</th><th>COSTO ESTIMADO</th><th>COSTO POR UNIDAD</th><th></th></tr></thead><tbody>${items.map((item) => {
+            const inputs = item.inputs?.length
+                ? item.inputs.map((input) => `${escapeHtml(input.product_name)}: ${number(input.quantity)}`).join('<br>')
+                : '—';
+            return `<tr><td><span class="date-cell">${dateLabel(item.production_date)}</span></td><td><div class="entity-cell"><span class="product-table-icon">${icon('factory', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.product_name)}</strong><small>Producción registrada</small></span></div></td><td><span class="count-chip">${number(item.quantity)} unidades</span></td><td>${inputs}</td><td><strong class="price-cell">${money(item.total_cost_usd)}</strong></td><td><strong class="price-cell">${money(item.unit_cost_usd)}</strong></td><td>${rowActions('production', item.id)}</td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
     function withdrawalTable(items) {
         return `<div class="table-scroll"><table><thead><tr><th>FECHA</th><th>PRODUCTO</th><th>CANTIDAD RETIRADA</th><th>MOTIVO</th><th></th></tr></thead><tbody>${items.map((item) => {
-            const product = state.data.products.find((entry) => String(entry.name).toLocaleLowerCase('es') === String(item.product_name).toLocaleLowerCase('es'));
-            const unit = product?.stock_unit || 'unidades';
+            const isCombo = item.item_type === 'combo';
+            const product = isCombo ? null : state.data.products.find((entry) => String(entry.name).toLocaleLowerCase('es') === String(item.product_name).toLocaleLowerCase('es'));
+            const unit = isCombo ? 'combos' : product?.stock_unit || 'unidades';
             const reason = item.reason === 'gift' ? 'Regalo' : 'Consumo';
-            return `<tr><td><span class="date-cell">${dateLabel(item.withdrawal_date)}</span></td><td><div class="entity-cell"><span class="product-table-icon">${icon('box', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.product_name)}</strong><small>Retiro de inventario</small></span></div></td><td><span class="count-chip">${number(item.quantity)} ${escapeHtml(unit)}</span></td><td>${escapeHtml(reason)}</td><td>${rowActions('withdrawal', item.id)}</td></tr>`;
+            const rowId = isCombo ? `combo:${item.id}` : item.id;
+            return `<tr><td><span class="date-cell">${dateLabel(item.withdrawal_date)}</span></td><td><div class="entity-cell"><span class="product-table-icon">${icon('box', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.product_name)}</strong><small>${isCombo ? 'Combo retirado' : 'Retiro de inventario'}</small></span></div></td><td><span class="count-chip">${number(item.quantity)} ${escapeHtml(unit)}</span></td><td>${escapeHtml(reason)}</td><td>${rowActions('withdrawal', rowId)}</td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -483,11 +517,15 @@
     }
 
     function itemFor(entity, id) {
-        const key = { supplier: 'suppliers', client: 'clients', product: 'products', user: 'users', purchase: 'purchases', fiado: 'fiados', production: 'productions', withdrawal: 'withdrawals' }[entity];
+        if (entity === 'withdrawal' && String(id).startsWith('combo:')) {
+            const withdrawalId = Number(String(id).slice(6));
+            return (state.data?.withdrawals || []).find((item) => item.item_type === 'combo' && Number(item.id) === withdrawalId);
+        }
+        const key = { supplier: 'suppliers', client: 'clients', product: 'products', combo: 'combos', category: 'categories', user: 'users', purchase: 'purchases', fiado: 'fiados', production: 'productions', recipe: 'productionRecipes', withdrawal: 'withdrawals' }[entity];
         return (state.data?.[key] || []).find((item) => entity === 'user'
             ? String(item.email).toLowerCase() === String(id).toLowerCase()
-            : ['supplier', 'client', 'product', 'purchase'].includes(entity)
-                ? String(item.id).toLowerCase() === String(id).toLowerCase()
+            : ['supplier', 'client', 'product', 'combo', 'category', 'purchase', 'recipe'].includes(entity)
+                ? String(entity === 'recipe' ? item.product_name : item.id).toLowerCase() === String(id).toLowerCase()
                 : Number(item.id) === Number(id));
     }
 
@@ -504,12 +542,13 @@
         const maxLength = options.maxLength ? `maxlength="${options.maxLength}"` : '';
         const list = options.list ? `list="${options.list}"` : '';
         const inputMode = options.inputMode ? `inputmode="${options.inputMode}"` : '';
+        const dataAttributes = Object.entries(options.data || {}).map(([key, dataValue]) => `data-${key}="${escapeHtml(dataValue)}"`).join(' ');
         const hint = options.hint ? `<small class="field-hint">${options.hint}</small>` : '';
-        return `<label class="field"><span>${label}${options.required === false ? ' <i>(opcional)</i>' : ''}</span><input name="${name}" type="${type}" value="${escapeHtml(value)}" ${required} ${placeholder} ${min} ${step} ${maxLength} ${list} ${inputMode} ${options.pattern ? `pattern="${options.pattern}"` : ''}>${hint}</label>`;
+        return `<label class="field"><span>${label}${options.required === false ? ' <i>(opcional)</i>' : ''}</span><input name="${name}" type="${type}" value="${escapeHtml(value)}" ${required} ${placeholder} ${min} ${step} ${maxLength} ${list} ${inputMode} ${dataAttributes} ${options.pattern ? `pattern="${options.pattern}"` : ''}>${hint}</label>`;
     }
 
-    function selectField(name, label, options, selected = '', placeholder = 'Seleccionar') {
-        return `<label class="field"><span>${label}</span><select name="${name}" required><option value="">${placeholder}</option>${options.map((item) => `<option value="${escapeHtml(item.id)}" ${String(item.id).toLowerCase() === String(selected).toLowerCase() ? 'selected' : ''}>${escapeHtml(item.label)}</option>`).join('')}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label>`;
+    function selectField(name, label, options, selected = '', placeholder = 'Seleccionar', required = true) {
+        return `<label class="field"><span>${label}</span><select name="${name}" ${required ? 'required' : ''}><option value="">${placeholder}</option>${options.map((item) => `<option value="${escapeHtml(item.id)}" ${String(item.id).toLowerCase() === String(selected).toLowerCase() ? 'selected' : ''}>${escapeHtml(item.label)}</option>`).join('')}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label>`;
     }
 
     function formContent(entity, item = null) {
@@ -522,6 +561,10 @@
                 return `<input type="hidden" name="original_nickname" value="${escapeHtml(item?.nickname || '')}">${field('nickname', 'Apodo del cliente', item?.nickname || '', 'text', { placeholder: 'Ej. La señora Ana', maxLength: 80 })}<div class="info-callout">${icon('credit', 17)}<span>Los clientes se usan para registrar ventas fiadas y consultar sus saldos.</span></div>`;
             case 'product':
                 return productForm(item);
+            case 'combo':
+                return comboForm(item);
+            case 'category':
+                return categoryForm(item);
             case 'withdrawal':
                 return withdrawalForm(item);
             case 'user':
@@ -531,36 +574,76 @@
             case 'fiado':
                 return fiadoForm(item);
             case 'production':
-                return productionForm(item);
+                return productionForm(item)
+                    .replace('Usar producción guardada', 'Usar receta guardada')
+                    .replace(/(<label class="checkbox-field">[\s\S]*?<span>)[^<]*(<\/span>)/, '$1Guardar esta receta$2');
+            case 'recipe':
+                return recipeForm(item);
             default:
                 return '';
         }
     }
 
     function productForm(item) {
-        const initialStock = item ? '' : field('initial_stock', 'Cantidad disponible inicial', '', 'text', { placeholder: '0', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, required: false, hint: 'Puedes usar enteros o decimales; si lo dejas vacío, será 0.' });
-        const permanentProduct = ['Leche', 'Queso'].includes(item?.name);
-        const categorySuggestions = [...new Set((state.data.products || []).map((product) => String(product.category || '').trim()).filter(Boolean))]
-            .map((category) => `<option value="${escapeHtml(category)}"></option>`).join('');
-        const nameField = permanentProduct
-            ? `<label class="field"><span>Nombre del producto</span><input name="name" value="${escapeHtml(item.name)}" readonly required></label>`
-            : field('name', 'Nombre del producto', item?.name || '', 'text', { placeholder: 'Ej. Queso', maxLength: 180 });
+        const stockHint = item ? 'Puedes actualizar este valor; déjalo vacío para conservarlo.' : 'Puedes usar enteros o decimales; si lo dejas vacío, será 0.';
+        const initialStock = field('initial_stock', 'Cantidad disponible inicial', item?.initial_stock ?? '', 'text', { placeholder: '0', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, required: false, hint: stockHint });
+        const currentCategory = String(item?.category_id || '').toLocaleLowerCase('es');
+        const categorySuggestions = (state.data.categories || [])
+            .filter((category) => Number(category.is_active) === 1 || String(category.name).toLocaleLowerCase('es') === currentCategory)
+            .map((category) => `<option value="${escapeHtml(category.name)}"></option>`).join('');
         const inventoryHint = item
-            ? 'El inventario suma la cantidad inicial registrada al agregar el producto, las compras y producciones, y resta los fiados y retiros.'
-            : 'La cantidad inicial se suma a las compras y producciones, y se restan los fiados y retiros.';
-        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${nameField}${field('category', 'Categoría', item?.category || '', 'text', { placeholder: 'Ej. Abarrotes', maxLength: 100, required: false, list: 'product-category-suggestions' })}${field('sale_price_usd', 'Precio de venta ($)', item?.sale_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('fiado_price_usd', 'Precio de fiado ($)', item?.fiado_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${initialStock}</div><datalist id="product-category-suggestions">${categorySuggestions}</datalist><div class="info-callout">${icon('box', 17)}<span>${permanentProduct ? 'Este producto es permanente; puedes actualizar por separado sus precios de venta y de fiado.' : inventoryHint}</span></div>`;
+            ? 'El inventario suma las existencias iniciales, compras y producciones, y resta insumos, fiados y retiros.'
+            : 'La cantidad inicial se suma a las compras y producciones; los insumos, fiados y retiros se descuentan.';
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><datalist id="product-category-suggestions">${categorySuggestions}</datalist><div class="form-grid">${field('name', 'Nombre del producto', item?.name || '', 'text', { placeholder: 'Ej. Queso', maxLength: 180 })}${field('category_name', 'Categoría', item?.category || '', 'text', { placeholder: 'Escribe o elige una categoría', list: 'product-category-suggestions', required: false, maxLength: 100 })}${field('sale_price_usd', 'Precio de venta ($)', item?.sale_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('fiado_price_usd', 'Precio de fiado ($)', item?.fiado_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${initialStock}</div><div class="info-callout">${icon('box', 17)}<span>${inventoryHint} Puedes escribir una categoría nueva; se agregará al guardar el producto.</span></div>`;
+    }
+
+    function comboForm(item) {
+        const rows = item?.items?.length ? item.items : [{ product_name: '', quantity: 1 }];
+        const edited = item ? 'true' : 'false';
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${field('name', 'Nombre del combo', item?.name || '', 'text', { placeholder: 'Ej. Cartón de huevos', maxLength: 180 })}${field('sale_price_usd', 'Precio de venta del combo ($)', item?.sale_price_usd ?? '', 'text', { placeholder: 'Precio sugerido por productos', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, data: { 'combo-price': 'sale', 'price-edited': edited } })}${field('fiado_price_usd', 'Precio de fiado del combo ($)', item?.fiado_price_usd ?? '', 'text', { placeholder: 'Precio sugerido por productos', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, data: { 'combo-price': 'fiado', 'price-edited': edited } })}</div><div class="section-divider"><span>Productos incluidos</span><small>Solo productos del catálogo; no se admiten combos anidados</small></div><div class="repeat-rows" data-repeat="combo-items">${rows.map((row) => comboItemRow(row)).join('')}</div><button type="button" class="add-row-button" data-action="add-combo-item">${icon('plus', 16)} Agregar producto</button><div class="info-callout">${icon('box', 17)}<span>La disponibilidad se calcula con el componente que permita armar menos combos. Los precios se sugieren sumando los precios de cada producto por su cantidad y puedes editarlos.</span></div>`;
+    }
+
+    function comboItemRow(item = {}) {
+        const products = state.data.products.map((product) => ({ id: product.name, label: product.name }));
+        return `<div class="repeat-row combo-item-row">${selectField('product_name', 'Producto', products, item.product_name || '', 'Seleccionar producto')}<label class="field"><span>Cantidad incluida</span><input name="quantity" value="${escapeHtml(item.quantity ?? 1)}" type="text" inputmode="decimal" pattern="[0-9]+([,.][0-9]+)?" min="0.000001" required></label><button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button></div>`;
+    }
+
+    function recipeForm(item) {
+        const products = state.data.products.map((product) => ({ id: product.name, label: product.name }));
+        const inputRows = item?.inputs?.length ? item.inputs : [{ product_name: '', quantity: '' }];
+        const productField = item
+            ? `<input type="hidden" name="product_name" value="${escapeHtml(item.product_name)}"><label class="field"><span>Producto elaborado</span><input value="${escapeHtml(item.product_name)}" disabled></label>`
+            : selectField('product_name', 'Producto elaborado', products, '', 'Seleccionar producto');
+        return `<div class="form-grid">${productField}</div><div class="section-divider"><span>Insumos de la receta</span><small>Cantidades por lote</small></div><div class="repeat-rows" data-repeat="production-inputs">${inputRows.map((input) => productionInputRow(input)).join('')}</div><button type="button" class="add-row-button" data-action="add-production-input">${icon('plus', 16)} Agregar insumo</button><div class="info-callout">${icon('factory', 17)}<span>La receta queda disponible para reutilizarse en Producciones. Guardarla no modifica el inventario.</span></div>`;
+    }
+
+    function categoryForm(item) {
+        const active = Number(item?.is_active ?? 1) === 1 ? '1' : '0';
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${field('name', 'Nombre de la categoría', item?.name || '', 'text', { placeholder: 'Ej. Abarrotes', maxLength: 100 })}<label class="field"><span>Estado</span><select name="is_active" required><option value="1" ${active === '1' ? 'selected' : ''}>Activa</option><option value="0" ${active === '0' ? 'selected' : ''}>Inactiva</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label></div><div class="info-callout">${icon('grid', 17)}<span>Las categorías inactivas no aparecen entre las sugerencias de Productos; los productos que ya la usan conservan su categoría.</span></div>`;
     }
 
     function withdrawalForm(item) {
-        const products = state.data.products.map((product) => ({
-            id: product.name,
-            label: `${product.name} · ${number(product.stock)} ${product.stock_unit || 'unidades'} disponibles`,
-        }));
+        const itemType = item?.item_type || 'product';
+        const inventoryOptions = [
+            ...state.data.products.map((product) => ({ id: inventoryValue('product', product.name), label: `${product.name} · ${number(product.stock)} unidades disponibles` })),
+            ...(state.data.combos || []).map((combo) => ({ id: inventoryValue('combo', combo.name), label: `${combo.name} · ${number(combo.available, 0)} combos disponibles` })),
+        ];
+        const selectedInventory = inventoryValue(itemType, itemType === 'combo' ? item?.product_name : item?.product_name);
         const reasons = [
             { id: 'personal', label: 'Consumo' },
             { id: 'gift', label: 'Regalo' },
         ];
-        return `<input type="hidden" name="id" value="${item?.id || ''}"><div class="form-grid">${selectField('product_name', 'Producto', products, item?.product_name, 'Seleccionar producto')}${field('withdrawal_date', 'Fecha del retiro', item?.withdrawal_date || new Date().toISOString().slice(0, 10), 'date')}${field('quantity', 'Cantidad retirada', item?.quantity ?? '', 'text', { placeholder: 'Ej. 1,5', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${selectField('reason', 'Motivo', reasons, item?.reason, 'Seleccionar motivo')}</div><div class="info-callout">${icon('gift', 17)}<span>La cantidad se descontará del inventario. No se registra como compra ni como fiao.</span></div>`;
+        return `<input type="hidden" name="id" value="${item?.id || ''}"><label class="field inventory-choice"><span>Producto o combo</span><select name="inventory_item" required><option value="">Seleccionar producto o combo</option>${inventoryOptions.map((option) => `<option value="${escapeHtml(option.id)}" ${option.id === selectedInventory ? 'selected' : ''}>${escapeHtml(option.label)}</option>`).join('')}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label><div class="form-grid withdrawal-fields">${field('withdrawal_date', 'Fecha del retiro', item?.withdrawal_date || new Date().toISOString().slice(0, 10), 'date')}${field('quantity', 'Cantidad retirada', item?.quantity ?? '', 'text', { placeholder: 'Ej. 1,5', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${selectField('reason', 'Motivo', reasons, item?.reason, 'Seleccionar motivo')}</div><div class="info-callout">${icon('gift', 17)}<span>Retirar un combo descuenta del inventario todos sus productos componentes.</span></div>`;
+    }
+
+    function inventoryValue(type, name) {
+        return name ? `${type}:${encodeURIComponent(name)}` : '';
+    }
+
+    function parseInventoryValue(value) {
+        const separator = String(value).indexOf(':');
+        if (separator < 0) return { item_type: 'product', name: '' };
+        return { item_type: String(value).slice(0, separator), name: decodeURIComponent(String(value).slice(separator + 1)) };
     }
 
     function purchaseForm(item) {
@@ -571,57 +654,63 @@
         const exchangeRate = Number(item?.exchange_rate || 0);
         const vatBs = item && exchangeRate > 0 ? Number(item.vat_usd || 0) * exchangeRate : '';
         const userSuggestions = state.data.users.map((user) => `<option value="${escapeHtml(user.email)}"></option>`).join('');
-        const productSuggestions = state.data.products.map((product) => `<option value="${escapeHtml(product.name)}"></option>`).join('');
+        const productSuggestions = [...state.data.products, ...(state.data.combos || [])].map((product) => `<option value="${escapeHtml(product.name)}"></option>`).join('');
         const initialPayment = item?.id ? '' : `<div class="section-divider"><span>Registrar pago</span><small>Opcional</small></div><div class="form-grid">${field('initial_payment_amount', 'Monto pagado', '', 'number', { min: 0.000001, step: 'any', placeholder: '0.00', required: false })}<label class="field"><span>Moneda del pago</span><select name="initial_payment_currency"><option value="USD">Dólares ($)</option><option value="BS">Bolívares (Bs)</option></select></label></div><div class="info-callout">${icon('money', 17)}<span>El total estimado ya incluye el I.V.A. Los pagos en bolívares requieren la tasa de la compra.</span></div>`;
         return `<input type="hidden" name="original_id" value="${escapeHtml(item?.id || '')}"><div class="form-grid form-grid-three">${field('id', 'ID de compra', item?.id || '', 'text', { placeholder: 'Ej. CMP-0001', required: false, hint: 'Déjalo vacío al registrar para generar un ID automáticamente.' })}${selectField('supplier_id', 'Proveedor asociado', supplierOptions, item?.supplier_id)}${field('customer_name', 'Nombre del cliente', item?.customer_name || '', 'text', { placeholder: 'Quién realizó la compra', list: 'purchase-customer-suggestions', required: false })}${field('purchase_date', 'Fecha', date, 'date')}${field('purchase_time', 'Hora', time, 'time', { required: false })}${field('exchange_rate', 'Tasa $ → Bs', item?.exchange_rate || '', 'number', { min: 0.000001, step: '0.000001', placeholder: 'Ej. 36.50', required: false, hint: 'Necesaria si registras subtotales o pagos en bolívares.' })}</div><datalist id="purchase-customer-suggestions">${userSuggestions}</datalist><datalist id="purchase-product-suggestions">${productSuggestions}</datalist><div class="purchase-items-section"><div class="section-divider"><span>Productos comprados</span><small>El precio de venta se sugiere desde el costo unitario</small></div><div class="repeat-rows" data-repeat="purchase-items">${items.map((row) => purchaseItemRow(row)).join('')}</div><button type="button" class="add-row-button" data-action="add-purchase-item">${icon('plus', 16)} Agregar producto</button></div>${field('vat_bs', 'I.V.A. (Bs)', vatBs, 'number', { min: 0, step: 'any', placeholder: '0,00', required: false, hint: 'Se desglosa del total estimado usando la tasa de compra.' })}<div class="form-total" data-purchase-total><span>Totales estimados (incluye I.V.A.)</span><strong><span data-total-usd>$0.00</span> · <span data-total-bs>Bs 0,00</span></strong></div>${initialPayment}`;
     }
 
     function purchaseItemRow(row = {}) {
-        return `<div class="repeat-row purchase-item-row" data-price-edited="false">${field('description', 'Descripción', row.description || '', 'text', { placeholder: 'Nombre del producto', list: 'purchase-product-suggestions' })}<label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.001" step="0.001" required></label><label class="field"><span>Subtotal</span><div class="compound-field"><input name="subtotal" value="${escapeHtml(row.subtotal ?? '')}" type="number" min="0" step="0.01" required><select name="currency" aria-label="Moneda del subtotal"><option value="USD" ${(row.currency || 'USD') === 'USD' ? 'selected' : ''}>$</option><option value="BS" ${row.currency === 'BS' ? 'selected' : ''}>Bs</option></select></div></label>${field('sale_price_usd', 'Precio de venta ($)', row.sale_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, hint: 'Sugerido desde el costo unitario.' })}${field('fiado_price_usd', 'Precio de fiado ($)', row.fiado_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button><small class="unit-cost-preview">Costo unitario <strong>$0.00</strong></small></div>`;
+        const priceEdited = row.sale_price_usd !== undefined && row.sale_price_usd !== null ? 'true' : 'false';
+        return `<div class="repeat-row purchase-item-row" data-price-edited="${priceEdited}">${field('description', 'Descripción', row.description || '', 'text', { placeholder: 'Nombre del producto', list: 'purchase-product-suggestions' })}<label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.001" step="0.001" required></label><label class="field"><span>Subtotal</span><div class="compound-field"><input name="subtotal" value="${escapeHtml(row.subtotal ?? '')}" type="number" min="0" step="0.01" required><select name="currency" aria-label="Moneda del subtotal"><option value="USD" ${(row.currency || 'USD') === 'USD' ? 'selected' : ''}>$</option><option value="BS" ${row.currency === 'BS' ? 'selected' : ''}>Bs</option></select></div></label>${field('sale_price_usd', 'Precio de venta ($)', row.sale_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('fiado_price_usd', 'Precio de fiado ($)', row.fiado_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button><small class="unit-cost-preview">Costo unitario <strong>$0.00</strong></small></div>`;
     }
 
     function fiadoForm(item) {
-        const clients = state.data.clients.map((client) => ({ id: client.id, label: client.nickname }));
+        const clientSuggestions = state.data.clients.map((client) => `<option value="${escapeHtml(client.nickname)}"></option>`).join('');
         const rows = item?.items?.length ? item.items : [{ product_id: '', quantity: 1, unit_price_usd: '' }];
-        return `<input type="hidden" name="id" value="${item?.id || ''}"><div class="form-grid">${selectField('client_id', 'Cliente', clients, item?.client_id)}${field('fiado_date', 'Fecha del fiao', item?.fiado_date || new Date().toISOString().slice(0, 10), 'date')}</div><div class="section-divider"><span>Productos fiados</span><small>Usa el precio actual o indica otro para este fiao</small></div><div class="repeat-rows" data-repeat="fiado-items">${rows.map((row) => fiadoItemRow(row)).join('')}</div><button type="button" class="add-row-button" data-action="add-fiado-item">${icon('plus', 16)} Agregar producto</button><div class="form-total" data-fiado-total><span>Total del fiao</span><strong>$0.00</strong></div><div class="info-callout">${icon('box', 17)}<span>El stock disponible suma existencias iniciales, compras y producciones, y resta las fiadas y retiros.</span></div>`;
+        const advance = item?.id ? '' : `<div class="section-divider"><span>Adelantar pago</span><small>Opcional</small></div><div class="form-grid">${field('initial_payment_amount', 'Monto adelantado', '', 'text', { inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, placeholder: '0,00', required: false })}<label class="field"><span>Moneda del pago</span><select name="initial_payment_currency"><option value="USD">Dólares ($)</option><option value="BS">Bolívares (Bs)</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>${field('initial_payment_exchange_rate', 'Tasa $ → Bs', '', 'text', { inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, placeholder: 'Ej. 36,50', required: false, hint: 'Necesaria si el adelanto se hace en bolívares.' })}</div>`;
+        return `<input type="hidden" name="id" value="${item?.id || ''}"><datalist id="fiado-client-suggestions">${clientSuggestions}</datalist><div class="form-grid">${field('client_id', 'Cliente', item?.client_id || '', 'text', { placeholder: 'Escribe o elige un apodo', list: 'fiado-client-suggestions', maxLength: 80 })}${field('fiado_date', 'Fecha del fiao', item?.fiado_date || new Date().toISOString().slice(0, 10), 'date')}</div><div class="section-divider"><span>Productos fiados</span><small>Productos y combos del inventario</small></div><div class="repeat-rows" data-repeat="fiado-items">${rows.map((row) => fiadoItemRow(row)).join('')}</div><button type="button" class="add-row-button" data-action="add-fiado-item">${icon('plus', 16)} Agregar producto</button><div class="form-total" data-fiado-total><span>Total del fiao</span><strong>$0.00</strong></div>${advance}<div class="info-callout">${icon('box', 17)}<span>Si escribes un apodo nuevo, se agregará al listado de Clientes al guardar el fiao. El stock disponible resta insumos, fiados y retiros.</span></div>`;
     }
 
     function fiadoItemRow(row = {}) {
-        const options = state.data.products.map((product) => `<option value="${escapeHtml(product.name)}" ${String(product.name).toLowerCase() === String(row.product_id).toLowerCase() ? 'selected' : ''}>${escapeHtml(product.name)} · ${number(product.stock)} disp.</option>`).join('');
-        return `<div class="repeat-row fiado-item-row"><label class="field"><span>Producto del catálogo</span><select name="product_id" required><option value="">Seleccionar producto</option>${options}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label><label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.01" step="0.01" required></label>${field('unit_price_usd', 'Precio de fiado ($)', row.unit_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', required: false, hint: 'Déjalo vacío para usar el precio actual del producto.' })}<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button><small class="stock-hint">Selecciona el producto del catálogo.</small></div>`;
-    }
-
-    function productionFormLegacy(item) {
-        const products = state.data.products || [];
-        const newProductSelected = false;
-        const productOptions = products.map((product) => `<option value="${escapeHtml(product.name)}"></option>`).join('');
-        const select = `${field('production_description', 'Descripción', item?.product_name || '', 'text', { placeholder: 'Nombre del producto', list: 'production-product-suggestions' })}<datalist id="production-product-suggestions">${productOptions}</datalist>`;
-        const date = item?.production_date || new Date().toISOString().slice(0, 10);
-        const currency = item?.currency || 'USD';
-        return `<input type="hidden" name="id" value="${item?.id || ''}"><div class="form-grid">${select}<div class="production-new-product" ${newProductSelected ? '' : 'hidden'}>${field('product_name', 'Nombre del producto nuevo', '', 'text', { placeholder: 'Ej. Queso', required: false, maxLength: 180 })}</div>${field('production_date', 'Fecha de producción', date, 'date')}${field('quantity', 'Cantidad producida', item?.quantity ?? '1', 'text', { placeholder: 'Ej. 10', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?' })}</div><div class="section-divider"><span>Costos del lote</span><small>El costo unitario se calcula en USD</small></div><div class="form-grid">${field('cost_amount', 'Costo total de producción', item?.cost_amount ?? '', 'text', { placeholder: 'Ej. 100,00', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?' })}<label class="field"><span>Moneda del costo</span><select name="currency"><option value="USD" ${currency === 'USD' ? 'selected' : ''}>Dólares (USD)</option><option value="BS" ${currency === 'BS' ? 'selected' : ''}>Bolívares (Bs)</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>${field('exchange_rate', 'Tasa USD → Bs', item?.exchange_rate || '', 'text', { placeholder: 'Ej. 50,00', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', required: false, hint: 'Obligatoria si el costo está en bolívares.' })}${field('note', 'Nota', item?.note || '', 'text', { placeholder: 'Detalle opcional del lote', required: false, maxLength: 500 })}</div><div class="form-total"><span>Costo total estimado</span><strong><span data-production-usd>$0.00</span> · <span data-production-bs>Bs —</span></strong></div><div class="form-total"><span>Costo unitario estimado</span><strong data-production-unit-cost>$0.00</strong></div><div class="info-callout">${icon('factory', 17)}<span>La cantidad se suma al inventario. Si creas un producto aquí, aparecerá también en Productos; no se registra como compra ni se descuentan ingredientes.</span></div>`;
+        const options = [
+            ...state.data.products.map((product) => ({ type: 'product', name: product.name, stock: number(product.stock), label: `${product.name} · ${number(product.stock)} disp.` })),
+            ...(state.data.combos || []).map((combo) => ({ type: 'combo', name: combo.name, stock: number(combo.available, 0), label: `${combo.name} · ${number(combo.available, 0)} combos disp.` })),
+        ];
+        const selected = inventoryValue(row.item_type || 'product', row.product_id || '');
+        const optionMarkup = options.map((option) => {
+            const value = inventoryValue(option.type, option.name);
+            return `<option value="${escapeHtml(value)}" ${value === selected ? 'selected' : ''}>${escapeHtml(option.label)}</option>`;
+        }).join('');
+        return `<div class="repeat-row fiado-item-row"><label class="field"><span>Producto o combo</span><select name="inventory_item" required><option value="">Seleccionar producto o combo</option>${optionMarkup}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label><label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.01" step="0.01" required></label>${field('unit_price_usd', 'Precio de fiado ($)', row.unit_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', required: false, hint: 'Déjalo vacío para usar el precio actual del producto o combo.' })}<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button><small class="stock-hint">Selecciona un producto o combo del catálogo.</small></div>`;
     }
 
     function productionForm(item) {
         const date = item?.production_date || new Date().toISOString().slice(0, 10);
-        const cheese = state.data.products.find((product) => String(product.name).toLocaleLowerCase('es') === 'queso');
-        return `<input type="hidden" name="id" value="${item?.id || ''}"><input type="hidden" name="product_name" value="Queso"><div class="form-grid"><label class="field"><span>Descripción</span><input value="Queso" readonly></label>${field('production_date', 'Fecha de producción', date, 'date')}${field('quantity', 'Cantidad producida (kg)', item?.quantity ?? '', 'text', { placeholder: 'Ej. 4,500', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('milk_quantity', 'Leche gastada (litros)', item?.milk_quantity ?? '', 'text', { placeholder: 'Ej. 10,000', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, hint: 'Se descuenta de las existencias de Leche.' })}${field('sale_price_usd', 'Precio de venta del Queso ($)', cheese?.sale_price_usd ?? '', 'text', { placeholder: 'Ej. 1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, hint: 'Actualiza el precio de venta general del Queso.' })}${field('fiado_price_usd', 'Precio de fiado del Queso ($)', cheese?.fiado_price_usd ?? '', 'text', { placeholder: 'Ej. 1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, hint: 'Actualiza el precio de fiado y los fiados pendientes.' })}</div><div class="info-callout">${icon('money', 17)}<span>El costo se estima usando el mayor costo por litro de Leche registrado en Compras. Registra compras de Leche para obtener una estimación; no necesitas indicar moneda ni tasa. Los precios de venta y de fiado se guardan por separado del costo del lote.</span></div><div class="form-total production-estimates" data-production-estimates><div class="production-estimate"><span>Coste estimado del queso</span><strong data-production-usd>$0.00</strong></div><div class="production-estimate"><span>Coste por kilo</span><strong data-production-unit-cost>$0.00</strong></div></div>`;
+        const recipes = state.data.productionRecipes || [];
+        const selectedProduct = state.data.products.find((product) => String(product.name).toLocaleLowerCase('es') === String(item?.product_name || '').toLocaleLowerCase('es'));
+        const selectedRecipe = recipes.find((recipe) => String(recipe.product_name).toLocaleLowerCase('es') === String(item?.product_name || '').toLocaleLowerCase('es'));
+        const inputRows = item?.inputs?.length ? item.inputs : [{ product_name: '', quantity: '' }];
+        const productSuggestions = state.data.products.map((product) => `<option value="${escapeHtml(product.name)}"></option>`).join('');
+        return `<input type="hidden" name="id" value="${item?.id || ''}"><div class="production-recipe-select">${selectField('production_recipe', 'Usar producción guardada', recipes.map((recipe) => ({ id: recipe.product_name, label: recipe.product_name })), selectedRecipe?.product_name || '', 'Nueva configuración', false)}</div><datalist id="production-product-suggestions">${productSuggestions}</datalist><div class="form-grid">${field('production_description', 'Descripción', item?.product_name || '', 'text', { placeholder: 'Ej. Queso', list: 'production-product-suggestions' })}${field('production_date', 'Fecha de producción', date, 'date')}${field('quantity', 'Cantidad producida', item?.quantity ?? '', 'text', { placeholder: 'Ej. 4,500', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('sale_price_usd', 'Precio de venta de la producción ($)', item?.sale_price_usd ?? selectedProduct?.sale_price_usd ?? '', 'text', { placeholder: 'Ej. 1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('fiado_price_usd', 'Precio de fiado de la producción ($)', item?.fiado_price_usd ?? selectedProduct?.fiado_price_usd ?? '', 'text', { placeholder: 'Ej. 1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}</div><div class="production-input-section"><div class="section-divider"><span>Insumos consumidos</span><small>Se descuentan del inventario al guardar</small></div><div class="repeat-rows" data-repeat="production-inputs">${inputRows.map((input) => productionInputRow(input)).join('')}</div><button type="button" class="add-row-button" data-action="add-production-input">${icon('plus', 16)} Agregar insumo</button></div><label class="checkbox-field"><input type="checkbox" name="save_recipe" value="1" ${selectedRecipe ? 'checked' : ''}><span>Guardar esta configuración para reutilizarla</span></label><div class="info-callout">${icon('money', 17)}<span>El costo se estima con el costo más alto de compra de cada insumo. Los precios de venta y de fiado actualizan el producto producido por separado del costo.</span></div><div class="form-total production-estimates" data-production-estimates><div class="production-estimate"><span>Coste estimado de la producción</span><strong data-production-usd>$0.00</strong></div><div class="production-estimate"><span>Coste estimado por unidad</span><strong data-production-unit-cost>$0.00</strong></div></div>`;
+    }
+
+    function productionInputRow(input = {}) {
+        const options = state.data.products.map((product) => `<option value="${escapeHtml(product.name)}" ${String(product.name).toLocaleLowerCase('es') === String(input.product_name || '').toLocaleLowerCase('es') ? 'selected' : ''}>${escapeHtml(product.name)} · ${number(product.stock)} disp.</option>`).join('');
+        return `<div class="repeat-row production-input-row"><label class="field"><span>Producto usado</span><select name="input_product_name"><option value="">Seleccionar producto</option>${options}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label><label class="field"><span>Cantidad consumida</span><input name="input_quantity" value="${escapeHtml(input.quantity ?? '')}" type="text" inputmode="decimal" pattern="[0-9]+([,.][0-9]+)?" placeholder="Ej. 2,5"></label><button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar insumo">${icon('trash', 16)}</button></div>`;
     }
 
     function editEntity(entity, id) {
         const item = entity === 'brand' ? { name: state.brandName } : id ? itemFor(entity, id) : null;
         if (id && !item) return toast('El registro ya no está disponible.', 'error');
         if (entity === 'purchase' && !state.data.suppliers.length) return toast('Primero agrega un proveedor para asociarlo a la compra.', 'error');
-        if (entity === 'fiado' && !state.data.clients.length) return toast('Primero agrega un cliente para registrar un fiao.', 'error');
         if (entity === 'fiado' && !state.data.products.length) return toast('Primero registra una compra o producción para agregar productos al inventario.', 'error');
-        if (entity === 'withdrawal' && !state.data.products.length) return toast('Primero agrega productos al inventario.', 'error');
-        const permanentProduct = entity === 'product' && ['Leche', 'Queso'].includes(item?.name);
+        if (entity === 'withdrawal' && !state.data.products.length && !(state.data.combos || []).length) return toast('Primero agrega productos al inventario.', 'error');
+        if (['combo', 'recipe'].includes(entity) && !state.data.products.length) return toast('Primero agrega productos al catálogo.', 'error');
         const title = entity === 'brand'
             ? 'Cambiar nombre de la bodega'
-            : permanentProduct
-            ? `Actualizar precios de ${item.name}`
-            : item ? `Editar ${meta[`${entity}s`]?.singular || 'registro'}` : entity === 'product' ? 'Agregar producto' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
-        const wide = entity === 'purchase' || entity === 'fiado' || entity === 'production';
-        const submitLabel = entity === 'brand' ? 'Guardar nombre' : permanentProduct ? 'Actualizar precios' : item ? 'Guardar cambios' : entity === 'product' ? 'Agregar producto' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : 'Crear registro';
+            : entity === 'combo' ? item ? 'Editar combo' : 'Crear combo' : entity === 'recipe' ? item ? 'Editar receta' : 'Crear receta' : item ? `Editar ${meta[entity === 'category' ? 'categories' : `${entity}s`]?.singular || 'registro'}` : entity === 'product' ? 'Agregar producto' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
+        const wide = ['purchase', 'fiado', 'production', 'combo', 'recipe'].includes(entity);
+        const submitLabel = entity === 'brand' ? 'Guardar nombre' : item ? 'Guardar cambios' : entity === 'product' ? 'Agregar producto' : entity === 'combo' ? 'Crear combo' : entity === 'recipe' ? 'Guardar receta' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : 'Crear registro';
         const subtitle = entity === 'brand' ? 'Personaliza cómo aparece tu negocio en la aplicación.' : item ? 'Actualiza la información cuando lo necesites.' : 'Completa los datos para agregarlo a tu bodega.';
         showModal(formShell(title, subtitle, formContent(entity, item), submitLabel, wide, entity), false);
     }
@@ -632,7 +721,7 @@
         const type = entity === 'purchase' ? 'compra' : 'fiao';
         const rate = entity === 'purchase' ? record.exchange_rate || '' : '36.50';
         const title = `Registrar pago · ${entity === 'purchase' ? escapeHtml(record.id) : escapeHtml(record.client_name)}`;
-        const content = `<input type="hidden" name="${entity}_id" value="${escapeHtml(record.id)}"><div class="payment-balance"><span>Saldo pendiente</span><strong>${money(Math.max(0, record.balance_usd))}</strong></div><div class="form-grid">${field('amount', 'Monto pagado', '', 'number', { min: 0.000001, step: 'any', placeholder: '0.00' })}<label class="field"><span>Moneda en que pagó</span><select name="currency"><option value="USD">Dólares ($)</option><option value="BS">Bolívares (Bs)</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>${field('exchange_rate', 'Tasa $ → Bs', rate, 'number', { min: 0.000001, step: '0.000001', required: false, hint: 'Necesaria para pagos en bolívares.' })}</div><div class="info-callout">${icon('money', 17)}<span>Los pagos en bolívares se convierten a dólares usando esta tasa.</span></div>`;
+        const content = `<input type="hidden" name="${entity}_id" value="${escapeHtml(record.id)}"><div class="payment-balance"><span>Pago pendiente</span><strong>${money(Math.max(0, record.balance_usd))}</strong></div><div class="form-grid">${field('amount', 'Monto pagado', '', 'number', { min: 0.000001, step: 'any', placeholder: '0.00' })}<label class="field"><span>Moneda en que pagó</span><select name="currency"><option value="USD">Dólares ($)</option><option value="BS">Bolívares (Bs)</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>${field('exchange_rate', 'Tasa $ → Bs', rate, 'number', { min: 0.000001, step: '0.000001', required: false, hint: 'Necesaria para pagos en bolívares.' })}</div><div class="info-callout">${icon('money', 17)}<span>Los pagos en bolívares se convierten a dólares usando esta tasa.</span></div>`;
         showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">${type.toUpperCase()}</span><h2>${title}</h2><p>Agrega un abono a esta cuenta.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><form class="modal-form" data-payment-form data-entity="${entity}">${content}<div class="modal-footer"><button type="button" class="button button-quiet" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">Guardar pago ${icon('arrow', 16)}</button></div></form></section></div>`);
     }
 
@@ -655,9 +744,9 @@
         const balance = Math.max(0, item.balance_usd);
         const metadata = isPurchase ? `<div><span>Proveedor</span><strong>${escapeHtml(item.supplier_name)}</strong></div><div><span>Cliente</span><strong>${escapeHtml(item.customer_name || '—')}</strong></div><div><span>Fecha y hora</span><strong>${dateLabel(date)} · ${escapeHtml(item.purchase_time || '—')}</strong></div><div><span>Tasa de compra</span><strong>${Number(item.exchange_rate) > 0 ? `1 $ = ${number(item.exchange_rate, 4)} Bs` : '—'}</strong></div>` : `<div><span>Cliente</span><strong>${escapeHtml(item.client_name)}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>`;
         const summary = isPurchase
-            ? `<div class="balance-summary"><div><span>Total neto</span><strong>${item.net_usd === null ? '—' : money(item.net_usd)} · ${item.net_bs === null ? '—' : money(item.net_bs, 'BS')}</strong></div><div><span>I.V.A.</span><strong>${money(item.vat_usd)} · ${item.vat_bs === null ? '—' : money(item.vat_bs, 'BS')}</strong></div><div><span>Total de compra</span><strong>${money(total)} · ${item.total_bs === null ? '—' : money(item.total_bs, 'BS')}</strong></div><div><span>Pagado</span><strong class="balance-paid-text">${money(paid)}</strong></div><div><span>Saldo pendiente</span><strong class="${balance > 0.005 ? 'balance-open-text' : 'balance-paid-text'}">${money(balance)}</strong></div></div>`
-            : `<div class="balance-summary"><div><span>Total fiado</span><strong>${money(total)}</strong></div><div><span>Pagado</span><strong class="balance-paid-text">${money(paid)}</strong></div><div><span>Saldo pendiente</span><strong class="${balance > 0.005 ? 'balance-open-text' : 'balance-paid-text'}">${money(balance)}</strong></div></div>`;
-        showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide details-modal" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">DETALLE DE ${isPurchase ? 'COMPRA' : 'FIAO'}</span><h2>${title}</h2><p>Revisa productos, pagos y saldo pendiente.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><div class="detail-meta">${metadata}</div><div class="detail-section"><div class="section-divider"><span>${isPurchase ? 'Productos comprados' : 'Productos fiados'}</span><small>${item.items.length} ${item.items.length === 1 ? 'producto' : 'productos'}</small></div><div class="table-scroll detail-table"><table><thead><tr><th>DESCRIPCIÓN</th><th>CANTIDAD</th><th>${isPurchase ? 'COSTO UNITARIO' : 'PRECIO DE FIADO'}</th><th>SUBTOTAL</th></tr></thead><tbody>${rows}</tbody></table></div></div>${summary}${payments}<div class="modal-footer detail-footer"><button class="button button-quiet" data-action="close-modal">Cerrar</button><button class="button button-outline" data-action="edit" data-entity="${entity}" data-id="${safeItemId}">${icon('edit', 16)} Editar registro</button>${balance > 0.005 ? `<button class="button button-primary" data-action="new-payment" data-entity="${entity}" data-id="${safeItemId}">${icon('plus', 16)} Registrar pago</button>` : ''}</div></section></div>`);
+            ? `<div class="balance-summary"><div><span>Total neto</span><strong>${item.net_usd === null ? '—' : money(item.net_usd)} · ${item.net_bs === null ? '—' : money(item.net_bs, 'BS')}</strong></div><div><span>I.V.A.</span><strong>${money(item.vat_usd)} · ${item.vat_bs === null ? '—' : money(item.vat_bs, 'BS')}</strong></div><div><span>Total de compra</span><strong>${money(total)} · ${item.total_bs === null ? '—' : money(item.total_bs, 'BS')}</strong></div><div><span>Pagado</span><strong class="balance-paid-text">${money(paid)}</strong></div><div><span>Pago pendiente</span><strong class="${balance > 0.005 ? 'balance-open-text' : 'balance-paid-text'}">${money(balance)}</strong></div></div>`
+            : `<div class="balance-summary"><div><span>Total fiado</span><strong>${money(total)}</strong></div><div><span>Pagado</span><strong class="balance-paid-text">${money(paid)}</strong></div><div><span>Pago pendiente</span><strong class="${balance > 0.005 ? 'balance-open-text' : 'balance-paid-text'}">${money(balance)}</strong></div></div>`;
+        showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide details-modal" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">DETALLE DE ${isPurchase ? 'COMPRA' : 'FIAO'}</span><h2>${title}</h2><p>Revisa productos, pagos y el pago pendiente.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><div class="detail-meta">${metadata}</div><div class="detail-section"><div class="section-divider"><span>${isPurchase ? 'Productos comprados' : 'Productos fiados'}</span><small>${item.items.length} ${item.items.length === 1 ? 'producto' : 'productos'}</small></div><div class="table-scroll detail-table"><table><thead><tr><th>DESCRIPCIÓN</th><th>CANTIDAD</th><th>${isPurchase ? 'COSTO UNITARIO' : 'PRECIO DE FIADO'}</th><th>SUBTOTAL</th></tr></thead><tbody>${rows}</tbody></table></div></div>${summary}${payments}<div class="modal-footer detail-footer"><button class="button button-quiet" data-action="close-modal">Cerrar</button><button class="button button-outline" data-action="edit" data-entity="${entity}" data-id="${safeItemId}">${icon('edit', 16)} Editar registro</button>${balance > 0.005 ? `<button class="button button-primary" data-action="new-payment" data-entity="${entity}" data-id="${safeItemId}">${icon('plus', 16)} Registrar pago</button>` : ''}</div></section></div>`);
     }
 
     function showModal(content, focusFirst = true) {
@@ -712,11 +801,13 @@
     function updatePurchaseProductPrice(row) {
         const name = row.querySelector('[name="description"]').value.trim().toLocaleLowerCase('es');
         const product = state.data.products.find((item) => item.name.toLocaleLowerCase('es') === name);
+        const combo = (state.data.combos || []).find((item) => item.name.toLocaleLowerCase('es') === name);
+        const record = product || combo;
         const salePrice = row.querySelector('[name="sale_price_usd"]');
         const fiadoPrice = row.querySelector('[name="fiado_price_usd"]');
-        salePrice.value = product?.sale_price_usd ?? '';
-        fiadoPrice.value = product?.fiado_price_usd ?? '';
-        row.dataset.priceEdited = 'false';
+        salePrice.value = record?.sale_price_usd ?? '';
+        fiadoPrice.value = record?.fiado_price_usd ?? '';
+        row.dataset.priceEdited = combo ? 'true' : 'false';
         updateComputedFields(row.closest('.modal-card'));
     }
 
@@ -769,13 +860,41 @@
             const output = purchaseForm.querySelector('[data-fiado-total] strong');
             if (output) output.textContent = money(total);
         }
+        const comboForm = container.querySelector('[data-entity-form][data-entity="combo"]');
+        if (comboForm) {
+            let saleTotal = 0;
+            let fiadoTotal = 0;
+            comboForm.querySelectorAll('.combo-item-row').forEach((row) => {
+                const product = state.data.products.find((item) => String(item.name).toLocaleLowerCase('es') === String(row.querySelector('[name="product_name"]')?.value || '').toLocaleLowerCase('es'));
+                const quantity = decimalNumber(row.querySelector('[name="quantity"]')?.value);
+                saleTotal += quantity * Number(product?.sale_price_usd || 0);
+                fiadoTotal += quantity * Number(product?.fiado_price_usd || 0);
+            });
+            const salePrice = comboForm.querySelector('[data-combo-price="sale"]');
+            const fiadoPrice = comboForm.querySelector('[data-combo-price="fiado"]');
+            if (salePrice && salePrice.dataset.priceEdited !== 'true') salePrice.value = saleTotal ? String(Math.round((saleTotal + Number.EPSILON) * 100) / 100) : '';
+            if (fiadoPrice && fiadoPrice.dataset.priceEdited !== 'true') fiadoPrice.value = fiadoTotal ? String(Math.round((fiadoTotal + Number.EPSILON) * 100) / 100) : '';
+        }
         const productionForm = container.querySelector('[data-entity-form][data-entity="production"]');
         if (productionForm) {
             const quantity = decimalNumber(productionForm.elements.quantity?.value);
-            const milkQuantity = decimalNumber(productionForm.elements.milk_quantity?.value);
-            const milk = state.data.products.find((product) => String(product.name).toLocaleLowerCase('es') === 'leche');
-            const milkUnitCost = Number(milk?.highest_purchase_cost_usd || 0);
-            const totalUsd = milkUnitCost > 0 ? milkQuantity * milkUnitCost : null;
+            let totalUsd = 0;
+            let hasInput = false;
+            let missingCost = false;
+            productionForm.querySelectorAll('.production-input-row').forEach((row) => {
+                const productName = row.querySelector('[name="input_product_name"]')?.value || '';
+                const inputQuantity = decimalNumber(row.querySelector('[name="input_quantity"]')?.value);
+                if (!productName || inputQuantity <= 0) return;
+                hasInput = true;
+                const product = state.data.products.find((item) => String(item.name).toLocaleLowerCase('es') === productName.toLocaleLowerCase('es'));
+                const unitCost = Number(product?.highest_purchase_cost_usd || 0);
+                if (!product || unitCost <= 0) {
+                    missingCost = true;
+                    return;
+                }
+                totalUsd += inputQuantity * unitCost;
+            });
+            if (hasInput && missingCost) totalUsd = null;
             const totalUsdOutput = productionForm.querySelector('[data-production-usd]');
             const unitCostOutput = productionForm.querySelector('[data-production-unit-cost]');
             if (totalUsdOutput) totalUsdOutput.textContent = totalUsd === null ? '—' : money(totalUsd);
@@ -802,20 +921,50 @@
             }));
         }
         if (form.querySelector('[data-repeat="fiado-items"]')) {
-            result.items = [...form.querySelectorAll('.fiado-item-row')].map((row) => ({
-                product_id: row.querySelector('[name="product_id"]').value,
+            result.items = [...form.querySelectorAll('.fiado-item-row')].map((row) => {
+                const selected = parseInventoryValue(row.querySelector('[name="inventory_item"]').value);
+                return {
+                    item_type: selected.item_type,
+                    product_id: selected.name,
+                    quantity: row.querySelector('[name="quantity"]').value,
+                    unit_price_usd: row.querySelector('[name="unit_price_usd"]').value.trim() === ''
+                        ? ''
+                        : decimalNumber(row.querySelector('[name="unit_price_usd"]').value),
+                };
+            });
+        }
+        if (form.querySelector('[data-repeat="combo-items"]')) {
+            result.items = [...form.querySelectorAll('.combo-item-row')].map((row) => ({
+                product_name: row.querySelector('[name="product_name"]').value,
                 quantity: row.querySelector('[name="quantity"]').value,
-                unit_price_usd: row.querySelector('[name="unit_price_usd"]').value.trim() === ''
-                    ? ''
-                    : decimalNumber(row.querySelector('[name="unit_price_usd"]').value),
             }));
         }
+        if (form.dataset.entity === 'withdrawal') {
+            const selected = parseInventoryValue(form.elements.inventory_item.value);
+            result.item_type = selected.item_type;
+            result.product_name = selected.item_type === 'product' ? selected.name : '';
+            result.combo_name = selected.item_type === 'combo' ? selected.name : '';
+        }
+        if (form.dataset.entity === 'recipe') {
+            result.inputs = [...form.querySelectorAll('.production-input-row')]
+                .map((row) => ({
+                    product_name: row.querySelector('[name="input_product_name"]').value,
+                    quantity: row.querySelector('[name="input_quantity"]').value,
+                }))
+                .filter((input) => input.product_name || input.quantity.trim() !== '');
+        }
         if (form.dataset.entity === 'production') {
-            result.product_name = 'Queso';
+            result.production_description = form.elements.production_description.value.trim();
             result.quantity = decimalNumber(form.elements.quantity.value);
-            result.milk_quantity = decimalNumber(form.elements.milk_quantity.value);
             result.sale_price_usd = decimalNumber(form.elements.sale_price_usd.value);
             result.fiado_price_usd = decimalNumber(form.elements.fiado_price_usd.value);
+            result.inputs = [...form.querySelectorAll('.production-input-row')]
+                .map((row) => ({
+                    product_name: row.querySelector('[name="input_product_name"]').value,
+                    quantity: row.querySelector('[name="input_quantity"]').value,
+                }))
+                .filter((input) => input.product_name || input.quantity.trim() !== '');
+            result.save_recipe = Boolean(form.elements.save_recipe?.checked);
         }
         return result;
     }
@@ -823,7 +972,7 @@
     async function saveForm(form) {
         const entity = form.matches('[data-entity-form]') ? formObject(form) : null;
         const isBrand = form.dataset.entity === 'brand';
-        const current = isBrand ? state.brandName : form.querySelector('[name="original_id"], [name="id"], [name="original_name"], [name="original_rif"], [name="original_nickname"], [name="original_email"]')?.value;
+        const current = isBrand ? state.brandName : form.dataset.entity === 'recipe' ? entity.product_name : form.querySelector('[name="original_id"], [name="id"], [name="original_name"], [name="original_rif"], [name="original_nickname"], [name="original_email"]')?.value;
         const submit = form.querySelector('[type="submit"]');
         submit.disabled = true;
         submit.classList.add('is-loading');
@@ -844,7 +993,7 @@
     function detectEntity(form) {
         if (form.querySelector('[data-repeat="purchase-items"]')) return 'purchase';
         if (form.querySelector('[data-repeat="fiado-items"]')) return 'fiado';
-        if (form.querySelector('[name="milk_quantity"]')) return 'production';
+        if (form.querySelector('[data-repeat="production-inputs"]')) return 'production';
         return 'product';
     }
 
@@ -865,10 +1014,10 @@
 
     async function deleteRecord(entity, id) {
         const item = itemFor(entity, id);
-        const label = entity === 'purchase' ? `la compra ${item?.id || ''}` : entity === 'fiado' ? `el fiao de ${item?.client_name || ''}` : entity === 'production' ? `la producción de ${item?.product_name || ''}` : entity === 'withdrawal' ? `el retiro de ${item?.product_name || ''}` : entity === 'supplier' ? `el proveedor ${item?.name || ''}` : entity === 'client' ? `el cliente ${item?.nickname || ''}` : entity === 'product' ? `el producto ${item?.name || ''}` : 'este usuario';
+        const label = entity === 'purchase' ? `la compra ${item?.id || ''}` : entity === 'fiado' ? `el fiao de ${item?.client_name || ''}` : entity === 'production' ? `la producción de ${item?.product_name || ''}` : entity === 'withdrawal' ? `el retiro de ${item?.product_name || ''}` : entity === 'recipe' ? `la receta de ${item?.product_name || ''}` : entity === 'combo' ? `el combo ${item?.name || ''}` : entity === 'supplier' ? `el proveedor ${item?.name || ''}` : entity === 'client' ? `el cliente ${item?.nickname || ''}` : entity === 'product' ? `el producto ${item?.name || ''}` : 'este usuario';
         if (!await askConfirmation('Eliminar registro', `¿Seguro que quieres eliminar ${label}? Esta acción no se puede deshacer.`, { confirmLabel: 'Eliminar', iconName: 'trash' })) return;
         try {
-            await request(`${API}?action=delete&entity=${entity}`, { method: 'POST', body: JSON.stringify({ id }) });
+            await request(`${API}?action=delete&entity=${entity}`, { method: 'POST', body: JSON.stringify({ id: item?.id ?? id, item_type: item?.item_type }) });
             await loadData();
             render();
             toast('El registro se eliminó correctamente.');
@@ -878,7 +1027,7 @@
     }
 
     async function deletePayment(entity, id) {
-        if (!await askConfirmation('Eliminar pago', '¿Quieres eliminar este pago? El saldo pendiente se actualizará.', { confirmLabel: 'Eliminar pago', iconName: 'trash' })) return;
+        if (!await askConfirmation('Eliminar pago', '¿Quieres eliminar este pago? El pago pendiente se actualizará.', { confirmLabel: 'Eliminar pago', iconName: 'trash' })) return;
         try {
             await request(`${API}?action=delete_payment&entity=${entity}`, { method: 'POST', body: JSON.stringify({ id }) });
             await loadData();
@@ -964,6 +1113,22 @@
             closeModal();
             return editEntity(entity, id);
         }
+        if (action === 'toggle-category') {
+            const category = state.data.categories.find((item) => String(item.name).toLocaleLowerCase('es') === String(id).toLocaleLowerCase('es'));
+            if (!category) return;
+            try {
+                await request(`${API}?action=save&entity=category`, {
+                    method: 'POST',
+                    body: JSON.stringify({ original_name: category.name, name: category.name, is_active: Number(category.is_active) === 1 ? '0' : '1' }),
+                });
+                await loadData();
+                render();
+                toast('El estado de la categoría se actualizó.');
+            } catch (error) {
+                toast(error.message, 'error');
+            }
+            return;
+        }
         if (action === 'delete') return deleteRecord(entity, id);
         if (action === 'details') return showDetails(entity, id);
         if (action === 'new-payment') return newSimplePayment(entity, id);
@@ -998,9 +1163,17 @@
             button.closest('.modal-card').querySelector('[data-repeat="fiado-items"]').insertAdjacentHTML('beforeend', fiadoItemRow());
             return updateComputedFields(button.closest('.modal-card'));
         }
+        if (action === 'add-combo-item') {
+            button.closest('.modal-card').querySelector('[data-repeat="combo-items"]').insertAdjacentHTML('beforeend', comboItemRow());
+            return updateComputedFields(button.closest('.modal-card'));
+        }
+        if (action === 'add-production-input') {
+            button.closest('.modal-card').querySelector('[data-repeat="production-inputs"]').insertAdjacentHTML('beforeend', productionInputRow());
+            return updateComputedFields(button.closest('.modal-card'));
+        }
         if (action === 'remove-row') {
             const rows = button.closest('[data-repeat]');
-            if (rows.children.length < 2) return toast('Debe quedar al menos un producto.', 'error');
+            if (rows.children.length < 2) return toast(rows.dataset.repeat === 'production-inputs' ? 'Debe quedar al menos un insumo.' : 'Debe quedar al menos un producto.', 'error');
             button.closest('.repeat-row').remove();
             return updateComputedFields(button.closest('.modal-card'));
         }
@@ -1046,7 +1219,8 @@
             const purchaseRow = event.target.closest('.purchase-item-row');
             if (purchaseRow) purchaseRow.dataset.priceEdited = 'true';
         }
-        if (event.target.closest('.modal-card') && ['quantity', 'subtotal', 'exchange_rate', 'vat_bs', 'unit_price_usd', 'milk_quantity'].includes(event.target.name)) {
+        if (event.target.matches('[data-combo-price]')) event.target.dataset.priceEdited = 'true';
+        if (event.target.closest('.modal-card') && ['quantity', 'subtotal', 'exchange_rate', 'vat_bs', 'unit_price_usd', 'input_quantity'].includes(event.target.name)) {
             updateComputedFields(event.target.closest('.modal-card'));
         }
     });
@@ -1057,18 +1231,35 @@
             const row = event.target.closest('.purchase-item-row');
             updatePurchaseProductPrice(row);
         }
-        if (event.target.matches('[name="product_id"]')) {
+        if (event.target.matches('[name="inventory_item"]')) {
             const row = event.target.closest('.fiado-item-row');
-            if (event.target.value) {
-                const product = state.data.products.find((item) => String(item.name).toLowerCase() === String(event.target.value).toLowerCase());
-                if (product) {
-                    row.querySelector('[name="unit_price_usd"]').value = product.fiado_price_usd;
-                    row.querySelector('.stock-hint').textContent = `Disponible: ${number(product.stock)} unidades según compras menos fiados.`;
-                }
+            const selected = parseInventoryValue(event.target.value);
+            const record = selected.item_type === 'combo'
+                ? (state.data.combos || []).find((item) => String(item.name).toLocaleLowerCase('es') === selected.name.toLocaleLowerCase('es'))
+                : state.data.products.find((item) => String(item.name).toLocaleLowerCase('es') === selected.name.toLocaleLowerCase('es'));
+            if (record) {
+                row.querySelector('[name="unit_price_usd"]').value = record.fiado_price_usd;
+                row.querySelector('.stock-hint').textContent = selected.item_type === 'combo'
+                    ? `Disponible: ${number(record.available, 0)} combos según los productos componentes.`
+                    : `Disponible: ${number(record.stock)} unidades según el inventario.`;
             } else {
-                row.querySelector('.stock-hint').textContent = 'Selecciona el producto del catálogo.';
+                row.querySelector('.stock-hint').textContent = 'Selecciona un producto o combo del catálogo.';
             }
             updateComputedFields(event.target.closest('.modal-card'));
+        }
+        if (event.target.matches('[name="product_name"]') && event.target.closest('.combo-item-row')) updateComputedFields(event.target.closest('.modal-card'));
+        if (event.target.matches('[name="input_product_name"]')) updateComputedFields(event.target.closest('.modal-card'));
+        if (event.target.matches('[name="production_recipe"]')) {
+            const recipe = (state.data.productionRecipes || []).find((item) => String(item.product_name).toLocaleLowerCase('es') === String(event.target.value).toLocaleLowerCase('es'));
+            if (!recipe) return;
+            const form = event.target.closest('form');
+            form.elements.production_description.value = recipe.product_name;
+            form.elements.sale_price_usd.value = recipe.sale_price_usd;
+            form.elements.fiado_price_usd.value = recipe.fiado_price_usd;
+            const rows = form.querySelector('[data-repeat="production-inputs"]');
+            rows.innerHTML = (recipe.inputs.length ? recipe.inputs : [{ product_name: '', quantity: '' }]).map((input) => productionInputRow(input)).join('');
+            form.elements.save_recipe.checked = true;
+            updateComputedFields(form.closest('.modal-card'));
         }
     });
 
