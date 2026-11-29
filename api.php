@@ -557,7 +557,10 @@ function dashboardData(PDO $pdo): array
                CASE WHEN COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) > 0
                     THEN (COALESCE(pt.cost_usd, 0) + COALESCE(prt.cost_usd, 0)) /
                          (COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0))
-                    ELSE 0 END AS average_cost_usd
+                    ELSE 0 END AS average_cost_usd,
+               CASE WHEN pos.product_name IS NULL AND pt.product_name IS NULL
+                          AND prt.product_name IS NULL AND ft.product_name IS NULL
+                    THEN 1 ELSE 0 END AS can_delete
         FROM products p
         LEFT JOIN product_opening_stocks pos ON pos.product_name = p.name
         LEFT JOIN (
@@ -872,6 +875,7 @@ function savePurchase(PDO $pdo, array $data): string
     $pdo->beginTransaction();
     try {
         $stockBefore = [];
+        $previousProductNames = [];
         if (!$isNew) {
             if ($id === '') {
                 $id = $originalId;
@@ -887,7 +891,8 @@ function savePurchase(PDO $pdo, array $data): string
             }
             $oldItems = $pdo->prepare('SELECT product_name FROM purchase_items WHERE purchase_id = ?');
             $oldItems->execute([$id]);
-            foreach ($oldItems->fetchAll(PDO::FETCH_COLUMN) as $productName) {
+            $previousProductNames = array_map('strval', $oldItems->fetchAll(PDO::FETCH_COLUMN));
+            foreach ($previousProductNames as $productName) {
                 $stockBefore[(string)$productName] = availableProductStock($pdo, (string)$productName);
             }
             $pdo->prepare('DELETE FROM purchase_items WHERE purchase_id = ?')->execute([$id]);
@@ -949,6 +954,17 @@ function savePurchase(PDO $pdo, array $data): string
             if ($available < -0.0000001 && $available < $previousStock - 0.0000001) {
                 throw new ApiException('No puedes reducir la compra: ya hay unidades fiadas de ' . $productName . '.');
             }
+        }
+        $deleteOrphanedProduct = $pdo->prepare(<<<'SQL'
+            DELETE FROM products
+            WHERE name = ?
+              AND NOT EXISTS (SELECT 1 FROM product_opening_stocks WHERE product_name = ?)
+              AND NOT EXISTS (SELECT 1 FROM purchase_items WHERE product_name = ?)
+              AND NOT EXISTS (SELECT 1 FROM productions WHERE product_name = ?)
+              AND NOT EXISTS (SELECT 1 FROM fiado_items WHERE product_name = ?)
+            SQL);
+        foreach (array_unique($previousProductNames) as $productName) {
+            $deleteOrphanedProduct->execute([$productName, $productName, $productName, $productName, $productName]);
         }
         if ($isNew && trim((string)($data['initial_payment_amount'] ?? '')) !== '') {
             savePayment($pdo, 'purchase', [
@@ -1231,10 +1247,10 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id): void
     } elseif ($entity === 'client') {
         $table = 'clients';
     } elseif ($entity === 'product') {
-        $usage = $pdo->prepare('SELECT 1 FROM purchase_items WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_items WHERE product_name = ? LIMIT 1');
-        $usage->execute([$id, $id, $id]);
+        $usage = $pdo->prepare('SELECT 1 FROM product_opening_stocks WHERE product_name = ? UNION ALL SELECT 1 FROM purchase_items WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_items WHERE product_name = ? LIMIT 1');
+        $usage->execute([$id, $id, $id, $id]);
         if ($usage->fetchColumn() !== false) {
-            throw new ApiException('No puedes eliminar un producto registrado en compras, producción o fiados.', 409);
+            throw new ApiException('No puedes eliminar un producto con existencias iniciales o registrado en compras, producción o fiados.', 409);
         }
         $table = 'products';
     } elseif ($entity === 'production') {

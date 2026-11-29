@@ -91,6 +91,91 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('Las compras sin ID deben recibir un identificador automático.');
         }
 
+        $originalProduct = 'ROSAL AMARILLO *4R 600H';
+        $renamedProduct = 'ROSAL AMARILLO 600H';
+        $renamePurchaseId = savePurchase($pdo, [
+            'id' => 'PRODUCT-RENAME-TEST',
+            'supplier_id' => $supplierRif,
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => $originalProduct,
+                'price_usd' => '3.25',
+                'quantity' => '5',
+                'subtotal' => '4.05',
+                'currency' => 'USD',
+            ]],
+        ]);
+        savePurchase($pdo, [
+            'original_id' => $renamePurchaseId,
+            'id' => $renamePurchaseId,
+            'supplier_id' => $supplierRif,
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => $renamedProduct,
+                'price_usd' => '0.81',
+                'quantity' => '20',
+                'subtotal' => '16.20',
+                'currency' => 'USD',
+            ]],
+        ]);
+        $oldProduct = $pdo->prepare('SELECT 1 FROM products WHERE name = ?');
+        $oldProduct->execute([$originalProduct]);
+        if ($oldProduct->fetchColumn() !== false) {
+            throw new RuntimeException('Al renombrar el único artículo de una compra, el producto anterior huérfano debe salir del catálogo.');
+        }
+        if (abs(availableProductStock($pdo, $renamedProduct) - 20) > 0.000001) {
+            throw new RuntimeException('El producto renombrado debe conservar la cantidad actualizada de la compra.');
+        }
+
+        $sharedProduct = 'Artículo de otra compra';
+        $sharedPurchaseId = savePurchase($pdo, [
+            'id' => 'SHARED-PRODUCT-1',
+            'supplier_id' => $supplierRif,
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => $sharedProduct,
+                'price_usd' => '1',
+                'quantity' => '1',
+                'subtotal' => '1',
+                'currency' => 'USD',
+            ]],
+        ]);
+        savePurchase($pdo, [
+            'id' => 'SHARED-PRODUCT-2',
+            'supplier_id' => $supplierRif,
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => $sharedProduct,
+                'price_usd' => '1',
+                'quantity' => '2',
+                'subtotal' => '2',
+                'currency' => 'USD',
+            ]],
+        ]);
+        savePurchase($pdo, [
+            'original_id' => $sharedPurchaseId,
+            'id' => $sharedPurchaseId,
+            'supplier_id' => $supplierRif,
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => 'Artículo actualizado',
+                'price_usd' => '1',
+                'quantity' => '1',
+                'subtotal' => '1',
+                'currency' => 'USD',
+            ]],
+        ]);
+        $sharedProductLookup = $pdo->prepare('SELECT 1 FROM products WHERE name = ?');
+        $sharedProductLookup->execute([$sharedProduct]);
+        if ($sharedProductLookup->fetchColumn() === false) {
+            throw new RuntimeException('El producto anterior debe conservarse mientras tenga otra compra asociada.');
+        }
+
         fwrite(STDOUT, "purchases-schema-test-passed\n");
     } catch (Throwable $error) {
         fwrite(STDERR, $error->getMessage() . "\n");

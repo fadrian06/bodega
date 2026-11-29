@@ -28,6 +28,36 @@ register_shutdown_function(static function (): void {
         if (availableProductStock($pdo, $zeroStockName) !== 0.0) {
             throw new RuntimeException('El producto debe iniciar con cero existencias si no se indica cantidad.');
         }
+        $zeroStockProduct = array_values(array_filter(
+            dashboardData($pdo)['products'],
+            static fn(array $item): bool => $item['name'] === $zeroStockName
+        ))[0] ?? null;
+        if (!$zeroStockProduct || (int)$zeroStockProduct['can_delete'] !== 1) {
+            throw new RuntimeException('Un producto sin existencias iniciales ni movimientos debe poder eliminarse.');
+        }
+        deleteEntity($pdo, 'product', $zeroStockName);
+        $productLookup = $pdo->prepare('SELECT 1 FROM products WHERE name = ?');
+        $productLookup->execute([$zeroStockName]);
+        if ($productLookup->fetchColumn() !== false) {
+            throw new RuntimeException('Debe poder eliminarse un producto sin referencias ni existencias.');
+        }
+        $openingStockOnlyName = saveEntity($pdo, 'product', [
+            'name' => 'Producto con stock inicial',
+            'price_usd' => '2,00',
+            'initial_stock' => '1',
+        ]);
+        $openingStockOnly = array_values(array_filter(
+            dashboardData($pdo)['products'],
+            static fn(array $item): bool => $item['name'] === $openingStockOnlyName
+        ))[0] ?? null;
+        if (!$openingStockOnly || (int)$openingStockOnly['can_delete'] !== 0) {
+            throw new RuntimeException('El stock inicial debe impedir que se elimine un producto sin movimientos.');
+        }
+        try {
+            deleteEntity($pdo, 'product', $openingStockOnlyName);
+            throw new RuntimeException('No debe permitirse eliminar un producto con existencias iniciales.');
+        } catch (ApiException) {
+        }
         try {
             saveEntity($pdo, 'product', [
                 'name' => 'Producto inválido',
@@ -97,8 +127,13 @@ register_shutdown_function(static function (): void {
             dashboardData($pdo)['products'],
             static fn(array $item): bool => $item['name'] === 'Queso fresco'
         ))[0] ?? null;
-        if (!$product || abs((float)$product['price_usd'] - 2.5) > 0.0001 || abs((float)$product['stock'] - 9.5) > 0.0001) {
+        if (!$product || abs((float)$product['price_usd'] - 2.5) > 0.0001 || abs((float)$product['stock'] - 9.5) > 0.0001 || (int)$product['can_delete'] !== 0) {
             throw new RuntimeException('La edición debe guardar el precio y conservar el stock inicial y el calculado.');
+        }
+        try {
+            deleteEntity($pdo, 'product', 'Queso fresco');
+            throw new RuntimeException('No debe permitirse eliminar un producto con existencias iniciales o movimientos.');
+        } catch (ApiException) {
         }
 
         fwrite(STDOUT, "products-crud-test-passed\n");

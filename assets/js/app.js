@@ -92,6 +92,7 @@
     let googleScriptPromise = null;
     let confirmationResolver = null;
     let confirmationPreviousFocus = null;
+    let searchDebounceTimer = null;
 
     const icons = {
         grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
@@ -399,7 +400,8 @@
         return `<div class="table-scroll"><table><thead><tr><th>PRODUCTO</th><th>COSTO PROMEDIO</th><th>PRECIO DE VENTA</th><th>DISPONIBLE</th><th>ESTADO</th><th></th></tr></thead><tbody>${items.map((item) => {
             const stock = Number(item.stock);
             const stockClass = stock < 1 ? 'stock-empty' : stock < 5 ? 'stock-low' : 'stock-ok';
-            return `<tr><td><div class="entity-cell"><span class="product-table-icon">${icon('box', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>Inicial + compras y producción − fiados</small></span></div></td><td><strong class="price-cell">${money(item.average_cost_usd)}</strong></td><td><strong class="price-cell">${money(item.price_usd)}</strong></td><td><span class="stock-number">${number(stock)}</span><small class="stock-unit">unidades</small></td><td><span class="status-pill ${stockClass}"><i></i>${stock < 1 ? 'Agotado' : stock < 5 ? 'Por reponer' : 'Disponible'}</span></td><td><div class="row-actions"><button class="row-action" data-action="edit" data-entity="product" data-id="${escapeHtml(item.id)}" aria-label="Editar producto ${escapeHtml(item.name)}" title="Editar producto">${icon('edit', 16)}</button></div></td></tr>`;
+            const deleteAction = Number(item.can_delete) === 1 ? `<button class="row-action row-action-delete" data-action="delete" data-entity="product" data-id="${escapeHtml(item.id)}" aria-label="Eliminar producto ${escapeHtml(item.name)}" title="Eliminar producto">${icon('trash', 16)}</button>` : '';
+            return `<tr><td><div class="entity-cell"><span class="product-table-icon">${icon('box', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>Inicial + compras y producción − fiados</small></span></div></td><td><strong class="price-cell">${money(item.average_cost_usd)}</strong></td><td><strong class="price-cell">${money(item.price_usd)}</strong></td><td><span class="stock-number">${number(stock)}</span><small class="stock-unit">unidades</small></td><td><span class="status-pill ${stockClass}"><i></i>${stock < 1 ? 'Agotado' : stock < 5 ? 'Por reponer' : 'Disponible'}</span></td><td><div class="row-actions"><button class="row-action" data-action="edit" data-entity="product" data-id="${escapeHtml(item.id)}" aria-label="Editar producto ${escapeHtml(item.name)}" title="Editar producto">${icon('edit', 16)}</button>${deleteAction}</div></td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -867,6 +869,8 @@
         const viewButton = event.target.closest('[data-view]');
         if (viewButton) {
             event.preventDefault();
+            clearTimeout(searchDebounceTimer);
+            searchDebounceTimer = null;
             state.view = viewButton.dataset.view;
             saveView(state.view);
             state.query = '';
@@ -940,13 +944,23 @@
 
     root.addEventListener('input', (event) => {
         if (event.target.matches('[data-search]')) {
-            const position = event.target.selectionStart;
-            state.query = event.target.value;
-            const page = root.querySelector('.page-content');
-            page.innerHTML = renderCollection(state.view);
-            const nextSearch = root.querySelector('[data-search]');
-            nextSearch?.focus();
-            nextSearch?.setSelectionRange(position, position);
+            const search = event.target;
+            const query = search.value;
+            const view = state.view;
+            const selectionStart = search.selectionStart;
+            const selectionEnd = search.selectionEnd;
+            clearTimeout(searchDebounceTimer);
+            searchDebounceTimer = window.setTimeout(() => {
+                searchDebounceTimer = null;
+                if (state.view !== view || !search.isConnected) return;
+                state.query = query;
+                const page = root.querySelector('.page-content');
+                if (!page) return;
+                page.innerHTML = renderCollection(view);
+                const nextSearch = root.querySelector('[data-search]');
+                nextSearch?.focus();
+                nextSearch?.setSelectionRange(selectionStart, selectionEnd);
+            }, 300);
         }
         if (event.target.matches('[name="description"]')) {
             const row = event.target.closest('.purchase-item-row');
