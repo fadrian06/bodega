@@ -35,13 +35,15 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => 'Leche',
-                'price_usd' => '3',
+                'sale_price_usd' => '3',
+                'fiado_price_usd' => '2,75',
                 'quantity' => '10',
                 'subtotal' => '20',
                 'currency' => 'USD',
             ], [
                 'description' => 'Queso',
-                'price_usd' => '4',
+                'sale_price_usd' => '4',
+                'fiado_price_usd' => '3,50',
                 'quantity' => '5',
                 'subtotal' => '10',
                 'currency' => 'USD',
@@ -54,7 +56,8 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '50',
             'items' => [[
                 'description' => 'Leche',
-                'price_usd' => '3',
+                'sale_price_usd' => '3',
+                'fiado_price_usd' => '2,75',
                 'quantity' => '10',
                 'subtotal' => '1500',
                 'currency' => 'BS',
@@ -67,6 +70,7 @@ register_shutdown_function(static function (): void {
             'quantity' => '4',
             'milk_quantity' => '6',
             'sale_price_usd' => '5,25',
+            'fiado_price_usd' => '4,75',
         ]);
         $data = dashboardData($pdo);
         $production = array_values(array_filter($data['productions'], static fn(array $item): bool => (int)$item['id'] === $productionId))[0] ?? null;
@@ -84,7 +88,8 @@ register_shutdown_function(static function (): void {
         $assertNear((float)$production['milk_quantity'], 6, 'Leche consumida en el lote');
         $assertNear((float)$production['total_cost_usd'], 18, 'Costo estimado usando la compra de leche más cara convertida a USD');
         $assertNear((float)$production['unit_cost_usd'], 4.5, 'Costo estimado por kilo de queso con el mayor costo de leche');
-        $assertNear((float)$product['price_usd'], 5.25, 'Precio de venta del queso actualizado desde Producciones');
+        $assertNear((float)$product['sale_price_usd'], 5.25, 'Precio de venta del queso actualizado desde Producciones');
+        $assertNear((float)$product['fiado_price_usd'], 4.75, 'Precio de fiado del queso actualizado desde Producciones');
         $assertNear((float)$product['stock'], 9, 'Existencias de queso con producción');
         $assertNear((float)$product['highest_purchase_cost_usd'], 2, 'Costo unitario más alto de compra del queso');
         $assertNear((float)$milk['highest_purchase_cost_usd'], 3, 'Costo unitario más alto de compra de leche convertido a USD');
@@ -99,8 +104,10 @@ register_shutdown_function(static function (): void {
             'quantity' => '4',
             'milk_quantity' => '6',
             'sale_price_usd' => '6,50',
+            'fiado_price_usd' => '5,50',
         ]);
-        $assertNear((float)$pdo->query("SELECT price_usd FROM products WHERE name = 'Queso'")->fetchColumn(), 6.5, 'Precio de venta del queso actualizado al editar una producción');
+        $assertNear((float)$pdo->query("SELECT sale_price_usd FROM products WHERE name = 'Queso'")->fetchColumn(), 6.5, 'Precio de venta del queso actualizado al editar una producción');
+        $assertNear((float)$pdo->query("SELECT fiado_price_usd FROM products WHERE name = 'Queso'")->fetchColumn(), 5.5, 'Precio de fiado del queso actualizado al editar una producción');
 
         foreach ([
             static fn() => saveProduction($pdo, [

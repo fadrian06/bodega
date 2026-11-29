@@ -25,7 +25,8 @@ register_shutdown_function(static function (): void {
             'initial_payment_currency' => 'BS',
             'items' => [[
                 'description' => 'Compra con IVA incluido',
-                'price_usd' => '1',
+                'sale_price_usd' => '1',
+                'fiado_price_usd' => '1',
                 'quantity' => '1',
                 'subtotal' => '448301.26',
                 'currency' => 'BS',
@@ -63,7 +64,8 @@ register_shutdown_function(static function (): void {
                 'vat_bs' => '448301.27',
                 'items' => [[
                     'description' => 'Compra con IVA incluido',
-                    'price_usd' => '1',
+                    'sale_price_usd' => '1',
+                    'fiado_price_usd' => '1',
                     'quantity' => '1',
                     'subtotal' => '448301.26',
                     'currency' => 'BS',

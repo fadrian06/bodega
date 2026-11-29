@@ -19,14 +19,14 @@ register_shutdown_function(static function (): void {
             'purchases' => ['supplier_rif', 'date', 'time'],
             'purchase_items' => ['product_name'],
             'fiados' => ['client_nickname', 'date'],
-            'fiado_items' => ['product_name', 'product_price_usd'],
+            'fiado_items' => ['product_name', 'product_fiado_price_usd'],
             'productions' => ['product_name', 'date', 'cost'],
         ];
         $removedColumns = [
             'purchases' => ['supplier_id', 'purchases_supplier_rif', 'purchase_date', 'purchase_time'],
             'purchase_items' => ['product_id'],
             'fiados' => ['client_id', 'fiado_date', 'note', 'created_at'],
-            'fiado_items' => ['product_id', 'unit_price_usd'],
+            'fiado_items' => ['product_id', 'unit_price_usd', 'product_price_usd'],
             'productions' => ['product_id', 'production_date', 'cost_amount', 'note', 'created_at'],
         ];
         foreach ($expectedColumns as $table => $columns) {

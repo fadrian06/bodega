@@ -24,7 +24,8 @@ register_shutdown_function(static function (): void {
             saveEntity($pdo, 'product', [
                 'original_name' => 'Queso',
                 'name' => 'Queso fresco',
-                'price_usd' => '2,50',
+                'sale_price_usd' => '2,50',
+                'fiado_price_usd' => '2,25',
             ]);
             throw new RuntimeException('No debe poder renombrarse el producto permanente Queso.');
         } catch (ApiException) {
@@ -32,19 +33,22 @@ register_shutdown_function(static function (): void {
         $updatedCheeseName = saveEntity($pdo, 'product', [
             'original_name' => 'Queso',
             'name' => 'Queso',
-            'price_usd' => '3,75',
+            'sale_price_usd' => '3,75',
+            'fiado_price_usd' => '3,25',
         ]);
         $cheese = array_values(array_filter(
             dashboardData($pdo)['products'],
             static fn(array $item): bool => $item['name'] === 'Queso'
         ))[0] ?? null;
-        if ($updatedCheeseName !== 'Queso' || !$cheese || abs((float)$cheese['price_usd'] - 3.75) > 0.0001) {
-            throw new RuntimeException('Debe poder actualizarse el precio de venta de Queso sin renombrarlo.');
+        if ($updatedCheeseName !== 'Queso' || !$cheese || abs((float)$cheese['sale_price_usd'] - 3.75) > 0.0001
+            || abs((float)$cheese['fiado_price_usd'] - 3.25) > 0.0001) {
+            throw new RuntimeException('Deben poder actualizarse por separado los precios de venta y fiado de Queso.');
         }
         $productName = saveEntity($pdo, 'product', [
             'name' => 'Producto editable de prueba',
             'category' => 'Abarrotes',
-            'price_usd' => '1,25',
+            'sale_price_usd' => '1,25',
+            'fiado_price_usd' => '1,10',
             'initial_stock' => '5,5',
         ]);
         if ($productName !== 'Producto editable de prueba' || abs(availableProductStock($pdo, $productName) - 5.5) > 0.0001) {
@@ -59,7 +63,8 @@ register_shutdown_function(static function (): void {
         }
         $zeroStockName = saveEntity($pdo, 'product', [
             'name' => 'Arroz',
-            'price_usd' => '1,00',
+            'sale_price_usd' => '1,00',
+            'fiado_price_usd' => '0,90',
         ]);
         if (availableProductStock($pdo, $zeroStockName) !== 0.0) {
             throw new RuntimeException('El producto debe iniciar con cero existencias si no se indica cantidad.');
@@ -79,7 +84,8 @@ register_shutdown_function(static function (): void {
         }
         $openingStockOnlyName = saveEntity($pdo, 'product', [
             'name' => 'Producto con stock inicial',
-            'price_usd' => '2,00',
+            'sale_price_usd' => '2,00',
+            'fiado_price_usd' => '1,75',
             'initial_stock' => '1',
         ]);
         $openingStockOnly = array_values(array_filter(
@@ -97,7 +103,8 @@ register_shutdown_function(static function (): void {
         try {
             saveEntity($pdo, 'product', [
                 'name' => 'Producto inválido',
-                'price_usd' => '1,00',
+                'sale_price_usd' => '1,00',
+                'fiado_price_usd' => '0,90',
                 'initial_stock' => '-1',
             ]);
             throw new RuntimeException('No debe aceptarse una cantidad inicial negativa.');
@@ -113,7 +120,8 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => $productName,
-                'price_usd' => '1.25',
+                'sale_price_usd' => '1.50',
+                'fiado_price_usd' => '1.25',
                 'quantity' => '3',
                 'subtotal' => '6',
                 'currency' => 'USD',
@@ -136,7 +144,8 @@ register_shutdown_function(static function (): void {
             'original_name' => $productName,
             'name' => 'Producto editable renombrado',
             'category' => 'Limpieza',
-            'price_usd' => '2,50',
+            'sale_price_usd' => '2,50',
+            'fiado_price_usd' => '2,00',
             'initial_stock' => '100',
         ]);
         if ($renamedProduct !== 'Producto editable renombrado') {
@@ -159,8 +168,10 @@ register_shutdown_function(static function (): void {
             dashboardData($pdo)['products'],
             static fn(array $item): bool => $item['name'] === 'Producto editable renombrado'
         ))[0] ?? null;
-        if (!$product || abs((float)$product['price_usd'] - 2.5) > 0.0001 || abs((float)$product['stock'] - 9.5) > 0.0001 || (int)$product['can_delete'] !== 0 || $product['category'] !== 'Limpieza') {
-            throw new RuntimeException('La edición debe guardar precio y categoría y conservar el stock inicial y el calculado.');
+        if (!$product || abs((float)$product['sale_price_usd'] - 2.5) > 0.0001
+            || abs((float)$product['fiado_price_usd'] - 2.0) > 0.0001
+            || abs((float)$product['stock'] - 9.5) > 0.0001 || (int)$product['can_delete'] !== 0 || $product['category'] !== 'Limpieza') {
+            throw new RuntimeException('La edición debe guardar ambos precios y la categoría y conservar el stock inicial y el calculado.');
         }
         try {
             deleteEntity($pdo, 'product', 'Producto editable renombrado');

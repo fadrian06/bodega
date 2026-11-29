@@ -15,7 +15,7 @@ register_shutdown_function(static function (): void {
         $pdo = db();
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor de prueba', 'J-12345678-9']);
         $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Cliente de prueba']);
-        $pdo->prepare('INSERT INTO products(name, price_usd) VALUES (?, ?)')->execute(['Producto de prueba', 1.24]);
+        $pdo->prepare('INSERT INTO products(name, fiado_price_usd, sale_price_usd) VALUES (?, ?, ?)')->execute(['Producto de prueba', 1.24, 2.5]);
         $pdo->prepare('INSERT INTO purchases(id, supplier_rif, date, time, exchange_rate, customer_name, vat_usd) VALUES (?, ?, ?, ?, ?, ?, ?)')
             ->execute(['TEST-1', 'J-12345678-9', '2026-11-27', '', 0, '', 0]);
         $purchaseId = 'TEST-1';

@@ -39,7 +39,8 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => 'Artículo de prueba',
-                'price_usd' => '4',
+                'sale_price_usd' => '4',
+                'fiado_price_usd' => '3.50',
                 'quantity' => '1.145',
                 'subtotal' => '6',
                 'currency' => 'USD',
@@ -64,7 +65,8 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => 'Artículo de prueba',
-                'price_usd' => '4',
+                'sale_price_usd' => '4',
+                'fiado_price_usd' => '3.50',
                 'quantity' => '3',
                 'subtotal' => '6',
                 'currency' => 'USD',
@@ -81,7 +83,8 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => 'Artículo de prueba',
-                'price_usd' => '4',
+                'sale_price_usd' => '4',
+                'fiado_price_usd' => '3.50',
                 'quantity' => '1',
                 'subtotal' => '2',
                 'currency' => 'USD',
@@ -100,7 +103,8 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => $originalProduct,
-                'price_usd' => '3.25',
+                'sale_price_usd' => '3.25',
+                'fiado_price_usd' => '2.75',
                 'quantity' => '5',
                 'subtotal' => '4.05',
                 'currency' => 'USD',
@@ -114,7 +118,8 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => $renamedProduct,
-                'price_usd' => '0.81',
+                'sale_price_usd' => '0.81',
+                'fiado_price_usd' => '0.71',
                 'quantity' => '20',
                 'subtotal' => '16.20',
                 'currency' => 'USD',
@@ -137,7 +142,8 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => $sharedProduct,
-                'price_usd' => '1',
+                'sale_price_usd' => '1',
+                'fiado_price_usd' => '0.90',
                 'quantity' => '1',
                 'subtotal' => '1',
                 'currency' => 'USD',
@@ -150,7 +156,8 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => $sharedProduct,
-                'price_usd' => '1',
+                'sale_price_usd' => '1',
+                'fiado_price_usd' => '0.90',
                 'quantity' => '2',
                 'subtotal' => '2',
                 'currency' => 'USD',
@@ -164,7 +171,8 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => 'Artículo actualizado',
-                'price_usd' => '1',
+                'sale_price_usd' => '1',
+                'fiado_price_usd' => '0.90',
                 'quantity' => '1',
                 'subtotal' => '1',
                 'currency' => 'USD',

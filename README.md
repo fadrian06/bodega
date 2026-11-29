@@ -6,7 +6,7 @@
 [![Google Identity Services](https://img.shields.io/badge/Auth-Google%20Identity%20Services-4285F4?logo=google&logoColor=white)](https://developers.google.com/identity/gsi/web)
 [![Website](https://img.shields.io/website?url=https%3A%2F%2Ffaslatam.000.pe%2Fbodega%2F)](https://faslatam.000.pe/bodega/)
 
-Aplicación web en español para administrar proveedores, compras, producciones, productos, fiados, clientes y usuarios. Está hecha con PHP y PDO; usa SQLite localmente y puede usar MySQL en producción.
+Aplicación web en español para administrar proveedores, compras, producciones, productos, retiros de inventario, fiados, clientes y usuarios. Está hecha con PHP y PDO; usa SQLite localmente y puede usar MySQL en producción.
 
 ## Iniciar en XAMPP
 
@@ -64,21 +64,23 @@ El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye 
 ## Qué incluye
 
 - Resumen con compras, inventario, pagos de fiados y saldos por cobrar.
+- Nombre de la bodega personalizable desde el botón de edición junto a la marca en el menú lateral.
 - CRUD de proveedores con nombre y RIF.
-- Compras relacionadas con un proveedor, ID personalizado, fecha, hora, tasa, cliente, productos con subtotal en USD o Bs, precio de venta editable y cálculo del costo unitario en USD. Un producto escrito que no exista se agrega automáticamente al catálogo.
-- Pagos de compras en USD o Bs con tasa de conversión individual.
+- Compras relacionadas con un proveedor, ID personalizado, fecha, hora, tasa, cliente, productos con subtotal en $ o Bs, precios de venta y de fiado editables y cálculo del costo unitario en $. Un producto escrito que no exista se agrega automáticamente al catálogo.
+- Pagos de compras en $ o Bs con tasa de conversión individual.
 - Productos permanentes Leche (por litro) y Queso (por kilo), junto con otros productos que puedes agregar y editar desde Productos o al registrar compras.
 - Registro de lotes de Queso con fecha, kilos producidos y litros de Leche consumidos; el costo estimado se calcula con el mayor costo por litro de Leche comprado, sin pedir moneda ni tasa.
-- En productos se puede asignar una categoría opcional, indicar la cantidad inicial y actualizar el precio de venta en USD; las categorías también se incluyen en las búsquedas. Leche y Queso no se pueden renombrar ni eliminar.
-- Fiados asociados a clientes, con productos del catálogo, cantidades y pagos en USD o Bs.
-- Las existencias suman stock inicial, compras y queso producido; restan los fiados y los litros de leche consumidos en producciones. Al editar o eliminar movimientos se valida que no se reduzca el inventario por debajo de lo fiado o consumido.
+- Registro de retiros de productos por consumo o regalo; cada movimiento guarda fecha y cantidad, y se descuenta del inventario disponible.
+- En productos se puede asignar una categoría opcional, indicar la cantidad inicial y administrar por separado los precios de venta y de fiado; las categorías también se incluyen en las búsquedas. Leche y Queso no se pueden renombrar ni eliminar.
+- Fiados asociados a clientes, con productos del catálogo, cantidades y pagos en $ o Bs. Cada artículo usa el precio de fiado actual del producto como valor inicial, pero permite indicar otro para ese fiao.
+- Las existencias suman stock inicial, compras y queso producido; restan los fiados, retiros y los litros de leche consumidos en producciones. Al editar o eliminar movimientos se valida que no se reduzca el inventario por debajo de lo fiado, retirado o consumido.
 - La tabla de Productos muestra el costo unitario de compra más alto. El costo estimado por lote y por kilo de Queso usa el mayor costo por litro de Leche comprado.
 - CRUD de clientes por apodo y usuarios registrados por Gmail; todos ingresan exclusivamente mediante Google.
 - Búsqueda en los listados.
 
-Las cantidades admiten fracciones. Leche y Queso se crean automáticamente si faltan y no se pueden eliminar ni renombrar. La cantidad disponible inicial se registra al agregar otros productos; después, las existencias se calculan con compras, producciones, consumo de leche y fiados. El costo estimado de cada lote de Queso es litros de leche consumidos multiplicados por el mayor costo por litro de Leche de las compras; el costo por kilo se usa como referencia y no modifica automáticamente el precio de venta. Registrar compras actualiza los precios de venta.
+Las cantidades admiten fracciones. Leche y Queso se crean automáticamente si faltan y no se pueden eliminar ni renombrar. La cantidad disponible inicial se registra al agregar otros productos; después, las existencias se calculan con compras, producciones, consumo de leche, fiados y retiros. El costo estimado de cada lote de Queso es litros de leche consumidos multiplicados por el mayor costo por litro de Leche de las compras; el costo por kilo se usa como referencia y no modifica automáticamente los precios de venta ni de fiado. Registrar una compra puede actualizar ambos precios. Cuando cambia el precio de fiado general de un producto, se actualizan los artículos de todos los fiados con saldo pendiente, aunque tuvieran un precio particular; los fiados pagados conservan su importe.
 
-La aplicación crea las tablas que falten con el esquema SQL vigente; no importa datos entre motores. Al conectarse, agrega `productions.milk_quantity` con valor cero a las bases existentes para conservar sus costos históricos y `products.category` vacía para conservar los productos ya registrados, además de garantizar Leche y Queso. El esquema incluye `products.category`, `purchases.supplier_rif`, `purchases.date`, `purchases.time`, `purchase_items.product_name`, `fiados.client_nickname`, `fiados.date`, `fiado_items.product_name`, `fiado_items.product_price_usd` y `productions.product_name`, `date`, `cost` y `milk_quantity`.
+La aplicación crea las tablas que falten con el esquema SQL vigente; no importa datos entre motores. Al conectarse, agrega `productions.milk_quantity` con valor cero a las bases existentes para conservar sus costos históricos, `products.category` vacía para preservar los productos, y garantiza Leche y Queso. También migra `products.price_usd` a `products.fiado_price_usd` y crea `products.sale_price_usd` conservando el precio anterior en ambos campos; renombra `fiado_items.product_price_usd` a `fiado_items.product_fiado_price_usd` sin perder los precios históricos. El esquema incluye `products.category`, `products.fiado_price_usd`, `products.sale_price_usd`, `purchases.supplier_rif`, `purchases.date`, `purchases.time`, `purchase_items.product_name`, `fiados.client_nickname`, `fiados.date`, `fiado_items.product_name`, `fiado_items.product_fiado_price_usd`, `productions.product_name`, `date`, `cost` y `milk_quantity`, y `stock_withdrawals` para fecha, producto, cantidad y motivo.
 
 ## Requisitos
 

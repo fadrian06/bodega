@@ -1,0 +1,47 @@
+<?php
+declare(strict_types=1);
+
+putenv('BODEGA_DB_PATH=:memory:');
+$_GET['action'] = 'status';
+$_SERVER['REQUEST_METHOD'] = 'GET';
+ob_start();
+
+register_shutdown_function(static function (): void {
+    $body = ob_get_level() > 0 ? ob_get_clean() : '';
+
+    try {
+        $status = json_decode((string)$body, true);
+        if (!is_array($status) || ($status['brand_name'] ?? null) !== 'la bodeguita') {
+            throw new RuntimeException('El estado inicial debe devolver el nombre predeterminado de la bodega.');
+        }
+
+        $pdo = db();
+        if (getBrandName($pdo) !== 'la bodeguita') {
+            throw new RuntimeException('La bodega debe usar su nombre predeterminado al iniciar.');
+        }
+
+        $savedName = saveEntity($pdo, 'brand', ['name' => 'Mi Bodega Familiar']);
+        if ($savedName !== 'Mi Bodega Familiar' || getBrandName($pdo) !== $savedName) {
+            throw new RuntimeException('El nombre personalizado debe guardarse y persistir.');
+        }
+
+        try {
+            saveEntity($pdo, 'brand', ['name' => '   ']);
+            throw new RuntimeException('No debe permitirse un nombre de bodega vacío.');
+        } catch (ApiException) {
+        }
+
+        try {
+            saveEntity($pdo, 'brand', ['name' => str_repeat('A', 81)]);
+            throw new RuntimeException('El nombre de bodega debe respetar el máximo de 80 caracteres.');
+        } catch (ApiException) {
+        }
+
+        fwrite(STDOUT, "brand-name-test-passed\n");
+    } catch (Throwable $error) {
+        fwrite(STDERR, $error->getMessage() . "\n");
+        exit(1);
+    }
+});
+
+require dirname(__DIR__) . '/api.php';

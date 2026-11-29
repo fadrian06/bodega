@@ -17,18 +17,49 @@ register_shutdown_function(static function (): void {
         $pdo = db();
         $newColumns = testTableColumns($pdo, 'products');
         if (isset($newColumns['id']) || isset($newColumns['stock']) || isset($newColumns['created_at'])
-            || !isset($newColumns['category']) || (int)($newColumns['name']['pk'] ?? 0) !== 1) {
-            throw new RuntimeException('El esquema nuevo de productos debe incluir categoría, usar el nombre como clave primaria y no incluir id, stock ni created_at.');
+            || isset($newColumns['price_usd']) || !isset($newColumns['fiado_price_usd'])
+            || !isset($newColumns['sale_price_usd']) || !isset($newColumns['category'])
+            || (int)($newColumns['name']['pk'] ?? 0) !== 1) {
+            throw new RuntimeException('El esquema debe separar precio de venta y precio de fiado, y conservar la categoría sin id, stock ni created_at.');
         }
 
         $legacyPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $legacyPdo->exec("CREATE TABLE products (name TEXT PRIMARY KEY, price_usd REAL NOT NULL DEFAULT 0)");
         $legacyPdo->exec("INSERT INTO products(name, price_usd) VALUES ('Producto anterior', 2.5)");
+        $legacyPdo->exec('CREATE TABLE fiado_items (id INTEGER PRIMARY KEY, product_price_usd REAL NOT NULL)');
+        $legacyPdo->exec('INSERT INTO fiado_items(id, product_price_usd) VALUES (1, 3.25)');
+        ensureProductPricingColumns($legacyPdo);
+        ensureProductPricingColumns($legacyPdo);
         ensureProductCategoryColumn($legacyPdo);
-        $legacyProduct = $legacyPdo->query("SELECT name, price_usd, category FROM products WHERE name = 'Producto anterior'")->fetch();
+        $legacyProduct = $legacyPdo->query("SELECT name, fiado_price_usd, sale_price_usd, category FROM products WHERE name = 'Producto anterior'")->fetch();
         if (!$legacyProduct || $legacyProduct['name'] !== 'Producto anterior'
-            || abs((float)$legacyProduct['price_usd'] - 2.5) > 0.0001 || $legacyProduct['category'] !== '') {
-            throw new RuntimeException('La actualización de esquema debe conservar productos previos y asignarles una categoría vacía.');
+            || abs((float)$legacyProduct['fiado_price_usd'] - 2.5) > 0.0001
+            || abs((float)$legacyProduct['sale_price_usd'] - 2.5) > 0.0001
+            || $legacyProduct['category'] !== '') {
+            throw new RuntimeException('La actualización de esquema debe conservar el precio anterior en ambos campos y asignar una categoría vacía.');
+        }
+        $legacyProductColumns = testTableColumns($legacyPdo, 'products');
+        $legacyFiadoItemColumns = testTableColumns($legacyPdo, 'fiado_items');
+        $legacyFiadoPrice = (float)$legacyPdo->query('SELECT product_fiado_price_usd FROM fiado_items WHERE id = 1')->fetchColumn();
+        if (isset($legacyProductColumns['price_usd']) || isset($legacyFiadoItemColumns['product_price_usd'])
+            || abs($legacyFiadoPrice - 3.25) > 0.0001) {
+            throw new RuntimeException('La migración debe renombrar los campos anteriores sin perder sus valores.');
+        }
+
+        $partialPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $partialPdo->exec('CREATE TABLE products (name TEXT PRIMARY KEY, price_usd REAL NOT NULL, fiado_price_usd REAL NOT NULL, sale_price_usd REAL NOT NULL)');
+        $partialPdo->exec("INSERT INTO products(name, price_usd, fiado_price_usd, sale_price_usd) VALUES ('Producto parcial', 2.5, 3.25, 0)");
+        $partialPdo->exec('CREATE TABLE fiado_items (id INTEGER PRIMARY KEY, product_price_usd REAL NOT NULL, product_fiado_price_usd REAL NOT NULL)');
+        $partialPdo->exec('INSERT INTO fiado_items(id, product_price_usd, product_fiado_price_usd) VALUES (1, 4.5, 0)');
+        ensureProductPricingColumns($partialPdo);
+        $partialPrices = $partialPdo->query("SELECT fiado_price_usd, sale_price_usd FROM products WHERE name = 'Producto parcial'")->fetch();
+        $partialFiadoPrice = (float)$partialPdo->query('SELECT product_fiado_price_usd FROM fiado_items WHERE id = 1')->fetchColumn();
+        if (abs((float)$partialPrices['fiado_price_usd'] - 3.25) > 0.0001
+            || abs((float)$partialPrices['sale_price_usd'] - 2.5) > 0.0001
+            || abs($partialFiadoPrice - 4.5) > 0.0001
+            || isset(testTableColumns($partialPdo, 'products')['price_usd'])
+            || isset(testTableColumns($partialPdo, 'fiado_items')['product_price_usd'])) {
+            throw new RuntimeException('La migración debe completar estados parciales conservando los dos precios.');
         }
 
         fwrite(STDOUT, "products-schema-test-passed\n");
