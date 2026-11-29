@@ -13,13 +13,49 @@ register_shutdown_function(static function (): void {
 
     try {
         $pdo = db();
-        $productName = saveEntity($pdo, 'product', [
+        foreach (['Leche', 'Queso'] as $requiredProduct) {
+            try {
+                deleteEntity($pdo, 'product', $requiredProduct);
+                throw new RuntimeException("No debe poder eliminarse el producto permanente {$requiredProduct}.");
+            } catch (ApiException) {
+            }
+        }
+        try {
+            saveEntity($pdo, 'product', [
+                'original_name' => 'Queso',
+                'name' => 'Queso fresco',
+                'price_usd' => '2,50',
+            ]);
+            throw new RuntimeException('No debe poder renombrarse el producto permanente Queso.');
+        } catch (ApiException) {
+        }
+        $updatedCheeseName = saveEntity($pdo, 'product', [
+            'original_name' => 'Queso',
             'name' => 'Queso',
+            'price_usd' => '3,75',
+        ]);
+        $cheese = array_values(array_filter(
+            dashboardData($pdo)['products'],
+            static fn(array $item): bool => $item['name'] === 'Queso'
+        ))[0] ?? null;
+        if ($updatedCheeseName !== 'Queso' || !$cheese || abs((float)$cheese['price_usd'] - 3.75) > 0.0001) {
+            throw new RuntimeException('Debe poder actualizarse el precio de venta de Queso sin renombrarlo.');
+        }
+        $productName = saveEntity($pdo, 'product', [
+            'name' => 'Producto editable de prueba',
+            'category' => 'Abarrotes',
             'price_usd' => '1,25',
             'initial_stock' => '5,5',
         ]);
-        if ($productName !== 'Queso' || abs(availableProductStock($pdo, $productName) - 5.5) > 0.0001) {
+        if ($productName !== 'Producto editable de prueba' || abs(availableProductStock($pdo, $productName) - 5.5) > 0.0001) {
             throw new RuntimeException('El producto nuevo debe guardar sus existencias iniciales.');
+        }
+        $categorizedProduct = array_values(array_filter(
+            dashboardData($pdo)['products'],
+            static fn(array $item): bool => $item['name'] === $productName
+        ))[0] ?? null;
+        if (($categorizedProduct['category'] ?? null) !== 'Abarrotes') {
+            throw new RuntimeException('La categoría opcional del producto debe guardarse y aparecer en los datos del listado.');
         }
         $zeroStockName = saveEntity($pdo, 'product', [
             'name' => 'Arroz',
@@ -32,7 +68,7 @@ register_shutdown_function(static function (): void {
             dashboardData($pdo)['products'],
             static fn(array $item): bool => $item['name'] === $zeroStockName
         ))[0] ?? null;
-        if (!$zeroStockProduct || (int)$zeroStockProduct['can_delete'] !== 1) {
+        if (!$zeroStockProduct || (int)$zeroStockProduct['can_delete'] !== 1 || ($zeroStockProduct['category'] ?? null) !== '') {
             throw new RuntimeException('Un producto sin existencias iniciales ni movimientos debe poder eliminarse.');
         }
         deleteEntity($pdo, 'product', $zeroStockName);
@@ -83,14 +119,9 @@ register_shutdown_function(static function (): void {
                 'currency' => 'USD',
             ]],
         ]);
-        $productionId = saveProduction($pdo, [
-            'product_id' => $productName,
-            'production_date' => '2026-11-27',
-            'quantity' => '2',
-            'cost_amount' => '4',
-            'currency' => 'USD',
-            'exchange_rate' => '',
-        ]);
+        $pdo->prepare('INSERT INTO productions(product_name, date, quantity, cost, currency, exchange_rate) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$productName, '2026-11-27', 2, 4, 'USD', 0]);
+        $productionId = (int)$pdo->lastInsertId();
         $fiadoId = saveFiado($pdo, [
             'client_id' => 'Cliente de prueba',
             'fiado_date' => '2026-11-27',
@@ -103,11 +134,12 @@ register_shutdown_function(static function (): void {
 
         $renamedProduct = saveEntity($pdo, 'product', [
             'original_name' => $productName,
-            'name' => 'Queso fresco',
+            'name' => 'Producto editable renombrado',
+            'category' => 'Limpieza',
             'price_usd' => '2,50',
             'initial_stock' => '100',
         ]);
-        if ($renamedProduct !== 'Queso fresco') {
+        if ($renamedProduct !== 'Producto editable renombrado') {
             throw new RuntimeException('La edición debe devolver el nombre actualizado.');
         }
 
@@ -118,20 +150,20 @@ register_shutdown_function(static function (): void {
         ] as [$query, $id]) {
             $reference = $pdo->prepare($query);
             $reference->execute([$id]);
-            if ($reference->fetchColumn() !== 'Queso fresco') {
+            if ($reference->fetchColumn() !== 'Producto editable renombrado') {
                 throw new RuntimeException('Renombrar el producto debe conservar sus referencias históricas.');
             }
         }
 
         $product = array_values(array_filter(
             dashboardData($pdo)['products'],
-            static fn(array $item): bool => $item['name'] === 'Queso fresco'
+            static fn(array $item): bool => $item['name'] === 'Producto editable renombrado'
         ))[0] ?? null;
-        if (!$product || abs((float)$product['price_usd'] - 2.5) > 0.0001 || abs((float)$product['stock'] - 9.5) > 0.0001 || (int)$product['can_delete'] !== 0) {
-            throw new RuntimeException('La edición debe guardar el precio y conservar el stock inicial y el calculado.');
+        if (!$product || abs((float)$product['price_usd'] - 2.5) > 0.0001 || abs((float)$product['stock'] - 9.5) > 0.0001 || (int)$product['can_delete'] !== 0 || $product['category'] !== 'Limpieza') {
+            throw new RuntimeException('La edición debe guardar precio y categoría y conservar el stock inicial y el calculado.');
         }
         try {
-            deleteEntity($pdo, 'product', 'Queso fresco');
+            deleteEntity($pdo, 'product', 'Producto editable renombrado');
             throw new RuntimeException('No debe permitirse eliminar un producto con existencias iniciales o movimientos.');
         } catch (ApiException) {
         }

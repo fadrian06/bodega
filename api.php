@@ -42,6 +42,40 @@ function respond(array $data, int $status = 200): never
     exit;
 }
 
+function ensureProductionMilkQuantityColumn(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $column = $pdo->query("SHOW COLUMNS FROM productions LIKE 'milk_quantity'")->fetch();
+        if (!$column) {
+            $pdo->exec('ALTER TABLE productions ADD COLUMN milk_quantity DOUBLE NOT NULL DEFAULT 0');
+        }
+        $pdo->exec("INSERT IGNORE INTO products(name, price_usd) VALUES ('Leche', 0), ('Queso', 0)");
+        return;
+    }
+
+    $columns = $pdo->query('PRAGMA table_info(productions)')->fetchAll();
+    if (!in_array('milk_quantity', array_column($columns, 'name'), true)) {
+        $pdo->exec('ALTER TABLE productions ADD COLUMN milk_quantity REAL NOT NULL DEFAULT 0');
+    }
+    $pdo->exec("INSERT OR IGNORE INTO products(name, price_usd) VALUES ('Leche', 0), ('Queso', 0)");
+}
+
+function ensureProductCategoryColumn(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $column = $pdo->query("SHOW COLUMNS FROM products LIKE 'category'")->fetch();
+        if (!$column) {
+            $pdo->exec("ALTER TABLE products ADD COLUMN category VARCHAR(100) NOT NULL DEFAULT ''");
+        }
+        return;
+    }
+
+    $columns = $pdo->query('PRAGMA table_info(products)')->fetchAll();
+    if (!in_array('category', array_column($columns, 'name'), true)) {
+        $pdo->exec("ALTER TABLE products ADD COLUMN category TEXT NOT NULL DEFAULT ''");
+    }
+}
+
 function localConfig(?string $configPath = null): array
 {
     $configPath ??= __DIR__ . '/storage/config.local.php';
@@ -70,7 +104,8 @@ function initializeSqliteSchema(PDO $pdo): void
         );
         CREATE TABLE IF NOT EXISTS products (
             name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-            price_usd REAL NOT NULL DEFAULT 0
+            price_usd REAL NOT NULL DEFAULT 0,
+            category TEXT NOT NULL DEFAULT ''
         );
         CREATE TABLE IF NOT EXISTS product_opening_stocks (
             product_name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE,
@@ -128,9 +163,12 @@ function initializeSqliteSchema(PDO $pdo): void
             quantity REAL NOT NULL,
             cost REAL NOT NULL,
             currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS')),
-            exchange_rate REAL NOT NULL DEFAULT 0
+            exchange_rate REAL NOT NULL DEFAULT 0,
+            milk_quantity REAL NOT NULL DEFAULT 0
         );
         SQL);
+    ensureProductionMilkQuantityColumn($pdo);
+    ensureProductCategoryColumn($pdo);
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_fiados_date ON fiados(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_date ON productions(date)');
@@ -163,6 +201,7 @@ function initializeMysqlSchema(PDO $pdo): void
             CREATE TABLE IF NOT EXISTS products (
                 name VARCHAR(180) NOT NULL,
                 price_usd DOUBLE NOT NULL DEFAULT 0,
+                category VARCHAR(100) NOT NULL DEFAULT '',
                 PRIMARY KEY (name)
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
@@ -260,6 +299,7 @@ function initializeMysqlSchema(PDO $pdo): void
                 cost DOUBLE NOT NULL,
                 currency VARCHAR(3) NOT NULL,
                 exchange_rate DOUBLE NOT NULL DEFAULT 0,
+                milk_quantity DOUBLE NOT NULL DEFAULT 0,
                 PRIMARY KEY (id),
                 KEY idx_productions_date (date),
                 KEY idx_productions_product (product_name),
@@ -271,6 +311,8 @@ function initializeMysqlSchema(PDO $pdo): void
     foreach ($tables as $table) {
         $pdo->exec($table);
     }
+    ensureProductionMilkQuantityColumn($pdo);
+    ensureProductCategoryColumn($pdo);
 }
 
 function db(): PDO
@@ -552,28 +594,35 @@ function dashboardData(PDO $pdo): array
     $suppliers = $pdo->query('SELECT rif AS id, name, rif FROM suppliers ORDER BY name')->fetchAll();
     $clients = $pdo->query('SELECT nickname AS id, nickname FROM clients ORDER BY nickname')->fetchAll();
     $products = $pdo->query(<<<'SQL'
-        SELECT p.name AS id, p.name, p.price_usd,
-               COALESCE(pos.quantity, 0) + COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) AS stock,
-               CASE WHEN COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) > 0
-                    THEN (COALESCE(pt.cost_usd, 0) + COALESCE(prt.cost_usd, 0)) /
-                         (COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0))
-                    ELSE 0 END AS average_cost_usd,
+        SELECT p.name AS id, p.name, p.price_usd, p.category,
+               COALESCE(pos.quantity, 0) + COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) -
+                   CASE WHEN LOWER(p.name) = 'leche'
+                        THEN COALESCE((SELECT SUM(milk_quantity) FROM productions WHERE LOWER(product_name) = 'queso'), 0)
+                        ELSE 0 END AS stock,
+               CASE WHEN LOWER(p.name) = 'leche' THEN 'litros' WHEN LOWER(p.name) = 'queso' THEN 'kilos' ELSE 'unidades' END AS stock_unit,
+               COALESCE(pht.highest_unit_cost_usd, 0) AS highest_purchase_cost_usd,
                CASE WHEN pos.product_name IS NULL AND pt.product_name IS NULL
                           AND prt.product_name IS NULL AND ft.product_name IS NULL
+                          AND LOWER(p.name) NOT IN ('leche', 'queso')
                     THEN 1 ELSE 0 END AS can_delete
         FROM products p
         LEFT JOIN product_opening_stocks pos ON pos.product_name = p.name
         LEFT JOIN (
-            SELECT i.product_name, SUM(i.quantity) AS quantity,
-                   SUM(CASE WHEN i.currency = 'BS' THEN i.subtotal / NULLIF(p.exchange_rate, 0) ELSE i.subtotal END) AS cost_usd
-            FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
+            SELECT i.product_name, SUM(i.quantity) AS quantity
+            FROM purchase_items i
             GROUP BY i.product_name
         ) pt ON pt.product_name = p.name
         LEFT JOIN (
-            SELECT product_name, SUM(quantity) AS quantity,
-                   SUM(CASE WHEN currency = 'BS' THEN cost / NULLIF(exchange_rate, 0) ELSE cost END) AS cost_usd
+            SELECT product_name, SUM(quantity) AS quantity
             FROM productions GROUP BY product_name
         ) prt ON prt.product_name = p.name
+        LEFT JOIN (
+            SELECT i.product_name,
+                   MAX((CASE WHEN i.currency = 'BS' THEN i.subtotal / NULLIF(p.exchange_rate, 0) ELSE i.subtotal END) /
+                       NULLIF(i.quantity, 0)) AS highest_unit_cost_usd
+            FROM purchase_items i JOIN purchases p ON p.id = i.purchase_id
+            GROUP BY i.product_name
+        ) pht ON pht.product_name = p.name
         LEFT JOIN (
             SELECT product_name, SUM(quantity) AS quantity FROM fiado_items GROUP BY product_name
         ) ft ON ft.product_name = p.name
@@ -662,7 +711,7 @@ function dashboardData(PDO $pdo): array
 
     $productions = $pdo->query(<<<'SQL'
         SELECT pr.id, pr.product_name AS product_id, p.name AS product_name, pr.date AS production_date, pr.quantity,
-               pr.cost AS cost_amount, pr.currency, pr.exchange_rate
+               pr.cost AS cost_amount, pr.currency, pr.exchange_rate, pr.milk_quantity
         FROM productions pr JOIN products p ON p.name = pr.product_name
         ORDER BY pr.date DESC, pr.id DESC
         SQL)->fetchAll();
@@ -730,9 +779,25 @@ function availableProductStock(PDO $pdo, string $productName): float
         SELECT COALESCE((SELECT SUM(quantity) FROM purchase_items WHERE product_name = ?), 0) +
                COALESCE((SELECT quantity FROM product_opening_stocks WHERE product_name = ?), 0) +
                COALESCE((SELECT SUM(quantity) FROM productions WHERE product_name = ?), 0) -
-               COALESCE((SELECT SUM(quantity) FROM fiado_items WHERE product_name = ?), 0)
+               COALESCE((SELECT SUM(quantity) FROM fiado_items WHERE product_name = ?), 0) -
+               CASE WHEN LOWER(?) = 'leche' THEN COALESCE((SELECT SUM(milk_quantity) FROM productions WHERE LOWER(product_name) = 'queso'), 0) ELSE 0 END
         SQL);
-    $stmt->execute([$productName, $productName, $productName, $productName]);
+    $stmt->execute([$productName, $productName, $productName, $productName, $productName]);
+    return (float)$stmt->fetchColumn();
+}
+
+function highestPurchaseUnitCostUsd(PDO $pdo, string $productName): float
+{
+    $stmt = $pdo->prepare(<<<'SQL'
+        SELECT COALESCE(MAX(
+            (CASE WHEN i.currency = 'BS' THEN i.subtotal / NULLIF(p.exchange_rate, 0) ELSE i.subtotal END) /
+            NULLIF(i.quantity, 0)
+        ), 0)
+        FROM purchase_items i
+        JOIN purchases p ON p.id = i.purchase_id
+        WHERE i.product_name = ?
+        SQL);
+    $stmt->execute([$productName]);
     return (float)$stmt->fetchColumn();
 }
 
@@ -772,6 +837,7 @@ function saveProduct(PDO $pdo, array $data): string
     $originalName = text($data, 'original_name', 180, false);
     $name = text($data, 'name', 180);
     $price = numberValue(['price_usd' => decimalInput($data['price_usd'] ?? null)], 'price_usd', 0);
+    $category = text($data, 'category', 100, false);
 
     if ($originalName !== '') {
         $exists = $pdo->prepare('SELECT name FROM products WHERE name = ?');
@@ -779,8 +845,11 @@ function saveProduct(PDO $pdo, array $data): string
         if ($exists->fetchColumn() === false) {
             throw new ApiException('El producto ya no existe.', 404);
         }
-        $stmt = $pdo->prepare('UPDATE products SET name = ?, price_usd = ? WHERE name = ?');
-        $stmt->execute([$name, $price, $originalName]);
+        if (in_array(strtolower($originalName), ['leche', 'queso'], true) && $name !== $originalName) {
+            throw new ApiException('Los productos Leche y Queso son permanentes y no se pueden renombrar.');
+        }
+        $stmt = $pdo->prepare('UPDATE products SET name = ?, price_usd = ?, category = ? WHERE name = ?');
+        $stmt->execute([$name, $price, $category, $originalName]);
         return $name;
     }
 
@@ -791,8 +860,8 @@ function saveProduct(PDO $pdo, array $data): string
     ) ?? 0;
     $pdo->beginTransaction();
     try {
-        $stmt = $pdo->prepare('INSERT INTO products(name, price_usd) VALUES (?, ?)');
-        $stmt->execute([$name, $price]);
+        $stmt = $pdo->prepare('INSERT INTO products(name, price_usd, category) VALUES (?, ?, ?)');
+        $stmt->execute([$name, $price, $category]);
         if ($initialStock > 0) {
             $openingStock = $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?)');
             $openingStock->execute([$name, $initialStock]);
@@ -1071,62 +1140,63 @@ function saveProduction(PDO $pdo, array $data): int
     $id = (int)($data['id'] ?? 0);
     $date = validDate($data, 'production_date');
     $quantity = numberValue(['quantity' => decimalInput($data['quantity'] ?? null)], 'quantity', 0.000001);
-    $cost = numberValue(['cost_amount' => decimalInput($data['cost_amount'] ?? null)], 'cost_amount', 0);
-    $currency = currency($data);
-    $rate = optionalNumberValue(['exchange_rate' => decimalInput($data['exchange_rate'] ?? null)], 'exchange_rate', 0.000001) ?? 0;
-    if ($currency === 'BS' && $rate <= 0) {
-        throw new ApiException('Indica la tasa de producción para convertir el costo en bolívares a dólares.');
+    $milkQuantity = numberValue(['milk_quantity' => decimalInput($data['milk_quantity'] ?? null)], 'milk_quantity', 0.000001);
+    $salePrice = optionalNumberValue(
+        ['sale_price_usd' => decimalInput($data['sale_price_usd'] ?? null)],
+        'sale_price_usd',
+        0
+    );
+    $requestedProductName = trim((string)($data['product_name'] ?? ''));
+    if (strcasecmp($requestedProductName, 'Queso') !== 0) {
+        throw new ApiException('Las producciones solo se registran para Queso.');
     }
-    $productId = trim((string)($data['product_id'] ?? ''));
-    $productName = text($data, 'product_name', 180, false);
+    $productName = 'Queso';
 
     $pdo->beginTransaction();
     try {
-        $previousProductId = '';
+        $previousProductName = '';
         if ($id > 0) {
             $current = $pdo->prepare('SELECT product_name FROM productions WHERE id = ?');
             $current->execute([$id]);
-            $previousProductId = (string)$current->fetchColumn();
-            if ($previousProductId === '') {
+            $previousProductName = (string)$current->fetchColumn();
+            if ($previousProductName === '') {
                 throw new ApiException('La producción ya no existe.', 404);
             }
+            if (strcasecmp($previousProductName, 'Queso') !== 0) {
+                throw new ApiException('Las producciones antiguas de otros productos no se pueden editar; puedes conservarlas o eliminarlas.');
+            }
         }
 
-        if ($productId === '' || $productId === '0') {
-            if ($productName === '') {
-                throw new ApiException('Selecciona un producto o escribe el nombre para crearlo.');
-            }
-            $existing = $pdo->prepare('SELECT name FROM products WHERE name = ?');
-            $existing->execute([$productName]);
-            $existingName = $existing->fetchColumn();
-            if ($existingName === false) {
-                $pdo->prepare('INSERT INTO products(name, price_usd) VALUES (?, 0)')->execute([$productName]);
-                $productId = $productName;
-            } else {
-                $productId = (string)$existingName;
-            }
-        } else {
-            $product = $pdo->prepare('SELECT name FROM products WHERE name = ?');
-            $product->execute([$productId]);
-            $existingName = $product->fetchColumn();
-            if ($existingName === false) {
-                throw new ApiException('Selecciona un producto válido.');
-            }
-            $productId = (string)$existingName;
+        $milk = $pdo->prepare('SELECT name FROM products WHERE name = ?');
+        $milk->execute(['Leche']);
+        if ($milk->fetchColumn() === false) {
+            throw new ApiException('No se encontró el producto preinstalado Leche.');
         }
+        $cheese = $pdo->prepare('SELECT name FROM products WHERE name = ?');
+        $cheese->execute([$productName]);
+        if ($cheese->fetchColumn() === false) {
+            throw new ApiException('No se encontró el producto preinstalado Queso.');
+        }
+        if ($salePrice !== null) {
+            $updateSalePrice = $pdo->prepare('UPDATE products SET price_usd = ? WHERE name = ?');
+            $updateSalePrice->execute([$salePrice, $productName]);
+        }
+        $cost = $milkQuantity * highestPurchaseUnitCostUsd($pdo, 'Leche');
 
         if ($id > 0) {
-            $stmt = $pdo->prepare('UPDATE productions SET product_name = ?, date = ?, quantity = ?, cost = ?, currency = ?, exchange_rate = ? WHERE id = ?');
-            $stmt->execute([$productId, $date, $quantity, $cost, $currency, $rate, $id]);
+            $stmt = $pdo->prepare('UPDATE productions SET product_name = ?, date = ?, quantity = ?, cost = ?, currency = ?, exchange_rate = ?, milk_quantity = ? WHERE id = ?');
+            $stmt->execute([$productName, $date, $quantity, $cost, 'USD', 0, $milkQuantity, $id]);
         } else {
-            $stmt = $pdo->prepare('INSERT INTO productions(product_name, date, quantity, cost, currency, exchange_rate) VALUES (?, ?, ?, ?, ?, ?)');
-            $stmt->execute([$productId, $date, $quantity, $cost, $currency, $rate]);
+            $stmt = $pdo->prepare('INSERT INTO productions(product_name, date, quantity, cost, currency, exchange_rate, milk_quantity) VALUES (?, ?, ?, ?, ?, ?, ?)');
+            $stmt->execute([$productName, $date, $quantity, $cost, 'USD', 0, $milkQuantity]);
             $id = (int)$pdo->lastInsertId();
         }
 
-        foreach (array_unique(array_filter([$previousProductId, $productId])) as $stockProductName) {
+        foreach (array_unique(array_filter([$previousProductName, $productName, 'Leche'])) as $stockProductName) {
             if (availableProductStock($pdo, $stockProductName) < -0.0000001) {
-                throw new ApiException('No puedes reducir esta producción: ya hay unidades fiadas de ' . $stockProductName . '.');
+                throw new ApiException($stockProductName === 'Leche'
+                    ? 'No puedes registrar o reducir esta producción: no hay suficientes litros de Leche disponibles.'
+                    : 'No puedes reducir esta producción: ya hay unidades fiadas de ' . $stockProductName . '.');
             }
         }
 
@@ -1247,6 +1317,9 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id): void
     } elseif ($entity === 'client') {
         $table = 'clients';
     } elseif ($entity === 'product') {
+        if (in_array(strtolower((string)$id), ['leche', 'queso'], true)) {
+            throw new ApiException('Los productos Leche y Queso son permanentes y no se pueden eliminar.', 409);
+        }
         $usage = $pdo->prepare('SELECT 1 FROM product_opening_stocks WHERE product_name = ? UNION ALL SELECT 1 FROM purchase_items WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_items WHERE product_name = ? LIMIT 1');
         $usage->execute([$id, $id, $id, $id]);
         if ($usage->fetchColumn() !== false) {

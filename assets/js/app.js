@@ -17,7 +17,7 @@
         purchases: { entity: 'purchase', title: 'Compras', singular: 'compra', icon: 'cart', description: 'Registra compras, costos y pagos a proveedores.' },
         fiados: { entity: 'fiado', title: 'Fiados', singular: 'fiao', icon: 'credit', description: 'Controla las cuentas por cobrar de tus clientes.' },
         products: { entity: 'product', title: 'Productos', singular: 'producto', icon: 'box', description: 'Administra el catálogo y los precios de venta de tus productos.' },
-        productions: { entity: 'production', title: 'Producciones', singular: 'producción', icon: 'factory', description: 'Registra lo que elaboras en la bodega, sus cantidades y costos.' },
+        productions: { entity: 'production', title: 'Producciones', singular: 'producción', icon: 'factory', description: 'Registra los lotes de queso, la leche utilizada y sus costos estimados.' },
         suppliers: { entity: 'supplier', title: 'Proveedores', singular: 'proveedor', icon: 'store', description: 'Gestiona los proveedores de tu bodega.' },
         clients: { entity: 'client', title: 'Clientes', singular: 'cliente', icon: 'users', description: 'Mantén a la mano los clientes que compran fiado.' },
         users: { entity: 'user', title: 'Usuarios', singular: 'usuario', icon: 'shield', description: 'Administra los accesos del equipo de trabajo.' },
@@ -342,27 +342,35 @@
     function renderActivity(item) {
         const isPurchase = item.type === 'purchase';
         const isProduction = item.type === 'production';
+        const editableProduction = isProduction && String(item.product_name).toLocaleLowerCase('es') === 'queso';
+        const element = isProduction && !editableProduction ? 'div' : 'button';
         const entity = isPurchase ? 'purchase' : isProduction ? 'production' : 'fiado';
         const title = isPurchase ? escapeHtml(item.id) : isProduction ? escapeHtml(item.product_name) : `Fiao de ${escapeHtml(item.client_name)}`;
-        const subtitle = isPurchase ? `${escapeHtml(item.supplier_name)} · ${item.items.length} productos` : isProduction ? `${number(item.quantity)} unidades producidas` : `${item.items.length} ${item.items.length === 1 ? 'producto' : 'productos'}`;
+        const subtitle = isPurchase ? `${escapeHtml(item.supplier_name)} · ${item.items.length} productos` : isProduction ? `${number(item.quantity)} ${editableProduction ? 'kg de queso' : 'unidades producidas'}` : `${item.items.length} ${item.items.length === 1 ? 'producto' : 'productos'}`;
         const date = isPurchase ? item.purchase_date : isProduction ? item.production_date : item.fiado_date;
         const amount = isPurchase ? item.total_usd : isProduction ? item.total_cost_usd : item.balance_usd;
-        const amountLabel = isPurchase ? 'compra' : isProduction ? 'costo' : item.balance_usd > 0 ? 'por cobrar' : 'saldado';
-        return `<button class="activity-row" data-action="${isProduction ? 'edit' : 'details'}" data-entity="${entity}" data-id="${escapeHtml(item.id)}"><span class="activity-icon ${isPurchase ? 'activity-purchase' : isProduction ? 'activity-production' : 'activity-fiado'}">${icon(isPurchase ? 'cart' : isProduction ? 'factory' : 'credit', 18)}</span><span class="activity-copy"><strong>${title}</strong><small>${subtitle}</small></span><span class="activity-date">${dateLabel(date)}</span><span class="activity-amount">${money(amount)}<small>${amountLabel}</small></span></button>`;
+        const amountLabel = isPurchase ? 'compra' : isProduction ? editableProduction ? 'costo estimado' : 'costo' : item.balance_usd > 0 ? 'por cobrar' : 'saldado';
+        const action = isProduction ? 'edit' : 'details';
+        const actionAttributes = element === 'button' ? `data-action="${action}" data-entity="${entity}" data-id="${escapeHtml(item.id)}"` : '';
+        return `<${element} class="activity-row" ${actionAttributes}><span class="activity-icon ${isPurchase ? 'activity-purchase' : isProduction ? 'activity-production' : 'activity-fiado'}">${icon(isPurchase ? 'cart' : isProduction ? 'factory' : 'credit', 18)}</span><span class="activity-copy"><strong>${title}</strong><small>${subtitle}</small></span><span class="activity-date">${dateLabel(date)}</span><span class="activity-amount">${money(amount)}<small>${amountLabel}</small></span></${element}>`;
+    }
+
+    function normalizeSearchText(value) {
+        return String(value).toLocaleLowerCase('es').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     }
 
     function renderCollection(view) {
         const config = meta[view];
         const items = state.data?.[view] || [];
-        const query = state.query.trim().toLocaleLowerCase('es');
-        const filtered = query ? items.filter((item) => JSON.stringify(item).toLocaleLowerCase('es').includes(query)) : items;
+        const query = normalizeSearchText(state.query.trim());
+        const filtered = query ? items.filter((item) => normalizeSearchText(JSON.stringify(item)).includes(query)) : items;
         const label = config.singular[0].toUpperCase() + config.singular.slice(1);
         const createButton = `<button class="button button-primary" data-action="create" data-entity="${config.entity}">${icon('plus', 18)}<span>${view === 'products' ? 'Agregar producto' : view === 'purchases' ? 'Registrar compra' : view === 'fiados' ? 'Anotar fiao' : view === 'productions' ? 'Registrar producción' : view === 'suppliers' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : `Nuevo ${config.singular}`}</span></button>`;
         const emptyAction = query ? '' : `<button class="button button-primary button-small" data-action="create" data-entity="${config.entity}">${icon('plus', 16)} ${view === 'products' ? 'Agregar producto' : view === 'purchases' ? 'Registrar compra' : view === 'fiados' ? 'Anotar fiao' : view === 'productions' ? 'Registrar producción' : `Agregar ${config.singular}`}</button>`;
         return `<section class="collection-heading"><div><div class="heading-kicker"><span>${icon(config.icon, 15)}</span> ADMINISTRACIÓN</div><h1>${config.title}</h1><p>${config.description}</p></div><div class="heading-actions">${createButton}</div></section>
             <section class="collection-summary"><div class="summary-intro"><span class="summary-icon">${icon(config.icon, 20)}</span><span><strong>${number(items.length, 0)} ${items.length === 1 ? config.singular : config.title.toLocaleLowerCase('es')}</strong><small>${summaryHint(view)}</small></span></div><div class="summary-count"><span class="summary-dot"></span>Información actualizada</div></section>
             <section class="panel table-panel"><div class="table-toolbar"><div><h2>${view === 'purchases' ? 'Historial de compras' : view === 'fiados' ? 'Cuentas de clientes' : `Listado de ${config.title.toLocaleLowerCase('es')}`}</h2><p>${filtered.length} ${filtered.length === 1 ? label.toLocaleLowerCase('es') : config.title.toLocaleLowerCase('es')}</p></div><label class="table-search">${icon('search', 17)}<input type="search" placeholder="Buscar ${config.title.toLocaleLowerCase('es')}..." value="${escapeHtml(state.query)}" data-search aria-label="Buscar ${config.title.toLocaleLowerCase('es')}"></label></div>
-                ${filtered.length ? renderTable(view, filtered) : emptyState(query ? 'search' : config.icon, query ? 'No encontramos resultados' : `Todavía no hay ${config.title.toLocaleLowerCase('es')}`, query ? 'Prueba con otro término de búsqueda.' : view === 'purchases' ? 'Registra tu primera compra para empezar a llevar el control.' : view === 'fiados' ? 'Anota tu primer fiao para empezar a llevar el control.' : view === 'products' ? 'Agrega productos desde aquí o al registrar compras y producciones. Puedes indicar las existencias iniciales y el stock se actualizará con esos movimientos menos los fiados.' : view === 'productions' ? 'Registra tu primera producción para sumar productos elaborados al inventario.' : view === 'suppliers' ? 'Agrega tu primer proveedor para empezar a llevar el control.' : view === 'clients' ? 'Agrega tu primer cliente para empezar a llevar el control.' : `Crea tu primer ${config.singular} para empezar a llevar el control.`, emptyAction)}
+                ${filtered.length ? renderTable(view, filtered) : emptyState(query ? 'search' : config.icon, query ? 'No encontramos resultados' : `Todavía no hay ${config.title.toLocaleLowerCase('es')}`, query ? 'Prueba con otro término de búsqueda.' : view === 'purchases' ? 'Registra tu primera compra para empezar a llevar el control.' : view === 'fiados' ? 'Anota tu primer fiao para empezar a llevar el control.' : view === 'products' ? 'Agrega productos desde aquí o al registrar compras y producciones. Puedes indicar las existencias iniciales y el stock se actualizará con esos movimientos menos los fiados.' : view === 'productions' ? 'Registra tu primera producción de queso; se descontará la leche utilizada.' : view === 'suppliers' ? 'Agrega tu primer proveedor para empezar a llevar el control.' : view === 'clients' ? 'Agrega tu primer cliente para empezar a llevar el control.' : `Crea tu primer ${config.singular} para empezar a llevar el control.`, emptyAction)}
             </section>`;
     }
 
@@ -370,7 +378,10 @@
         if (view === 'fiados') return `${number(dueBalance(), 0)} cuentas por cobrar`;
         if (view === 'products') return `${number(state.data.products.reduce((sum, product) => sum + Number(product.stock), 0), 0)} unidades disponibles`;
         if (view === 'purchases') return `${money(state.data.purchases.reduce((sum, item) => sum + Number(item.total_usd), 0))} en compras`;
-        if (view === 'productions') return `${number(state.data.productions.reduce((sum, item) => sum + Number(item.quantity), 0))} unidades · ${money(state.data.productions.reduce((sum, item) => sum + Number(item.total_cost_usd), 0))} en costos`;
+        if (view === 'productions') {
+            const cheeseProductions = state.data.productions.filter((item) => String(item.product_name).toLocaleLowerCase('es') === 'queso');
+            return `${number(cheeseProductions.reduce((sum, item) => sum + Number(item.quantity), 0))} kg de queso · ${money(cheeseProductions.reduce((sum, item) => sum + Number(item.total_cost_usd), 0))} en costos estimados`;
+        }
         if (view === 'users') return 'Accesos de tu equipo';
         return 'Todo en un mismo lugar';
     }
@@ -397,11 +408,15 @@
     }
 
     function productTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>PRODUCTO</th><th>COSTO PROMEDIO</th><th>PRECIO DE VENTA</th><th>DISPONIBLE</th><th>ESTADO</th><th></th></tr></thead><tbody>${items.map((item) => {
+        return `<div class="table-scroll"><table><thead><tr><th>PRODUCTO</th><th>COSTO MÁS ALTO DE COMPRA</th><th>PRECIO DE VENTA</th><th>DISPONIBLE</th><th>ESTADO</th><th></th></tr></thead><tbody>${items.map((item) => {
             const stock = Number(item.stock);
             const stockClass = stock < 1 ? 'stock-empty' : stock < 5 ? 'stock-low' : 'stock-ok';
             const deleteAction = Number(item.can_delete) === 1 ? `<button class="row-action row-action-delete" data-action="delete" data-entity="product" data-id="${escapeHtml(item.id)}" aria-label="Eliminar producto ${escapeHtml(item.name)}" title="Eliminar producto">${icon('trash', 16)}</button>` : '';
-            return `<tr><td><div class="entity-cell"><span class="product-table-icon">${icon('box', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>Inicial + compras y producción − fiados</small></span></div></td><td><strong class="price-cell">${money(item.average_cost_usd)}</strong></td><td><strong class="price-cell">${money(item.price_usd)}</strong></td><td><span class="stock-number">${number(stock)}</span><small class="stock-unit">unidades</small></td><td><span class="status-pill ${stockClass}"><i></i>${stock < 1 ? 'Agotado' : stock < 5 ? 'Por reponer' : 'Disponible'}</span></td><td><div class="row-actions"><button class="row-action" data-action="edit" data-entity="product" data-id="${escapeHtml(item.id)}" aria-label="Editar producto ${escapeHtml(item.name)}" title="Editar producto">${icon('edit', 16)}</button>${deleteAction}</div></td></tr>`;
+            const unit = item.stock_unit || 'unidades';
+            const unitHint = unit === 'litros' ? 'Venta por litro' : unit === 'kilos' ? 'Venta por kilo' : 'Inicial + compras y producción − fiados';
+            const categoryHint = item.category ? `<small>Categoría: ${escapeHtml(item.category)}</small>` : '';
+            const editLabel = ['Leche', 'Queso'].includes(item.name) ? `Actualizar precio de venta de ${item.name}` : `Editar producto ${item.name}`;
+            return `<tr><td><div class="entity-cell"><span class="product-table-icon">${icon('box', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>${unitHint}</small>${categoryHint}</span></div></td><td><strong class="price-cell">${money(item.highest_purchase_cost_usd)}</strong></td><td><strong class="price-cell">${money(item.price_usd)}</strong></td><td><span class="stock-number">${number(stock)}</span><small class="stock-unit">${escapeHtml(unit)}</small></td><td><span class="status-pill ${stockClass}"><i></i>${stock < 1 ? 'Agotado' : stock < 5 ? 'Por reponer' : 'Disponible'}</span></td><td><div class="row-actions"><button class="row-action" data-action="edit" data-entity="product" data-id="${escapeHtml(item.id)}" aria-label="${editLabel}" title="${editLabel}">${icon('edit', 16)}</button>${deleteAction}</div></td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -422,7 +437,13 @@
     }
 
     function productionTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>FECHA</th><th>PRODUCTO</th><th>CANTIDAD</th><th>COSTO TOTAL</th><th>COSTO UNITARIO USD</th><th></th></tr></thead><tbody>${items.map((item) => `<tr><td><span class="date-cell">${dateLabel(item.production_date)}</span></td><td><div class="entity-cell"><span class="product-table-icon">${icon('factory', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.product_name)}</strong><small>${escapeHtml(item.note || 'Lote producido')}</small></span></div></td><td><span class="count-chip">${number(item.quantity)} unidades</span></td><td><strong class="price-cell">${money(item.cost_amount, item.currency)}</strong>${item.currency === 'BS' && Number(item.exchange_rate) > 0 ? `<small class="under-cell">Tasa ${number(item.exchange_rate, 4)}</small>` : ''}</td><td><strong class="price-cell">${money(item.unit_cost_usd)}</strong></td><td>${rowActions('production', item.id)}</td></tr>`).join('')}</tbody></table></div>`;
+        return `<div class="table-scroll"><table><thead><tr><th>FECHA</th><th>DESCRIPCIÓN</th><th>CANTIDAD PRODUCIDA</th><th>LECHE GASTADA</th><th>COSTO ESTIMADO</th><th>COSTO ESTIMADO POR KILO</th><th></th></tr></thead><tbody>${items.map((item) => {
+            const isCheese = String(item.product_name).toLocaleLowerCase('es') === 'queso';
+            const actions = isCheese
+                ? rowActions('production', item.id)
+                : `<div class="row-actions"><button class="row-action row-action-delete" data-action="delete" data-entity="production" data-id="${escapeHtml(item.id)}" aria-label="Eliminar producción">${icon('trash', 16)}</button></div>`;
+            return `<tr><td><span class="date-cell">${dateLabel(item.production_date)}</span></td><td><div class="entity-cell"><span class="product-table-icon">${icon('factory', 17)}</span><span class="entity-primary"><strong>${escapeHtml(item.product_name)}</strong><small>${isCheese ? 'Lote de queso' : 'Producción anterior'}</small></span></div></td><td><span class="count-chip">${number(item.quantity)} ${isCheese ? 'kg' : 'unidades'}</span></td><td>${isCheese ? `${number(item.milk_quantity)} litros` : '—'}</td><td><strong class="price-cell">${money(item.total_cost_usd)}</strong></td><td><strong class="price-cell">${money(item.unit_cost_usd)}</strong></td><td>${actions}</td></tr>`;
+        }).join('')}</tbody></table></div>`;
     }
 
     function balanceBadge(balance, paid) {
@@ -488,10 +509,16 @@
 
     function productForm(item) {
         const initialStock = item ? '' : field('initial_stock', 'Cantidad disponible inicial', '', 'text', { placeholder: '0', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, required: false, hint: 'Puedes usar enteros o decimales; si lo dejas vacío, será 0.' });
+        const permanentProduct = ['Leche', 'Queso'].includes(item?.name);
+        const categorySuggestions = [...new Set((state.data.products || []).map((product) => String(product.category || '').trim()).filter(Boolean))]
+            .map((category) => `<option value="${escapeHtml(category)}"></option>`).join('');
+        const nameField = permanentProduct
+            ? `<label class="field"><span>Nombre del producto</span><input name="name" value="${escapeHtml(item.name)}" readonly required></label>`
+            : field('name', 'Nombre del producto', item?.name || '', 'text', { placeholder: 'Ej. Queso', maxLength: 180 });
         const inventoryHint = item
             ? 'El inventario suma la cantidad inicial registrada al agregar el producto, las compras y producciones, menos los fiados.'
             : 'La cantidad inicial se suma a las compras y producciones, y se restan los fiados.';
-        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${field('name', 'Nombre del producto', item?.name || '', 'text', { placeholder: 'Ej. Queso', maxLength: 180 })}${field('price_usd', 'Precio de venta (USD)', item?.price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${initialStock}</div><div class="info-callout">${icon('box', 17)}<span>${inventoryHint}</span></div>`;
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${nameField}${field('category', 'Categoría', item?.category || '', 'text', { placeholder: 'Ej. Abarrotes', maxLength: 100, required: false, list: 'product-category-suggestions' })}${field('price_usd', 'Precio de venta (USD)', item?.price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${initialStock}</div><datalist id="product-category-suggestions">${categorySuggestions}</datalist><div class="info-callout">${icon('box', 17)}<span>${permanentProduct ? 'Este producto es permanente; puedes actualizar su precio y categoría.' : inventoryHint}</span></div>`;
     }
 
     function purchaseForm(item) {
@@ -522,7 +549,7 @@
         return `<div class="repeat-row fiado-item-row"><label class="field"><span>Producto del catálogo</span><select name="product_id" required><option value="">Seleccionar producto</option>${options}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label><label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.01" step="0.01" required></label>${field('unit_price_usd', 'Precio de venta (USD)', row.unit_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', hint: 'Puedes actualizarlo después al editar este fiao.' })}<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button><small class="stock-hint">Selecciona el producto del catálogo.</small></div>`;
     }
 
-    function productionForm(item) {
+    function productionFormLegacy(item) {
         const products = state.data.products || [];
         const newProductSelected = false;
         const productOptions = products.map((product) => `<option value="${escapeHtml(product.name)}"></option>`).join('');
@@ -532,15 +559,24 @@
         return `<input type="hidden" name="id" value="${item?.id || ''}"><div class="form-grid">${select}<div class="production-new-product" ${newProductSelected ? '' : 'hidden'}>${field('product_name', 'Nombre del producto nuevo', '', 'text', { placeholder: 'Ej. Queso', required: false, maxLength: 180 })}</div>${field('production_date', 'Fecha de producción', date, 'date')}${field('quantity', 'Cantidad producida', item?.quantity ?? '1', 'text', { placeholder: 'Ej. 10', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?' })}</div><div class="section-divider"><span>Costos del lote</span><small>El costo unitario se calcula en USD</small></div><div class="form-grid">${field('cost_amount', 'Costo total de producción', item?.cost_amount ?? '', 'text', { placeholder: 'Ej. 100,00', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?' })}<label class="field"><span>Moneda del costo</span><select name="currency"><option value="USD" ${currency === 'USD' ? 'selected' : ''}>Dólares (USD)</option><option value="BS" ${currency === 'BS' ? 'selected' : ''}>Bolívares (Bs)</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>${field('exchange_rate', 'Tasa USD → Bs', item?.exchange_rate || '', 'text', { placeholder: 'Ej. 50,00', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', required: false, hint: 'Obligatoria si el costo está en bolívares.' })}${field('note', 'Nota', item?.note || '', 'text', { placeholder: 'Detalle opcional del lote', required: false, maxLength: 500 })}</div><div class="form-total"><span>Costo total estimado</span><strong><span data-production-usd>$0.00</span> · <span data-production-bs>Bs —</span></strong></div><div class="form-total"><span>Costo unitario estimado</span><strong data-production-unit-cost>$0.00</strong></div><div class="info-callout">${icon('factory', 17)}<span>La cantidad se suma al inventario. Si creas un producto aquí, aparecerá también en Productos; no se registra como compra ni se descuentan ingredientes.</span></div>`;
     }
 
+    function productionForm(item) {
+        const date = item?.production_date || new Date().toISOString().slice(0, 10);
+        const cheese = state.data.products.find((product) => String(product.name).toLocaleLowerCase('es') === 'queso');
+        return `<input type="hidden" name="id" value="${item?.id || ''}"><input type="hidden" name="product_name" value="Queso"><div class="form-grid"><label class="field"><span>Descripción</span><input value="Queso" readonly></label>${field('production_date', 'Fecha de producción', date, 'date')}${field('quantity', 'Cantidad producida (kg)', item?.quantity ?? '', 'text', { placeholder: 'Ej. 4,500', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('milk_quantity', 'Leche gastada (litros)', item?.milk_quantity ?? '', 'text', { placeholder: 'Ej. 10,000', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, hint: 'Se descuenta de las existencias de Leche.' })}${field('sale_price_usd', 'Precio de venta del Queso (USD)', cheese?.price_usd ?? '', 'text', { placeholder: 'Ej. 1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, hint: 'Actualiza el precio general de venta del Queso.' })}</div><div class="info-callout">${icon('money', 17)}<span>El costo se estima usando el mayor costo por litro de Leche registrado en Compras. Registra compras de Leche para obtener una estimación; no necesitas indicar moneda ni tasa. El precio de venta se guarda aparte del costo del lote.</span></div><div class="form-total" data-production-estimates><span>Costos estimados del lote</span><strong><span data-production-usd>$0.00</span><small>Costo por kilo: <span data-production-unit-cost>$0.00</span></small></strong></div>`;
+    }
+
     function editEntity(entity, id) {
         const item = id ? itemFor(entity, id) : null;
         if (id && !item) return toast('El registro ya no está disponible.', 'error');
         if (entity === 'purchase' && !state.data.suppliers.length) return toast('Primero agrega un proveedor para asociarlo a la compra.', 'error');
         if (entity === 'fiado' && !state.data.clients.length) return toast('Primero agrega un cliente para registrar un fiao.', 'error');
         if (entity === 'fiado' && !state.data.products.length) return toast('Primero registra una compra o producción para agregar productos al inventario.', 'error');
-        const title = item ? `Editar ${meta[`${entity}s`]?.singular || 'registro'}` : entity === 'product' ? 'Agregar producto' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
+        const permanentProduct = entity === 'product' && ['Leche', 'Queso'].includes(item?.name);
+        const title = permanentProduct
+            ? `Actualizar precio de venta de ${item.name}`
+            : item ? `Editar ${meta[`${entity}s`]?.singular || 'registro'}` : entity === 'product' ? 'Agregar producto' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
         const wide = entity === 'purchase' || entity === 'fiado' || entity === 'production';
-        const submitLabel = item ? 'Guardar cambios' : entity === 'product' ? 'Agregar producto' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : 'Crear registro';
+        const submitLabel = permanentProduct ? 'Actualizar precio' : item ? 'Guardar cambios' : entity === 'product' ? 'Agregar producto' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : 'Crear registro';
         showModal(formShell(title, item ? 'Actualiza la información cuando lo necesites.' : 'Completa los datos para agregarlo a tu bodega.', formContent(entity, item), submitLabel, wide, entity), false);
     }
 
@@ -584,10 +620,7 @@
         overlay.innerHTML = content;
         document.body.classList.add('modal-open');
         if (focusFirst) window.setTimeout(() => overlay.querySelector('input:not([type="hidden"]), select, button')?.focus(), 40);
-        if (content.includes('data-entity-form')) {
-            toggleProductionProduct(overlay);
-            updateComputedFields(overlay, false);
-        }
+        if (content.includes('data-entity-form')) updateComputedFields(overlay, false);
     }
 
     function closeModal() {
@@ -691,29 +724,17 @@
         const productionForm = container.querySelector('[data-entity-form][data-entity="production"]');
         if (productionForm) {
             const quantity = decimalNumber(productionForm.elements.quantity?.value);
-            const cost = decimalNumber(productionForm.elements.cost_amount?.value);
-            const rate = decimalNumber(productionForm.elements.exchange_rate?.value);
-            const currency = productionForm.elements.currency?.value || 'USD';
-            const totalUsd = currency === 'BS' ? rate > 0 ? cost / rate : null : cost;
-            const totalBs = currency === 'BS' ? cost : rate > 0 ? cost * rate : null;
+            const milkQuantity = decimalNumber(productionForm.elements.milk_quantity?.value);
+            const milk = state.data.products.find((product) => String(product.name).toLocaleLowerCase('es') === 'leche');
+            const milkUnitCost = Number(milk?.highest_purchase_cost_usd || 0);
+            const totalUsd = milkUnitCost > 0 ? milkQuantity * milkUnitCost : null;
             const totalUsdOutput = productionForm.querySelector('[data-production-usd]');
-            const totalBsOutput = productionForm.querySelector('[data-production-bs]');
             const unitCostOutput = productionForm.querySelector('[data-production-unit-cost]');
             if (totalUsdOutput) totalUsdOutput.textContent = totalUsd === null ? '—' : money(totalUsd);
-            if (totalBsOutput) totalBsOutput.textContent = totalBs === null ? 'Bs —' : money(totalBs, 'BS');
             if (unitCostOutput) unitCostOutput.textContent = totalUsd === null || quantity <= 0 ? '—' : money(totalUsd / quantity);
         }
     }
 
-    function toggleProductionProduct(container) {
-        const select = container.querySelector('[data-production-product]');
-        const wrapper = container.querySelector('.production-new-product');
-        const name = wrapper?.querySelector('[name="product_name"]');
-        if (!select || !wrapper || !name) return;
-        const creating = select.value === 'new';
-        wrapper.hidden = !creating;
-        name.required = creating;
-    }
 
     function formObject(form) {
         const data = new FormData(form);
@@ -739,11 +760,10 @@
             }));
         }
         if (form.dataset.entity === 'production') {
-            result.product_id = 0;
-            result.product_name = form.elements.production_description.value.trim();
+            result.product_name = 'Queso';
             result.quantity = decimalNumber(form.elements.quantity.value);
-            result.cost_amount = decimalNumber(form.elements.cost_amount.value);
-            result.exchange_rate = form.elements.exchange_rate.value.trim() ? decimalNumber(form.elements.exchange_rate.value) : '';
+            result.milk_quantity = decimalNumber(form.elements.milk_quantity.value);
+            result.sale_price_usd = decimalNumber(form.elements.sale_price_usd.value);
         }
         return result;
     }
@@ -770,7 +790,7 @@
     function detectEntity(form) {
         if (form.querySelector('[data-repeat="purchase-items"]')) return 'purchase';
         if (form.querySelector('[data-repeat="fiado-items"]')) return 'fiado';
-        if (form.querySelector('[name="production_description"]')) return 'production';
+        if (form.querySelector('[name="milk_quantity"]')) return 'production';
         return 'product';
     }
 
@@ -967,16 +987,16 @@
             updatePurchaseProductPrice(row);
         }
         if (event.target.matches('[name="price_usd"]')) {
-            event.target.closest('.purchase-item-row').dataset.priceEdited = 'true';
+            const purchaseRow = event.target.closest('.purchase-item-row');
+            if (purchaseRow) purchaseRow.dataset.priceEdited = 'true';
         }
-        if (event.target.closest('.modal-card') && ['quantity', 'subtotal', 'exchange_rate', 'vat_bs', 'unit_price_usd', 'cost_amount'].includes(event.target.name)) {
+        if (event.target.closest('.modal-card') && ['quantity', 'subtotal', 'exchange_rate', 'vat_bs', 'unit_price_usd', 'milk_quantity'].includes(event.target.name)) {
             updateComputedFields(event.target.closest('.modal-card'));
         }
     });
 
     root.addEventListener('change', (event) => {
         if (event.target.matches('[name="currency"]') || event.target.matches('[name="exchange_rate"]')) updateComputedFields(event.target.closest('.modal-card'));
-        if (event.target.matches('[data-production-product]')) toggleProductionProduct(event.target.closest('.modal-card'));
         if (event.target.matches('[name="description"]')) {
             const row = event.target.closest('.purchase-item-row');
             updatePurchaseProductPrice(row);
