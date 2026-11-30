@@ -450,13 +450,180 @@ function localConfig(?string $configPath = null): array
     return is_array($config) ? $config : [];
 }
 
+function rolePermissionCatalog(): array
+{
+    return [
+        'dashboard' => 'Resumen',
+        'purchases' => 'Compras',
+        'fiados' => 'Fiados',
+        'products' => 'Productos',
+        'combos' => 'Combos',
+        'categories' => 'Categorías',
+        'withdrawals' => 'Retiros',
+        'productions' => 'Producciones',
+        'recipes' => 'Recetas',
+        'suppliers' => 'Proveedores',
+        'clients' => 'Clientes',
+        'users' => 'Usuarios',
+        'roles' => 'Roles',
+        'settings' => 'Configuración de la bodega',
+    ];
+}
+
+function ensureRoleSchema(PDO $pdo): void
+{
+    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    if ($mysql) {
+        $columns = array_column($pdo->query('SHOW COLUMNS FROM users')->fetchAll(), 'Field');
+        if (!in_array('role_name', $columns, true)) {
+            $pdo->exec('ALTER TABLE users ADD COLUMN role_name VARCHAR(80) NULL');
+        }
+        $index = $pdo->query("SHOW INDEX FROM users WHERE Key_name = 'idx_users_role_name'")->fetch();
+        if (!$index) {
+            $pdo->exec('ALTER TABLE users ADD KEY idx_users_role_name (role_name)');
+        }
+        $foreignKey = $pdo->prepare(<<<'SQL'
+            SELECT CONSTRAINT_NAME
+            FROM information_schema.KEY_COLUMN_USAGE
+            WHERE CONSTRAINT_SCHEMA = DATABASE()
+              AND TABLE_NAME = 'users'
+              AND COLUMN_NAME = 'role_name'
+              AND REFERENCED_TABLE_NAME = 'roles'
+              AND REFERENCED_COLUMN_NAME = 'name'
+            SQL);
+        $foreignKey->execute();
+        if (!$foreignKey->fetchColumn()) {
+            $pdo->exec('ALTER TABLE users ADD CONSTRAINT fk_users_role FOREIGN KEY (role_name) REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT');
+        }
+        $pdo->exec("INSERT IGNORE INTO roles(name, is_system) VALUES ('Administrador', 1)");
+        $pdo->exec("UPDATE roles SET is_system = 1 WHERE name = 'Administrador'");
+        $insertPermission = $pdo->prepare('INSERT IGNORE INTO role_permissions(role_name, permission) VALUES (?, ?)');
+    } else {
+        $columns = array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
+        if (!in_array('role_name', $columns, true)) {
+            $pdo->exec('ALTER TABLE users ADD COLUMN role_name TEXT NULL REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT');
+        }
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_users_role_name ON users(role_name)');
+        $pdo->exec("INSERT OR IGNORE INTO roles(name, is_system) VALUES ('Administrador', 1)");
+        $pdo->exec("UPDATE roles SET is_system = 1 WHERE name = 'Administrador'");
+        $insertPermission = $pdo->prepare('INSERT OR IGNORE INTO role_permissions(role_name, permission) VALUES (?, ?)');
+    }
+
+    foreach (array_keys(rolePermissionCatalog()) as $permission) {
+        $insertPermission->execute(['Administrador', $permission]);
+    }
+    $pdo->exec("UPDATE users SET role_name = 'Administrador' WHERE role_name IS NULL OR role_name = ''");
+}
+
+function getRolePermissions(PDO $pdo, string $roleName): array
+{
+    $stmt = $pdo->prepare('SELECT permission FROM role_permissions WHERE role_name = ? ORDER BY permission');
+    $stmt->execute([$roleName]);
+    return array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN));
+}
+
+function userPermissions(PDO $pdo, string $email): array
+{
+    $stmt = $pdo->prepare('SELECT role_name FROM users WHERE email = ?');
+    $stmt->execute([$email]);
+    $roleName = $stmt->fetchColumn();
+    return $roleName === false || $roleName === null ? [] : getRolePermissions($pdo, (string)$roleName);
+}
+
+function userHasPermission(PDO $pdo, string $email, string $permission): bool
+{
+    return in_array($permission, userPermissions($pdo, $email), true);
+}
+
+function requirePermission(PDO $pdo, string $permission): void
+{
+    requireAuth();
+    if (!userHasPermission($pdo, (string)$_SESSION['user_email'], $permission)) {
+        throw new ApiException('Tu rol no tiene permiso para realizar esta acción.', 403);
+    }
+}
+
+function filterDashboardData(array $data, array $permissions): array
+{
+    $dependencies = [
+        'purchases' => ['products', 'suppliers'],
+        'fiados' => ['clients', 'products', 'combos'],
+        'products' => ['categories'],
+        'combos' => ['products'],
+        'withdrawals' => ['products', 'combos'],
+        'productions' => ['products'],
+        'recipes' => ['products'],
+    ];
+    $visible = array_fill_keys($permissions, true);
+    foreach ($permissions as $permission) {
+        foreach ($dependencies[$permission] ?? [] as $dependency) {
+            $visible[$dependency] = true;
+        }
+    }
+    $keys = [
+        'purchases' => 'purchases', 'fiados' => 'fiados', 'products' => 'products',
+        'combos' => 'combos', 'categories' => 'categories', 'withdrawals' => 'withdrawals',
+        'productions' => 'productions', 'recipes' => 'productionRecipes', 'suppliers' => 'suppliers',
+        'clients' => 'clients', 'users' => 'users',
+    ];
+    foreach ($keys as $permission => $key) {
+        if (!isset($visible[$permission])) {
+            $data[$key] = [];
+        }
+    }
+    if (!isset($visible['roles']) && !isset($visible['users'])) {
+        $data['roles'] = [];
+    } elseif (!isset($visible['roles'])) {
+        $data['roles'] = array_values(array_map(
+            static fn(array $role): array => ['id' => $role['id'], 'name' => $role['name']],
+            array_filter($data['roles'], static fn(array $role): bool => array_diff($role['permissions'], $permissions) === [])
+        ));
+    }
+    if (!isset($visible['dashboard'])) {
+        unset($data['dashboard']);
+    }
+    return $data;
+}
+
+function permissionForEntity(string $entity): string
+{
+    $permission = [
+        'brand' => 'settings', 'exchange_rate' => 'settings', 'purchase' => 'purchases', 'fiado' => 'fiados',
+        'product' => 'products', 'combo' => 'combos', 'category' => 'categories',
+        'withdrawal' => 'withdrawals', 'production' => 'productions', 'recipe' => 'recipes',
+        'supplier' => 'suppliers', 'client' => 'clients', 'user' => 'users', 'role' => 'roles',
+    ][$entity] ?? null;
+    if ($permission === null) {
+        throw new ApiException('El tipo de registro solicitado no es válido.', 404);
+    }
+    return $permission;
+}
+
+function ensureDelegatedPermissions(PDO $pdo, array $permissions): void
+{
+    $currentPermissions = userPermissions($pdo, (string)($_SESSION['user_email'] ?? ''));
+    if (array_diff($permissions, $currentPermissions)) {
+        throw new ApiException('No puedes asignar permisos que tu propio rol no tiene.', 403);
+    }
+}
+
 function initializeSqliteSchema(PDO $pdo): void
 {
     $pdo->exec('PRAGMA foreign_keys = ON');
     $pdo->exec('PRAGMA journal_mode = WAL');
     $pdo->exec(<<<'SQL'
+        CREATE TABLE IF NOT EXISTS roles (
+            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+            is_system INTEGER NOT NULL DEFAULT 0 CHECK(is_system IN (0, 1))
+        );
+        CREATE TABLE IF NOT EXISTS role_permissions (
+            role_name TEXT NOT NULL REFERENCES roles(name) ON UPDATE CASCADE ON DELETE CASCADE,
+            permission TEXT NOT NULL,
+            PRIMARY KEY (role_name, permission)
+        );
         CREATE TABLE IF NOT EXISTS users (
-            email TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
+            email TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+            role_name TEXT NULL REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT
         );
         CREATE TABLE IF NOT EXISTS app_settings (
             setting_key TEXT PRIMARY KEY NOT NULL,
@@ -567,6 +734,7 @@ function initializeSqliteSchema(PDO $pdo): void
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensureStockWithdrawalUserEmailColumn($pdo);
+    ensureRoleSchema($pdo);
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_fiados_date ON fiados(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_date ON productions(date)');
@@ -580,9 +748,27 @@ function initializeMysqlSchema(PDO $pdo): void
 {
     $tables = [
         <<<'SQL'
+            CREATE TABLE IF NOT EXISTS roles (
+                name VARCHAR(80) NOT NULL,
+                is_system TINYINT(1) NOT NULL DEFAULT 0,
+                PRIMARY KEY (name)
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
+            CREATE TABLE IF NOT EXISTS role_permissions (
+                role_name VARCHAR(80) NOT NULL,
+                permission VARCHAR(40) NOT NULL,
+                PRIMARY KEY (role_name, permission),
+                CONSTRAINT fk_role_permissions_role FOREIGN KEY (role_name) REFERENCES roles(name) ON UPDATE CASCADE ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
             CREATE TABLE IF NOT EXISTS users (
                 email VARCHAR(180) NOT NULL,
-                PRIMARY KEY (email)
+                role_name VARCHAR(80) NULL,
+                PRIMARY KEY (email),
+                KEY idx_users_role_name (role_name),
+                CONSTRAINT fk_users_role FOREIGN KEY (role_name) REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
@@ -777,6 +963,7 @@ function initializeMysqlSchema(PDO $pdo): void
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensureStockWithdrawalUserEmailColumn($pdo);
+    ensureRoleSchema($pdo);
 }
 
 function db(): PDO
@@ -834,6 +1021,67 @@ function getBrandName(PDO $pdo): string
     $stmt->execute();
     $name = $stmt->fetchColumn();
     return is_string($name) && trim($name) !== '' ? $name : 'la bodeguita';
+}
+
+function getExchangeRate(PDO $pdo): float
+{
+    $stmt = $pdo->prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'exchange_rate'");
+    $stmt->execute();
+    $rate = $stmt->fetchColumn();
+    return is_numeric($rate) && (float)$rate > 0 ? (float)$rate : 36.5;
+}
+
+function saveExchangeRate(PDO $pdo, array $data): float
+{
+    $rate = numberValue(['rate' => decimalInput($data['rate'] ?? null)], 'rate', 0.000001, 999999999);
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $stmt = $pdo->prepare("INSERT INTO app_settings(setting_key, setting_value) VALUES ('exchange_rate', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+    } else {
+        $stmt = $pdo->prepare("INSERT INTO app_settings(setting_key, setting_value) VALUES ('exchange_rate', ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value");
+    }
+    $stmt->execute([(string)$rate]);
+    return $rate;
+}
+
+function parseBcvRateResponse(string $response): array
+{
+    $data = json_decode($response, true);
+    if (!is_array($data)) {
+        throw new ApiException('La respuesta del BCV no es un JSON válido.', 503);
+    }
+    $rate = $data['current']['usd'] ?? null;
+    $date = $data['current']['date'] ?? '';
+    if (!is_numeric($rate) || !is_finite((float)$rate) || (float)$rate <= 0 || (float)$rate > 999999999) {
+        throw new ApiException('La respuesta del BCV no contiene una tasa válida.', 503);
+    }
+    if ($date !== '' && (!is_string($date) || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $date))) {
+        throw new ApiException('La fecha de la tasa BCV no es válida.', 503);
+    }
+    return ['rate' => (float)$rate, 'date' => (string)$date];
+}
+
+function fetchBcvRate(): array
+{
+    $context = stream_context_create(['http' => [
+        'method' => 'GET',
+        'timeout' => 8,
+        'ignore_errors' => true,
+        'follow_location' => 0,
+        'max_redirects' => 0,
+        'header' => "Accept: application/json\r\nUser-Agent: Bodega/1.0\r\n",
+    ]]);
+    $stream = @fopen('https://rates.dolarvzla.com/bcv/current.json', 'rb', false, $context);
+    if ($stream === false) {
+        throw new ApiException('No se pudo consultar la tasa BCV. Puedes ingresar la tasa manualmente.', 503);
+    }
+    $metadata = stream_get_meta_data($stream);
+    $status = $metadata['wrapper_data'][0] ?? '';
+    $response = stream_get_contents($stream, 16384);
+    fclose($stream);
+    if (!preg_match('/\s200\s/', $status) || !is_string($response)) {
+        throw new ApiException('No se pudo consultar la tasa BCV. Puedes ingresar la tasa manualmente.', 503);
+    }
+    return parseBcvRateResponse($response);
 }
 
 function saveBrandName(PDO $pdo, array $data): string
@@ -952,7 +1200,7 @@ function resolveGoogleUser(PDO $pdo, array $identity): string
             throw new ApiException('Esta cuenta de Google no tiene acceso a la bodega. Pide al administrador que la agregue.', 403);
         }
 
-        $insert = $pdo->prepare('INSERT INTO users(email) VALUES (?)');
+        $insert = $pdo->prepare("INSERT INTO users(email, role_name) VALUES (?, 'Administrador')");
         $insert->execute([$identity['email']]);
         $pdo->commit();
         return (string)$identity['email'];
@@ -1058,7 +1306,7 @@ function makeCsrf(): string
 
 function publicUser(PDO $pdo, string $email, array $profile = []): ?array
 {
-    $stmt = $pdo->prepare('SELECT email FROM users WHERE email = ?');
+    $stmt = $pdo->prepare('SELECT email, role_name FROM users WHERE email = ?');
     $stmt->execute([$email]);
     $user = $stmt->fetch();
     if (!$user) {
@@ -1070,6 +1318,58 @@ function publicUser(PDO $pdo, string $email, array $profile = []): ?array
         'email' => $userEmail,
         'name' => $name !== '' ? $name : (strstr($userEmail, '@', true) ?: $userEmail),
         'avatar_url' => is_string($profile['avatar_url'] ?? null) ? $profile['avatar_url'] : null,
+        'role_name' => (string)$user['role_name'],
+        'permissions' => getRolePermissions($pdo, (string)$user['role_name']),
+    ];
+}
+
+function dashboardOverview(array $data): array
+{
+    $purchases = $data['purchases'];
+    $fiados = $data['fiados'];
+    $products = $data['products'];
+    $productions = $data['productions'];
+    $latest = [];
+    foreach ($purchases as $item) {
+        $latest[] = [
+            'type' => 'purchase', 'id' => $item['id'], 'supplier_name' => $item['supplier_name'],
+            'item_count' => count($item['items']), 'purchase_date' => $item['purchase_date'],
+            'total_usd' => $item['total_usd'],
+        ];
+    }
+    foreach ($fiados as $item) {
+        $latest[] = [
+            'type' => 'fiado', 'id' => $item['id'], 'client_name' => $item['client_name'],
+            'item_count' => count($item['items']), 'fiado_date' => $item['fiado_date'],
+            'balance_usd' => $item['balance_usd'],
+        ];
+    }
+    foreach ($productions as $item) {
+        $latest[] = [
+            'type' => 'production', 'id' => $item['id'], 'product_name' => $item['product_name'],
+            'quantity' => $item['quantity'], 'production_date' => $item['production_date'],
+            'total_cost_usd' => $item['total_cost_usd'],
+        ];
+    }
+    usort($latest, static function (array $a, array $b): int {
+        $dateA = (string)($a['purchase_date'] ?? $a['fiado_date'] ?? $a['production_date'] ?? '');
+        $dateB = (string)($b['purchase_date'] ?? $b['fiado_date'] ?? $b['production_date'] ?? '');
+        return $dateB <=> $dateA ?: ((int)$b['id'] <=> (int)$a['id']);
+    });
+
+    return [
+        'fiados_paid_usd' => array_sum(array_column($fiados, 'paid_usd')),
+        'fiados_balance_usd' => array_sum(array_map(static fn(array $item): float => max(0, (float)$item['balance_usd']), $fiados)),
+        'fiados_open_count' => count(array_filter($fiados, static fn(array $item): bool => (float)$item['balance_usd'] > 0.005)),
+        'fiados_count' => count($fiados),
+        'products_stock' => array_sum(array_column($products, 'stock')),
+        'products_count' => count($products),
+        'low_stock_count' => count(array_filter($products, static fn(array $item): bool => (float)$item['stock'] < 5)),
+        'purchases_total_usd' => array_sum(array_map(static fn(array $item): float => (float)($item['total_usd'] ?? 0), $purchases)),
+        'purchases_count' => count($purchases),
+        'suppliers_count' => count($data['suppliers']),
+        'clients_count' => count($data['clients']),
+        'latest' => array_slice($latest, 0, 5),
     ];
 }
 
@@ -1166,7 +1466,20 @@ function dashboardData(PDO $pdo): array
         $combo['fiado_price_usd'] = (float)$combo['fiado_price_usd'];
     }
     unset($combo);
-    $users = $pdo->query('SELECT email FROM users ORDER BY email')->fetchAll();
+    $users = $pdo->query('SELECT email, role_name FROM users ORDER BY email')->fetchAll();
+    $roles = $pdo->query(<<<'SQL'
+        SELECT r.name AS id, r.name, r.is_system, COUNT(u.email) AS user_count
+        FROM roles r
+        LEFT JOIN users u ON u.role_name = r.name
+        GROUP BY r.name, r.is_system
+        ORDER BY r.name
+        SQL)->fetchAll();
+    foreach ($roles as &$role) {
+        $role['is_system'] = (int)$role['is_system'];
+        $role['user_count'] = (int)$role['user_count'];
+        $role['permissions'] = getRolePermissions($pdo, (string)$role['name']);
+    }
+    unset($role);
 
     $purchases = $pdo->query(<<<'SQL'
         SELECT p.id, p.supplier_rif AS supplier_id, s.name AS supplier_name, p.date AS purchase_date,
@@ -1365,7 +1678,9 @@ function dashboardData(PDO $pdo): array
         ORDER BY withdrawal_date DESC, id DESC
         SQL)->fetchAll();
 
-    return compact('suppliers', 'clients', 'categories', 'products', 'combos', 'users', 'purchases', 'fiados', 'productions', 'productionRecipes', 'withdrawals');
+    $data = compact('suppliers', 'clients', 'categories', 'products', 'combos', 'users', 'roles', 'purchases', 'fiados', 'productions', 'productionRecipes', 'withdrawals');
+    $data['dashboard'] = dashboardOverview($data);
+    return $data;
 }
 
 function availableProductStock(PDO $pdo, string $productName): float
@@ -1800,20 +2115,89 @@ function saveUser(PDO $pdo, array $data): string
     if (!filter_var($email, FILTER_VALIDATE_EMAIL) || !preg_match('/@gmail\.com$/i', $email)) {
         throw new ApiException('Ingresa una dirección válida de Gmail.');
     }
+    $currentRole = null;
     if ($originalEmail !== '') {
-        $stmt = $pdo->prepare('UPDATE users SET email = ? WHERE email = ?');
-        $stmt->execute([$email, $originalEmail]);
-        if ($stmt->rowCount() === 0 && !publicUser($pdo, $originalEmail)) {
+        $current = $pdo->prepare('SELECT role_name FROM users WHERE email = ?');
+        $current->execute([$originalEmail]);
+        $currentRole = $current->fetchColumn();
+        if ($currentRole === false) {
             throw new ApiException('El usuario ya no existe.', 404);
         }
+    }
+    $roleName = trim((string)($data['role_name'] ?? ($currentRole ?: 'Administrador')));
+    $role = $pdo->prepare('SELECT name FROM roles WHERE name = ?');
+    $role->execute([$roleName]);
+    $roleName = $role->fetchColumn();
+    if ($roleName === false) {
+        throw new ApiException('Selecciona un rol válido.');
+    }
+    if ($currentRole === 'Administrador' && $roleName !== 'Administrador'
+        && (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role_name = 'Administrador'")->fetchColumn() <= 1) {
+        throw new ApiException('Asigna primero otro usuario al rol Administrador antes de cambiar este acceso.', 409);
+    }
+
+    if ($originalEmail !== '') {
+        $stmt = $pdo->prepare('UPDATE users SET email = ?, role_name = ? WHERE email = ?');
+        $stmt->execute([$email, $roleName, $originalEmail]);
         if (strcasecmp((string)($_SESSION['user_email'] ?? ''), $originalEmail) === 0) {
             $_SESSION['user_email'] = $email;
         }
         return $email;
     }
-    $stmt = $pdo->prepare('INSERT INTO users(email) VALUES (?)');
-    $stmt->execute([$email]);
+    $stmt = $pdo->prepare('INSERT INTO users(email, role_name) VALUES (?, ?)');
+    $stmt->execute([$email, $roleName]);
     return $email;
+}
+
+function saveRole(PDO $pdo, array $data): string
+{
+    $originalName = text($data, 'original_name', 80, false);
+    $name = text($data, 'name', 80);
+    $permissions = $data['permissions'] ?? [];
+    if (!is_array($permissions)) {
+        throw new ApiException('La lista de permisos no es válida.');
+    }
+    $allowedPermissions = rolePermissionCatalog();
+    $permissions = array_values(array_unique(array_map('strval', $permissions)));
+    if (array_diff($permissions, array_keys($allowedPermissions))) {
+        throw new ApiException('El rol incluye un permiso desconocido.');
+    }
+
+    if (strcasecmp($name, 'Administrador') === 0 && $originalName === '') {
+        throw new ApiException('El nombre Administrador está reservado para el rol protegido.');
+    }
+    if ($originalName !== '') {
+        $existing = $pdo->prepare('SELECT is_system FROM roles WHERE name = ?');
+        $existing->execute([$originalName]);
+        $systemRole = $existing->fetchColumn();
+        if ($systemRole === false) {
+            throw new ApiException('El rol ya no existe.', 404);
+        }
+        if ((int)$systemRole === 1) {
+            throw new ApiException('El rol Administrador está protegido y no se puede modificar.', 409);
+        }
+    }
+
+    $pdo->beginTransaction();
+    try {
+        if ($originalName !== '') {
+            $pdo->prepare('UPDATE roles SET name = ? WHERE name = ?')->execute([$name, $originalName]);
+        } else {
+            $pdo->prepare('INSERT INTO roles(name, is_system) VALUES (?, 0)')->execute([$name]);
+        }
+        $pdo->prepare('DELETE FROM role_permissions WHERE role_name = ?')->execute([$name]);
+        $insertPermission = $pdo->prepare('INSERT INTO role_permissions(role_name, permission) VALUES (?, ?)');
+        foreach ($permissions as $permission) {
+            $insertPermission->execute([$name, $permission]);
+        }
+        $pdo->commit();
+        return $name;
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
 }
 
 function generatedPurchaseCode(PDO $pdo, int $sequence, string $excludeId): string
@@ -2454,6 +2838,8 @@ function saveEntity(PDO $pdo, string $entity, array $data): int|string
     switch ($entity) {
         case 'brand':
             return saveBrandName($pdo, $data);
+        case 'exchange_rate':
+            return (string)saveExchangeRate($pdo, $data);
         case 'supplier':
             return saveSupplier($pdo, $data);
         case 'product':
@@ -2464,6 +2850,8 @@ function saveEntity(PDO $pdo, string $entity, array $data): int|string
             return saveCategory($pdo, $data);
         case 'user':
             return saveUser($pdo, $data);
+        case 'role':
+            return saveRole($pdo, $data);
         case 'purchase':
             return savePurchase($pdo, $data);
         case 'fiado':
@@ -2507,14 +2895,40 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
         if (hash_equals(strtolower((string)($_SESSION['user_email'] ?? '')), $email)) {
             throw new ApiException('No puedes eliminar el usuario con el que tienes la sesión abierta.');
         }
-        if ((int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() <= 1) {
-            throw new ApiException('Debe existir al menos un usuario administrador.');
+        $role = $pdo->prepare('SELECT role_name FROM users WHERE email = ?');
+        $role->execute([$email]);
+        if ($role->fetchColumn() === 'Administrador'
+            && (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role_name = 'Administrador'")->fetchColumn() <= 1) {
+            throw new ApiException('Debe quedar al menos un usuario con el rol Administrador.', 409);
         }
         $stmt = $pdo->prepare('DELETE FROM users WHERE email = ?');
         $stmt->execute([$email]);
         if ($stmt->rowCount() === 0) {
             throw new ApiException('El registro ya no existe.', 404);
         }
+        return;
+    }
+
+    if ($entity === 'role') {
+        $name = trim((string)$id);
+        if ($name === '') {
+            throw new ApiException('Selecciona un rol válido.');
+        }
+        $role = $pdo->prepare('SELECT is_system FROM roles WHERE name = ?');
+        $role->execute([$name]);
+        $systemRole = $role->fetchColumn();
+        if ($systemRole === false) {
+            throw new ApiException('El rol ya no existe.', 404);
+        }
+        if ((int)$systemRole === 1) {
+            throw new ApiException('El rol Administrador está protegido y no se puede eliminar.', 409);
+        }
+        $assigned = $pdo->prepare('SELECT COUNT(*) FROM users WHERE role_name = ?');
+        $assigned->execute([$name]);
+        if ((int)$assigned->fetchColumn() > 0) {
+            throw new ApiException('No puedes eliminar un rol que todavía está asignado a usuarios.', 409);
+        }
+        $pdo->prepare('DELETE FROM roles WHERE name = ?')->execute([$name]);
         return;
     }
 
@@ -2667,6 +3081,7 @@ try {
             'authenticated' => $user !== null,
             'user' => $user,
             'brand_name' => getBrandName($pdo),
+            'exchange_rate' => getExchangeRate($pdo),
             'csrf' => $user ? makeCsrf() : null,
             'google_client_id' => googleClientId(),
             'google_nonce' => $googleNonce,
@@ -2700,7 +3115,9 @@ try {
 
     requireAuth();
     if ($action === 'data' && $method === 'GET') {
-        respond(['data' => dashboardData($pdo), 'user' => publicUser($pdo, (string)$_SESSION['user_email'], $_SESSION['google_profile'] ?? []), 'brand_name' => getBrandName($pdo), 'csrf' => makeCsrf()]);
+        $permissions = userPermissions($pdo, (string)$_SESSION['user_email']);
+        $data = filterDashboardData(dashboardData($pdo), $permissions);
+        respond(['data' => $data, 'user' => publicUser($pdo, (string)$_SESSION['user_email'], $_SESSION['google_profile'] ?? []), 'brand_name' => getBrandName($pdo), 'exchange_rate' => getExchangeRate($pdo), 'csrf' => makeCsrf()]);
     }
 
     if ($method !== 'POST') {
@@ -2708,17 +3125,51 @@ try {
     }
     verifyCsrf();
     $data = input();
+    if ($action === 'refresh_bcv_rate') {
+        requirePermission($pdo, 'settings');
+        $bcv = fetchBcvRate();
+        $rate = saveExchangeRate($pdo, ['rate' => $bcv['rate']]);
+        respond(['ok' => true, 'exchange_rate' => $rate, 'date' => $bcv['date']]);
+    }
     if ($action === 'save') {
         $entity = (string)($_GET['entity'] ?? '');
+        $permission = permissionForEntity($entity);
+        if ($entity === 'user') {
+            $originalEmail = strtolower(trim((string)($data['original_email'] ?? '')));
+            $selfProfile = $originalEmail !== ''
+                && hash_equals(strtolower((string)$_SESSION['user_email']), $originalEmail)
+                && !array_key_exists('role_name', $data);
+            if (!$selfProfile) {
+                requirePermission($pdo, $permission);
+                if ($originalEmail === '' && !array_key_exists('role_name', $data)) {
+                    throw new ApiException('Selecciona el rol del nuevo usuario.');
+                }
+                if (array_key_exists('role_name', $data)) {
+                    ensureDelegatedPermissions($pdo, getRolePermissions($pdo, (string)$data['role_name']));
+                }
+            }
+        } else {
+            requirePermission($pdo, $permission);
+        }
+        if ($entity === 'role') {
+            ensureDelegatedPermissions($pdo, is_array($data['permissions'] ?? null) ? $data['permissions'] : []);
+        }
+        if ($entity === 'production' && !empty($data['save_recipe'])) {
+            requirePermission($pdo, 'recipes');
+        }
         $id = saveEntity($pdo, $entity, $data);
         respond(['ok' => true, 'id' => $id], 201);
     }
     if ($action === 'payment') {
-        $id = savePayment($pdo, (string)($_GET['entity'] ?? ''), $data);
+        $entity = (string)($_GET['entity'] ?? '');
+        requirePermission($pdo, permissionForEntity($entity));
+        $id = savePayment($pdo, $entity, $data);
         respond(['ok' => true, 'id' => $id], 201);
     }
     if ($action === 'delete') {
-        deleteEntity($pdo, (string)($_GET['entity'] ?? ''), $data['id'] ?? 0, $data);
+        $entity = (string)($_GET['entity'] ?? '');
+        requirePermission($pdo, permissionForEntity($entity));
+        deleteEntity($pdo, $entity, $data['id'] ?? 0, $data);
         respond(['ok' => true]);
     }
     if ($action === 'delete_payment') {
@@ -2726,6 +3177,7 @@ try {
         if (!in_array($entity, ['purchase', 'fiado'], true)) {
             throw new ApiException('El tipo de pago no es válido.');
         }
+        requirePermission($pdo, permissionForEntity($entity));
         $table = $entity === 'purchase' ? 'purchase_payments' : 'fiado_payments';
         $stmt = $pdo->prepare("DELETE FROM {$table} WHERE id = ?");
         $stmt->execute([(int)($data['id'] ?? 0)]);

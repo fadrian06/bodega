@@ -6,7 +6,7 @@
 [![Google Identity Services](https://img.shields.io/badge/Auth-Google%20Identity%20Services-4285F4?logo=google&logoColor=white)](https://developers.google.com/identity/gsi/web)
 [![Website](https://img.shields.io/website?url=https%3A%2F%2Ffaslatam.000.pe%2Fbodega%2F)](https://faslatam.000.pe/bodega/)
 
-Aplicación web en español para administrar proveedores, compras, producciones, productos, combos, retiros de inventario, fiados, clientes y usuarios. Está hecha con PHP y PDO; usa SQLite localmente y puede usar MySQL en producción.
+Aplicación web en español para administrar proveedores, compras, producciones, productos, combos, retiros de inventario, fiados, clientes, usuarios y roles. Está hecha con PHP y PDO; usa SQLite localmente y puede usar MySQL en producción.
 
 ## Iniciar en XAMPP
 
@@ -25,7 +25,7 @@ Aplicación web en español para administrar proveedores, compras, producciones,
    Reemplaza el valor de ejemplo por el ID real. El archivo está excluido de Git y del despliegue automático por FTP; en el servidor, súbelo manualmente una sola vez a `storage/config.local.php`. La carpeta `storage` ya está protegida contra acceso web. También se admite la variable de entorno `GOOGLE_CLIENT_ID` como alternativa.
 5. Abre `http://localhost/bodega/` y usa el botón de Google. La primera cuenta Gmail verificada se registra como administradora; luego el administrador debe agregar los demás usuarios antes de que inicien sesión.
 
-En XAMPP, la base local se crea automáticamente en `storage/bodega.sqlite`. Apache debe poder escribir dentro de `storage`; esa carpeta está protegida con `.htaccess` para impedir que el navegador descargue la base de datos. El servidor necesita conexión HTTPS saliente a Google para verificar cada credencial.
+En XAMPP, la base local se crea automáticamente en `storage/bodega.sqlite`. Apache debe poder escribir dentro de `storage`; esa carpeta está protegida con `.htaccess` para impedir que el navegador descargue la base de datos. El servidor necesita conexión HTTPS saliente a Google para verificar cada credencial y al servicio BCV cuando solicites actualizar la tasa desde esa fuente; si no está disponible, puedes editarla manualmente.
 
 ## MySQL en producción
 
@@ -65,6 +65,7 @@ El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye 
 
 - Resumen con compras, inventario, pagos de fiados y saldos por cobrar.
 - Nombre de la bodega personalizable desde el botón de edición junto a la marca en el menú lateral.
+- Tasa general $ → Bs editable y actualizable desde BCV; se sugiere en adelantos y abonos de fiados, y cada pago conserva la tasa aplicada.
 - CRUD de proveedores con nombre y RIF.
 - Compras relacionadas con un proveedor, ID personalizado, fecha, hora, tasa, cliente, productos con subtotal en $ o Bs, precios de venta y de fiado editables y cálculo del costo unitario en $. Un producto escrito que no exista se agrega automáticamente al catálogo.
 - Pagos de compras en $ o Bs con tasa de conversión individual.
@@ -77,12 +78,13 @@ El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye 
 - Fiados asociados a clientes, con productos o combos, cantidades, adelantos y pagos en $ o Bs. Puedes crear un cliente escribiendo su apodo en el fiao; cada artículo usa el precio de fiado actual como valor inicial, pero permite indicar otro para ese fiao.
 - Las existencias suman stock inicial, compras y productos elaborados; restan los insumos consumidos, fiados y retiros. Los combos no tienen stock independiente: sus componentes se descuentan y cada disponibilidad se recalcula automáticamente.
 - La tabla de Productos muestra el costo unitario de compra más alto. Cada producción estima su costo usando los insumos del lote y el mayor costo de compra de cada producto.
-- CRUD de clientes por apodo y usuarios registrados por Gmail; todos ingresan exclusivamente mediante Google.
+- CRUD de clientes por apodo y usuarios registrados por Gmail; todos ingresan exclusivamente mediante Google. Los usuarios pueden tener distintos roles.
+- CRUD de roles con permisos por sección. El rol Administrador se crea automáticamente con todos los permisos, y no se puede editar ni eliminar; los roles asignados a usuarios tampoco se pueden eliminar.
 - Búsqueda en los listados.
 
 Las cantidades admiten fracciones. Al registrar una producción se puede crear automáticamente el producto descrito si aún no existe. Las recetas guardadas en la sección Recetas permiten repetir lotes y se pueden gestionar por separado de las producciones. El costo de un lote se calcula con el costo unitario de compra más alto de cada insumo; no modifica automáticamente sus precios. Registrar una compra o producción puede actualizar los precios de venta y de fiado del producto. Cuando cambia el precio de fiado general de un producto o combo, se actualizan los artículos de los fiados que aún tengan pago pendiente, incluso si tenían un precio particular; los fiados pagados conservan su importe. Al editar la composición de un combo, los fiados y retiros anteriores conservan la composición original registrada.
 
-La aplicación crea las tablas que falten con el esquema SQL vigente; no importa datos entre motores. Al conectarse, convierte `products.category` en referencias a `categories` y conserva las categorías existentes; una instalación nueva no incluye categorías preinstaladas. Las antiguas categorías predeterminadas Leche y Quesos se eliminan si están inactivas y ningún producto las usa; si tienen productos asociados, se conservan. En bases anteriores, el consumo histórico de leche (`productions.milk_quantity`) se convierte en filas de `production_inputs` antes de retirar esa columna. También migra `products.price_usd` a `products.fiado_price_usd` y crea `products.sale_price_usd` conservando el precio anterior en ambos campos; renombra `fiado_items.product_price_usd` a `fiado_items.product_fiado_price_usd` sin perder los precios históricos. Las producciones usan `production_inputs`, `production_recipes` y `production_recipe_inputs`; los combos y sus composiciones se guardan en `combos` y `combo_products`, y sus movimientos históricos en tablas de instantáneas relacionadas. Los retiros conservan el usuario asociado (`user_email` con clave foránea a `users.email`); los retiros anteriores quedan con usuario nulo.
+La aplicación crea las tablas que falten con el esquema SQL vigente; no importa datos entre motores. Al conectarse, convierte `products.category` en referencias a `categories` y conserva las categorías existentes; una instalación nueva no incluye categorías preinstaladas. Las antiguas categorías predeterminadas Leche y Quesos se eliminan si están inactivas y ningún producto las usa; si tienen productos asociados, se conservan. En bases anteriores, el consumo histórico de leche (`productions.milk_quantity`) se convierte en filas de `production_inputs` antes de retirar esa columna. También migra `products.price_usd` a `products.fiado_price_usd` y crea `products.sale_price_usd` conservando el precio anterior en ambos campos; renombra `fiado_items.product_price_usd` a `fiado_items.product_fiado_price_usd` sin perder los precios históricos. Las producciones usan `production_inputs`, `production_recipes` y `production_recipe_inputs`; los combos y sus composiciones se guardan en `combos` y `combo_products`, y sus movimientos históricos en tablas de instantáneas relacionadas. Los retiros conservan el usuario asociado (`user_email` con clave foránea a `users.email`); los retiros anteriores quedan con usuario nulo. La primera cuenta existente y los usuarios de instalaciones previas reciben el rol Administrador; los permisos se verifican en el servidor y las listas de datos se filtran según las secciones autorizadas.
 
 ## Requisitos
 

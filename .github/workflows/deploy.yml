@@ -38,6 +38,7 @@ jobs:
             **/.github/**
             **/.zed/**
             **/node_modules/**
+            **/AGENTS.md
             **/tests/**
             **/.gitignore
             **/README.md

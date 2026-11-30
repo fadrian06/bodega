@@ -16,6 +16,7 @@
         { id: 'suppliers', label: 'Proveedores', icon: 'store', group: 'Administración' },
         { id: 'clients', label: 'Clientes', icon: 'users', group: 'Administración' },
         { id: 'users', label: 'Usuarios', icon: 'shield', group: 'Administración' },
+        { id: 'roles', label: 'Roles', icon: 'shield', group: 'Administración' },
     ];
     const meta = {
         purchases: { entity: 'purchase', title: 'Compras', singular: 'compra', icon: 'cart', description: 'Registra compras, costos y pagos a proveedores.' },
@@ -29,7 +30,18 @@
         suppliers: { entity: 'supplier', title: 'Proveedores', singular: 'proveedor', icon: 'store', description: 'Gestiona los proveedores de tu bodega.' },
         clients: { entity: 'client', title: 'Clientes', singular: 'cliente', icon: 'users', description: 'Mantén a la mano los clientes que compran fiado.' },
         users: { entity: 'user', title: 'Usuarios', singular: 'usuario', icon: 'shield', description: 'Administra los accesos del equipo de trabajo.' },
+        roles: { entity: 'role', title: 'Roles', singular: 'rol', icon: 'shield', description: 'Define roles reutilizables y los permisos para cada sección.' },
     };
+    const permissionLabels = {
+        dashboard: 'Resumen', purchases: 'Compras', fiados: 'Fiados', products: 'Productos',
+        combos: 'Combos', categories: 'Categorías', withdrawals: 'Retiros', productions: 'Producciones',
+        recipes: 'Recetas', suppliers: 'Proveedores', clients: 'Clientes', users: 'Usuarios',
+        roles: 'Roles', settings: 'Configuración de la bodega',
+    };
+
+    function hasPermission(permission) {
+        return (state.user?.permissions || []).includes(permission);
+    }
 
     function savedView() {
         try {
@@ -96,7 +108,7 @@
         } catch {}
     }
 
-    let state = { view: savedView(), data: null, user: null, brandName: 'la bodeguita', csrf: '', googleClientId: '', googleNonce: '', query: '', toastTimer: null, busy: false };
+    let state = { view: savedView(), data: null, user: null, brandName: 'la bodeguita', exchangeRate: 36.5, csrf: '', googleClientId: '', googleNonce: '', query: '', toastTimer: null, busy: false };
     let googleScriptPromise = null;
     let confirmationResolver = null;
     let confirmationPreviousFocus = null;
@@ -202,6 +214,7 @@
         try {
             const status = await request(`${API}?action=status`);
             state.brandName = status.brand_name || 'la bodeguita';
+            state.exchangeRate = Number(status.exchange_rate) || 36.5;
             document.title = `${state.brandName} — Gestión de bodega`;
             state.googleClientId = status.google_client_id || '';
             state.googleNonce = status.google_nonce || '';
@@ -221,6 +234,7 @@
         state.data = response.data;
         state.user = response.user;
         state.brandName = response.brand_name || state.brandName;
+        state.exchangeRate = Number(response.exchange_rate) || state.exchangeRate;
         state.csrf = response.csrf;
     }
 
@@ -302,17 +316,22 @@
     function render() {
         saveScrollPositions();
         document.title = `${state.brandName} — Gestión de bodega`;
-        const current = menu.find((item) => item.id === state.view) || menu[0];
-        const groups = [...new Set(menu.map((item) => item.group))];
+        const availableMenu = menu.filter((item) => hasPermission(item.id));
+        const current = availableMenu.find((item) => item.id === state.view) || availableMenu[0] || { id: 'no-access', label: 'Acceso limitado' };
+        if (state.view !== current.id) {
+            state.view = current.id;
+            saveView(state.view);
+        }
+        const groups = [...new Set(availableMenu.map((item) => item.group))];
         root.innerHTML = `<div class="app-shell">
             <aside class="sidebar" id="sidebar">
-                <div class="brand-sidebar-row"><a class="brand brand-sidebar" href="#" data-view="dashboard"><img class="brand-mark" src="favicon.svg" alt=""><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>GESTIÓN DE BODEGA</small></span></a><button class="brand-edit" type="button" data-action="edit-brand-name" title="Cambiar nombre de la bodega" aria-label="Cambiar nombre de la bodega">${icon('edit', 15)}</button></div>
+                <div class="brand-sidebar-row"><div class="brand brand-sidebar"><img class="brand-mark" src="favicon.svg" alt=""><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>GESTIÓN DE BODEGA</small></span></div>${hasPermission('settings') ? `<button class="brand-edit" type="button" data-action="edit-brand-name" title="Cambiar nombre de la bodega" aria-label="Cambiar nombre de la bodega">${icon('edit', 15)}</button><button class="brand-edit exchange-rate-edit" type="button" data-action="edit-exchange-rate" title="Actualizar tasa $ → Bs" aria-label="Actualizar tasa $ a Bs"><span>${number(state.exchangeRate, 2)}</span>${icon('money', 15)}</button>` : ''}</div>
                 <div class="sidebar-divider"></div>
-                <nav class="main-nav" aria-label="Navegación principal">${groups.map((group) => `<div class="nav-group"><span class="nav-label">${escapeHtml(group)}</span>${menu.filter((item) => item.group === group).map((item) => `<button class="nav-link ${state.view === item.id ? 'active' : ''}" data-view="${item.id}">${icon(item.icon, 19)}<span>${item.label}</span>${item.id === 'fiados' && dueBalance() > 0 ? '<i class="nav-dot"></i>' : ''}</button>`).join('')}</div>`).join('')}</nav>
+                <nav class="main-nav" aria-label="Navegación principal">${groups.map((group) => `<div class="nav-group"><span class="nav-label">${escapeHtml(group)}</span>${availableMenu.filter((item) => item.group === group).map((item) => `<button class="nav-link ${state.view === item.id ? 'active' : ''}" data-view="${item.id}">${icon(item.icon, 19)}<span>${item.label}</span>${item.id === 'fiados' && dueBalance() > 0 ? '<i class="nav-dot"></i>' : ''}</button>`).join('')}</div>`).join('')}</nav>
                 <div class="sidebar-bottom"><div class="sidebar-tip"><span class="tip-icon">${icon('spark', 17)}</span><div><strong>Un buen día empieza aquí</strong><p>Registra tus movimientos al momento y mantén todo al día.</p></div></div><button class="sidebar-user" data-action="profile">${avatarMarkup(state.user, 'avatar')}<span class="sidebar-user-copy"><strong>${escapeHtml(state.user?.name || 'Usuario')}</strong><small>${escapeHtml(state.user?.email || '')}</small></span><span class="user-menu-icon">${icon('dots', 18)}</span></button></div>
             </aside>
             <div class="main-area"><header class="topbar"><button class="mobile-menu" data-action="toggle-menu" aria-label="Abrir menú">${icon('menu', 21)}</button><div class="breadcrumb"><span>${escapeHtml(state.brandName)}</span>${icon('chevron', 14)}<strong>${current.label}</strong></div><div class="topbar-actions"><div class="today-pill">${icon('calendar', 16)}<span>${new Intl.DateTimeFormat('es-VE', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date())}</span></div><button class="topbar-icon" data-action="logout" title="Cerrar sesión" aria-label="Cerrar sesión">${icon('logout', 18)}</button></div></header>
-                <main class="page-content">${state.view === 'dashboard' ? renderDashboard() : renderCollection(state.view)}</main>
+                <main class="page-content">${state.view === 'no-access' ? emptyState('shield', 'Sin permisos asignados', 'Pide a un administrador que asigne un rol con acceso a una o más secciones.') : state.view === 'dashboard' ? renderDashboard() : renderCollection(state.view)}</main>
                 <footer class="app-footer"><span>Hecho para el día a día de tu bodega</span><span>${escapeHtml(state.brandName.toLocaleUpperCase('es'))} <i>✳</i></span></footer>
             </div><div class="sidebar-scrim" data-action="close-menu"></div><div id="overlay-root"></div><div class="toast" id="toast" role="status"></div>
         </div>`;
@@ -329,27 +348,33 @@
     }
 
     function renderDashboard() {
-        const purchases = state.data?.purchases || [];
-        const fiados = state.data?.fiados || [];
-        const products = state.data?.products || [];
-        const lowStock = products.filter((product) => Number(product.stock) < 5).length;
-        const spent = purchases.reduce((sum, purchase) => sum + Number(purchase.total_usd), 0);
-        const productions = state.data?.productions || [];
-        const latest = [...purchases.map((item) => ({ ...item, type: 'purchase' })), ...fiados.map((item) => ({ ...item, type: 'fiado' })), ...productions.map((item) => ({ ...item, type: 'production' }))]
-            .sort((a, b) => String(b.purchase_date || b.fiado_date || b.production_date).localeCompare(String(a.purchase_date || a.fiado_date || a.production_date)) || String(b.id).localeCompare(String(a.id), undefined, { numeric: true })).slice(0, 5);
+        const overview = state.data?.dashboard || {};
+        const latest = overview.latest || [];
         const hour = new Date().getHours();
         const greeting = hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
         const greetingName = (state.user?.name || state.user?.email || 'amigo').split(/[\s@]/)[0];
-        return `<section class="welcome-row"><div><h1>${greeting}, ${escapeHtml(greetingName)} <span class="wave">✳</span></h1><p>Esto es lo que está pasando en tu bodega.</p></div><button class="button button-primary" data-action="new-purchase">${icon('plus', 18)}<span>Registrar compra</span></button></section>
+        const quickActions = [
+            ['purchases', 'new-purchase', 'cart', 'Registrar compra', 'Guarda costos y pagos', 'quick-icon-green'],
+            ['productions', 'new-production', 'factory', 'Registrar producción', 'Agrega lo que elaboras', 'quick-icon-blue'],
+            ['fiados', 'new-fiado', 'credit', 'Anotar fiao', 'Registra una cuenta pendiente', 'quick-icon-orange'],
+            ['withdrawals', 'new-withdrawal', 'gift', 'Registrar retiro', 'Consumo o regalo', 'quick-icon-orange'],
+        ].filter(([permission]) => hasPermission(permission));
+        const firstMovementView = ['purchases', 'fiados', 'productions'].find((view) => hasPermission(view));
+        const miniPanels = [
+            hasPermission('suppliers') ? `<div class="panel mini-panel"><div class="mini-icon mint-icon">${icon('store', 20)}</div><div><span class="mini-label">PROVEEDORES</span><strong>${number(overview.suppliers_count || 0, 0)}</strong><small>Proveedores registrados</small></div><button data-view="suppliers" aria-label="Ver proveedores">${icon('arrow', 17)}</button></div>` : '',
+            hasPermission('clients') ? `<div class="panel mini-panel"><div class="mini-icon blue-icon">${icon('users', 20)}</div><div><span class="mini-label">CLIENTES</span><strong>${number(overview.clients_count || 0, 0)}</strong><small>Clientes de confianza</small></div><button data-view="clients" aria-label="Ver clientes">${icon('arrow', 17)}</button></div>` : '',
+            hasPermission('products') ? `<div class="panel mini-panel mini-alert"><div class="mini-icon peach-icon">${icon('alert', 20)}</div><div><span class="mini-label">POR REPONER</span><strong>${number(overview.low_stock_count || 0, 0)}</strong><small>Productos con poco stock</small></div><button data-view="products" aria-label="Ver inventario">${icon('arrow', 17)}</button></div>` : '',
+        ].filter(Boolean).join('');
+        return `<section class="welcome-row"><div><h1>${greeting}, ${escapeHtml(greetingName)} <span class="wave">✳</span></h1><p>Esto es lo que está pasando en tu bodega.</p></div>${hasPermission('purchases') ? `<button class="button button-primary" data-action="new-purchase">${icon('plus', 18)}<span>Registrar compra</span></button>` : ''}</section>
             <section class="stats-grid">
-                ${statCard('Ingresos por fiados', money(fiados.reduce((total, item) => total + Number(item.paid_usd), 0)), `${fiados.length} cuentas registradas`, 'money', 'mint')}
-                ${statCard('Por cobrar', money(openTotal()), `${dueBalance()} ${dueBalance() === 1 ? 'cliente pendiente' : 'clientes pendientes'}`, 'credit', 'peach')}
-                ${statCard('Productos en inventario', number(products.reduce((total, item) => total + Number(item.stock), 0), 0), `${products.length} productos diferentes`, 'box', 'blue')}
-                ${statCard('Compras registradas', money(spent), `${purchases.length} ${purchases.length === 1 ? 'compra' : 'compras'} en total`, 'cart', 'lilac')}
+                ${statCard('Ingresos por fiados', money(overview.fiados_paid_usd || 0), `${number(overview.fiados_count || 0, 0)} cuentas registradas`, 'money', 'mint')}
+                ${statCard('Por cobrar', money(overview.fiados_balance_usd || 0), `${number(overview.fiados_open_count || 0, 0)} cuentas pendientes`, 'credit', 'peach')}
+                ${statCard('Productos en inventario', number(overview.products_stock || 0, 0), `${number(overview.products_count || 0, 0)} productos diferentes`, 'box', 'blue')}
+                ${statCard('Compras registradas', money(overview.purchases_total_usd || 0), `${number(overview.purchases_count || 0, 0)} compras en total`, 'cart', 'lilac')}
             </section>
-            <section class="dashboard-grid"><div class="panel recent-panel"><div class="panel-heading"><div><h2>Actividad reciente</h2><p>Los últimos movimientos de tu bodega.</p></div><button class="text-link" data-view="purchases">Ver movimientos ${icon('chevron', 14)}</button></div>${latest.length ? `<div class="activity-list">${latest.map((item) => renderActivity(item)).join('')}</div>` : emptyState('receipt', 'Tu actividad aparecerá aquí', 'Cuando registres compras, producción o fiados, verás tus movimientos más recientes.')}</div>
-                <div class="panel quick-panel"><div class="panel-heading"><div><h2>Accesos rápidos</h2><p>¿Qué vas a registrar hoy?</p></div><span class="quick-spark">${icon('spark', 18)}</span></div><div class="quick-actions"><button class="quick-action" data-action="new-purchase"><span class="quick-icon quick-icon-green">${icon('cart', 20)}</span><span><strong>Registrar compra</strong><small>Guarda costos y pagos</small></span>${icon('chevron', 17)}</button><button class="quick-action" data-action="new-production"><span class="quick-icon quick-icon-blue">${icon('factory', 20)}</span><span><strong>Registrar producción</strong><small>Agrega lo que elaboras</small></span>${icon('chevron', 17)}</button><button class="quick-action" data-action="new-fiado"><span class="quick-icon quick-icon-orange">${icon('credit', 20)}</span><span><strong>Anotar fiao</strong><small>Registra una cuenta pendiente</small></span>${icon('chevron', 17)}</button><button class="quick-action" data-action="new-withdrawal"><span class="quick-icon quick-icon-orange">${icon('gift', 20)}</span><span><strong>Registrar retiro</strong><small>Uso personal o regalo</small></span>${icon('chevron', 17)}</button></div><div class="quick-note">${icon('check', 16)} <span>Tu información se guarda automáticamente.</span></div></div></section>
-            <section class="dashboard-bottom"><div class="panel mini-panel"><div class="mini-icon mint-icon">${icon('store', 20)}</div><div><span class="mini-label">PROVEEDORES</span><strong>${number(state.data.suppliers.length, 0)}</strong><small>Proveedores registrados</small></div><button data-view="suppliers" aria-label="Ver proveedores">${icon('arrow', 17)}</button></div><div class="panel mini-panel"><div class="mini-icon blue-icon">${icon('users', 20)}</div><div><span class="mini-label">CLIENTES</span><strong>${number(state.data.clients.length, 0)}</strong><small>Clientes de confianza</small></div><button data-view="clients" aria-label="Ver clientes">${icon('arrow', 17)}</button></div><div class="panel mini-panel mini-alert"><div class="mini-icon peach-icon">${icon('alert', 20)}</div><div><span class="mini-label">POR REPONER</span><strong>${number(lowStock, 0)}</strong><small>Productos con poco stock</small></div><button data-view="products" aria-label="Ver inventario">${icon('arrow', 17)}</button></div></section>`;
+            <section class="dashboard-grid"><div class="panel recent-panel"><div class="panel-heading"><div><h2>Actividad reciente</h2><p>Los últimos movimientos de tu bodega.</p></div>${firstMovementView ? `<button class="text-link" data-view="${firstMovementView}">Ver movimientos ${icon('chevron', 14)}</button>` : ''}</div>${latest.length ? `<div class="activity-list">${latest.map((item) => renderActivity(item)).join('')}</div>` : emptyState('receipt', 'Tu actividad aparecerá aquí', 'Cuando registres compras, producción o fiados, verás tus movimientos más recientes.')}</div>
+                ${quickActions.length ? `<div class="panel quick-panel"><div class="panel-heading"><div><h2>Accesos rápidos</h2><p>¿Qué vas a registrar hoy?</p></div><span class="quick-spark">${icon('spark', 18)}</span></div><div class="quick-actions">${quickActions.map(([, action, iconName, title, description, className]) => `<button class="quick-action" data-action="${action}"><span class="quick-icon ${className}">${icon(iconName, 20)}</span><span><strong>${title}</strong><small>${description}</small></span>${icon('chevron', 17)}</button>`).join('')}</div><div class="quick-note">${icon('check', 16)} <span>Tu información se guarda automáticamente.</span></div></div>` : ''}</section>
+            ${miniPanels ? `<section class="dashboard-bottom">${miniPanels}</section>` : ''}`;
     }
 
     function statCard(label, value, note, iconName, color) {
@@ -359,15 +384,17 @@
     function renderActivity(item) {
         const isPurchase = item.type === 'purchase';
         const isProduction = item.type === 'production';
-        const element = 'button';
         const entity = isPurchase ? 'purchase' : isProduction ? 'production' : 'fiado';
+        const allowed = hasPermission(isPurchase ? 'purchases' : isProduction ? 'productions' : 'fiados');
+        const element = allowed ? 'button' : 'div';
         const title = isPurchase ? escapeHtml(item.id) : isProduction ? escapeHtml(item.product_name) : `Fiao de ${escapeHtml(item.client_name)}`;
-        const subtitle = isPurchase ? `${escapeHtml(item.supplier_name)} · ${item.items.length} productos` : isProduction ? `${number(item.quantity)} unidades producidas` : `${item.items.length} ${item.items.length === 1 ? 'producto' : 'productos'}`;
+        const itemCount = Number(item.item_count ?? item.items?.length ?? 0);
+        const subtitle = isPurchase ? `${escapeHtml(item.supplier_name)} · ${itemCount} productos` : isProduction ? `${number(item.quantity)} unidades producidas` : `${itemCount} ${itemCount === 1 ? 'producto' : 'productos'}`;
         const date = isPurchase ? item.purchase_date : isProduction ? item.production_date : item.fiado_date;
         const amount = isPurchase ? item.total_usd : isProduction ? item.total_cost_usd : item.balance_usd;
         const amountLabel = isPurchase ? 'compra' : isProduction ? 'costo estimado' : item.balance_usd > 0 ? 'por cobrar' : 'saldado';
         const action = isProduction ? 'edit' : 'details';
-        const actionAttributes = `data-action="${action}" data-entity="${entity}" data-id="${escapeHtml(item.id)}"`;
+        const actionAttributes = allowed ? `data-action="${action}" data-entity="${entity}" data-id="${escapeHtml(item.id)}"` : '';
         return `<${element} class="activity-row" ${actionAttributes}><span class="activity-icon ${isPurchase ? 'activity-purchase' : isProduction ? 'activity-production' : 'activity-fiado'}">${icon(isPurchase ? 'cart' : isProduction ? 'factory' : 'credit', 18)}</span><span class="activity-copy"><strong>${title}</strong><small>${subtitle}</small></span><span class="activity-date">${dateLabel(date)}</span><span class="activity-amount">${money(amount)}<small>${amountLabel}</small></span></${element}>`;
     }
 
@@ -381,7 +408,7 @@
         const query = normalizeSearchText(state.query.trim());
         const filtered = query ? items.filter((item) => normalizeSearchText(JSON.stringify(item)).includes(query)) : items;
         const label = config.singular[0].toUpperCase() + config.singular.slice(1);
-        const createLabel = view === 'products' ? 'Agregar producto' : view === 'combos' ? 'Crear combo' : view === 'recipes' ? 'Crear receta' : view === 'categories' ? 'Agregar categoría' : view === 'purchases' ? 'Registrar compra' : view === 'fiados' ? 'Anotar fiao' : view === 'withdrawals' ? 'Registrar retiro' : view === 'productions' ? 'Registrar producción' : view === 'suppliers' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : `Nuevo ${config.singular}`;
+        const createLabel = view === 'products' ? 'Agregar producto' : view === 'combos' ? 'Crear combo' : view === 'recipes' ? 'Crear receta' : view === 'categories' ? 'Agregar categoría' : view === 'purchases' ? 'Registrar compra' : view === 'fiados' ? 'Anotar fiao' : view === 'withdrawals' ? 'Registrar retiro' : view === 'productions' ? 'Registrar producción' : view === 'suppliers' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : view === 'roles' ? 'Crear rol' : `Nuevo ${config.singular}`;
         const createButton = `<button class="button button-primary" data-action="create" data-entity="${config.entity}">${icon('plus', 18)}<span>${createLabel}</span></button>`;
         const emptyAction = query ? '' : `<button class="button button-primary button-small" data-action="create" data-entity="${config.entity}">${icon('plus', 16)} ${createLabel}</button>`;
         return `<section class="collection-heading"><div><div class="heading-kicker"><span>${icon(config.icon, 15)}</span> ADMINISTRACIÓN</div><h1>${config.title}</h1><p>${config.description}</p></div><div class="heading-actions">${createButton}</div></section>
@@ -409,6 +436,7 @@
             return `${number(productions.reduce((sum, item) => sum + Number(item.quantity), 0))} unidades producidas · ${money(productions.reduce((sum, item) => sum + Number(item.total_cost_usd), 0))} en costos estimados`;
         }
         if (view === 'users') return 'Accesos de tu equipo';
+        if (view === 'roles') return 'Roles reutilizables para asignar permisos por sección';
         return 'Todo en un mismo lugar';
     }
 
@@ -418,7 +446,7 @@
 
 
     function renderTable(view, items) {
-        const renderers = { suppliers: supplierTable, clients: clientTable, products: productTable, combos: comboTable, recipes: recipeTable, categories: categoryTable, users: userTable, purchases: purchaseTable, fiados: fiadoTable, productions: productionTable, withdrawals: withdrawalTable };
+        const renderers = { suppliers: supplierTable, clients: clientTable, products: productTable, combos: comboTable, recipes: recipeTable, categories: categoryTable, users: userTable, roles: roleTable, purchases: purchaseTable, fiados: fiadoTable, productions: productionTable, withdrawals: withdrawalTable };
         return renderers[view](items);
     }
 
@@ -471,10 +499,21 @@
     }
 
     function userTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>USUARIO</th><th>CORREO</th><th>ACCESO</th><th></th></tr></thead><tbody>${items.map((item) => {
+        return `<div class="table-scroll"><table><thead><tr><th>USUARIO</th><th>CORREO</th><th>ROL ASIGNADO</th><th>ACCESO</th><th></th></tr></thead><tbody>${items.map((item) => {
             const isCurrentUser = String(item.email).toLowerCase() === String(state.user?.email || '').toLowerCase();
             const profile = isCurrentUser ? state.user : { email: item.email, name: String(item.email).split('@')[0] };
-            return `<tr><td><div class="entity-cell">${avatarMarkup(profile, 'table-avatar avatar-tone-0')}<span class="entity-primary"><strong>${escapeHtml(profile.name || item.email)}</strong><small>${isCurrentUser ? 'Tu cuenta de Google' : 'Miembro del equipo'}</small></span></div></td><td><span class="email-cell">${escapeHtml(item.email)}</span></td><td><span class="status-pill status-active"><i></i>Activo</span></td><td>${rowActions('user', item.email)}</td></tr>`;
+            return `<tr><td><div class="entity-cell">${avatarMarkup(profile, 'table-avatar avatar-tone-0')}<span class="entity-primary"><strong>${escapeHtml(profile.name || item.email)}</strong><small>${isCurrentUser ? 'Tu cuenta de Google' : 'Miembro del equipo'}</small></span></div></td><td><span class="email-cell">${escapeHtml(item.email)}</span></td><td><span class="count-chip">${escapeHtml(item.role_name || 'Sin rol')}</span></td><td><span class="status-pill status-active"><i></i>Activo</span></td><td>${rowActions('user', item.email)}</td></tr>`;
+        }).join('')}</tbody></table></div>`;
+    }
+
+    function roleTable(items) {
+        return `<div class="table-scroll"><table><thead><tr><th>ROL</th><th>PERMISOS</th><th>USUARIOS</th><th></th></tr></thead><tbody>${items.map((item) => {
+            const permissions = (item.permissions || []).map((permission) => permissionLabels[permission] || permission).join(', ') || 'Sin permisos';
+            const canEdit = (item.permissions || []).every((permission) => hasPermission(permission));
+            const actions = Number(item.is_system) === 1
+                ? '<span class="status-pill status-active"><i></i>Protegido</span>'
+                : `<div class="row-actions"><button class="row-action" data-action="edit" data-entity="role" data-id="${escapeHtml(item.name)}" aria-label="Editar rol ${escapeHtml(item.name)}" title="Editar rol" ${canEdit ? '' : 'disabled'}>${icon('edit', 16)}</button><button class="row-action row-action-delete" data-action="delete" data-entity="role" data-id="${escapeHtml(item.name)}" aria-label="Eliminar rol ${escapeHtml(item.name)}" title="Eliminar rol" ${Number(item.user_count) > 0 ? 'disabled' : ''}>${icon('trash', 16)}</button></div>`;
+            return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>${Number(item.is_system) === 1 ? 'Acceso total a la aplicación' : 'Permisos personalizados'}</small></span></td><td><span class="role-permission-list">${escapeHtml(permissions)}</span></td><td><span class="count-chip">${number(item.user_count || 0, 0)}</span></td><td>${actions}</td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -521,11 +560,12 @@
             const withdrawalId = Number(String(id).slice(6));
             return (state.data?.withdrawals || []).find((item) => item.item_type === 'combo' && Number(item.id) === withdrawalId);
         }
-        const key = { supplier: 'suppliers', client: 'clients', product: 'products', combo: 'combos', category: 'categories', user: 'users', purchase: 'purchases', fiado: 'fiados', production: 'productions', recipe: 'productionRecipes', withdrawal: 'withdrawals' }[entity];
+        const key = { supplier: 'suppliers', client: 'clients', product: 'products', combo: 'combos', category: 'categories', user: 'users', role: 'roles', purchase: 'purchases', fiado: 'fiados', production: 'productions', recipe: 'productionRecipes', withdrawal: 'withdrawals' }[entity];
+        if (entity === 'user' && String(state.user?.email || '').toLowerCase() === String(id).toLowerCase()) return state.user;
         return (state.data?.[key] || []).find((item) => entity === 'user'
             ? String(item.email).toLowerCase() === String(id).toLowerCase()
-            : ['supplier', 'client', 'product', 'combo', 'category', 'purchase', 'recipe'].includes(entity)
-                ? String(entity === 'recipe' ? item.product_name : item.id).toLowerCase() === String(id).toLowerCase()
+            : ['supplier', 'client', 'product', 'combo', 'category', 'purchase', 'recipe', 'role'].includes(entity)
+                ? String(entity === 'recipe' ? item.product_name : entity === 'role' ? item.name : item.id).toLowerCase() === String(id).toLowerCase()
                 : Number(item.id) === Number(id));
     }
 
@@ -555,6 +595,8 @@
         switch (entity) {
             case 'brand':
                 return `${field('name', 'Nombre de la bodega', item?.name || state.brandName, 'text', { placeholder: 'Ej. La bodeguita', maxLength: 80 })}<div class="info-callout">${icon('store', 17)}<span>Este nombre se mostrará en el acceso, el menú y las pantallas de la aplicación.</span></div>`;
+            case 'exchange_rate':
+                return `${field('rate', 'Tasa actual (1 $ → Bs)', String(item?.rate ?? state.exchangeRate).replace('.', ','), 'text', { placeholder: 'Ej. 36,50', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}<button type="button" class="button button-outline button-bcv" data-action="fetch-bcv-rate">${icon('money', 16)} Actualizar desde BCV</button><div class="info-callout">${icon('money', 17)}<span>Esta tasa se sugerirá al adelantar pagos de fiados y al registrar sus abonos. Cada pago conserva la tasa usada en su registro; también puedes editar la tasa manualmente.</span></div>`;
             case 'supplier':
                 return `<input type="hidden" name="original_rif" value="${escapeHtml(item?.rif || '')}"><div class="form-grid">${field('name', 'Nombre del proveedor', item?.name || '', 'text', { placeholder: 'Ej. Distribuidora El Sol' })}${field('rif', 'RIF', item?.rif || '', 'text', { placeholder: 'J-12345678-9', maxLength: 40 })}</div>`;
             case 'client':
@@ -568,7 +610,9 @@
             case 'withdrawal':
                 return withdrawalForm(item);
             case 'user':
-                return `<input type="hidden" name="original_email" value="${escapeHtml(item?.email || '')}">${field('email', 'Correo', item?.email || '', 'email', { placeholder: 'tunombre@gmail.com', pattern: '.+@gmail\\.com' })}<div class="info-callout">${icon('shield', 17)}<span>Este usuario ingresará con Google usando la misma dirección Gmail.</span></div>`;
+                return userForm(item);
+            case 'role':
+                return roleForm(item);
             case 'purchase':
                 return purchaseForm(item);
             case 'fiado':
@@ -622,6 +666,21 @@
         return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${field('name', 'Nombre de la categoría', item?.name || '', 'text', { placeholder: 'Ej. Abarrotes', maxLength: 100 })}<label class="field"><span>Estado</span><select name="is_active" required><option value="1" ${active === '1' ? 'selected' : ''}>Activa</option><option value="0" ${active === '0' ? 'selected' : ''}>Inactiva</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label></div><div class="info-callout">${icon('grid', 17)}<span>Las categorías inactivas no aparecen entre las sugerencias de Productos; los productos que ya la usan conservan su categoría.</span></div>`;
     }
 
+    function userForm(item) {
+        const isSelf = String(item?.email || '').toLowerCase() === String(state.user?.email || '').toLowerCase();
+        const roles = (state.data.roles || []).map((role) => ({ id: role.name, label: role.name }));
+        const roleField = isSelf
+            ? `<div class="role-current"><span>Rol asignado</span><strong>${escapeHtml(item?.role_name || state.user?.role_name || '—')}</strong></div>`
+            : selectField('role_name', 'Rol asignado', roles, item?.role_name || '', 'Seleccionar rol');
+        return `<input type="hidden" name="original_email" value="${escapeHtml(item?.email || '')}"><div class="form-grid">${field('email', 'Correo', item?.email || '', 'email', { placeholder: 'tunombre@gmail.com', pattern: '.+@gmail\\.com' })}${roleField}</div><div class="info-callout">${icon('shield', 17)}<span>Este usuario ingresará con Google usando la misma dirección Gmail.${isSelf ? ' Tu rol no se puede cambiar desde el perfil propio.' : ''}</span></div>`;
+    }
+
+    function roleForm(item) {
+        const selected = new Set(item?.permissions || []);
+        const permissions = Object.entries(permissionLabels).map(([key, label]) => `<label class="checkbox-field permission-option"><input type="checkbox" name="permissions" value="${key}" ${selected.has(key) ? 'checked' : ''}><span>${escapeHtml(label)}</span></label>`).join('');
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}">${field('name', 'Nombre del rol', item?.name || '', 'text', { placeholder: 'Ej. Encargado de ventas', maxLength: 80 })}<fieldset class="permissions-fieldset"><legend>Permisos</legend><p>Marca las secciones que este rol podrá consultar y gestionar.</p><div class="permissions-grid">${permissions}</div></fieldset><div class="info-callout">${icon('shield', 17)}<span>El rol Administrador está protegido y siempre conserva todos los permisos. Solo podrás delegar los permisos que tiene tu propio rol.</span></div>`;
+    }
+
     function withdrawalForm(item) {
         const itemType = item?.item_type || 'product';
         const inventoryOptions = [
@@ -667,7 +726,8 @@
     function fiadoForm(item) {
         const clientSuggestions = state.data.clients.map((client) => `<option value="${escapeHtml(client.nickname)}"></option>`).join('');
         const rows = item?.items?.length ? item.items : [{ product_id: '', quantity: 1, unit_price_usd: '' }];
-        const advance = item?.id ? '' : `<div class="section-divider"><span>Adelantar pago</span><small>Opcional</small></div><div class="form-grid">${field('initial_payment_amount', 'Monto adelantado', '', 'text', { inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, placeholder: '0,00', required: false })}<label class="field"><span>Moneda del pago</span><select name="initial_payment_currency"><option value="USD">Dólares ($)</option><option value="BS">Bolívares (Bs)</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>${field('initial_payment_exchange_rate', 'Tasa $ → Bs', '', 'text', { inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, placeholder: 'Ej. 36,50', required: false, hint: 'Necesaria si el adelanto se hace en bolívares.' })}</div>`;
+        const advanceRate = state.exchangeRate ? String(state.exchangeRate).replace('.', ',') : '';
+        const advance = item?.id ? '' : `<div class="section-divider"><span>Adelantar pago</span><small>Opcional</small></div><div class="form-grid">${field('initial_payment_amount', 'Monto adelantado', '', 'text', { inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, placeholder: '0,00', required: false })}<label class="field"><span>Moneda del pago</span><select name="initial_payment_currency"><option value="USD">Dólares ($)</option><option value="BS">Bolívares (Bs)</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>${field('initial_payment_exchange_rate', 'Tasa $ → Bs', advanceRate, 'text', { inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, placeholder: 'Ej. 36,50', required: false, hint: 'Se sugiere la tasa general; puedes ajustarla para este adelanto.' })}</div>`;
         return `<input type="hidden" name="id" value="${item?.id || ''}"><datalist id="fiado-client-suggestions">${clientSuggestions}</datalist><div class="form-grid">${field('client_id', 'Cliente', item?.client_id || '', 'text', { placeholder: 'Escribe o elige un apodo', list: 'fiado-client-suggestions', maxLength: 80 })}${field('fiado_date', 'Fecha del fiao', item?.fiado_date || new Date().toISOString().slice(0, 10), 'date')}</div><div class="section-divider"><span>Productos fiados</span><small>Productos y combos del inventario</small></div><div class="repeat-rows" data-repeat="fiado-items">${rows.map((row) => fiadoItemRow(row)).join('')}</div><button type="button" class="add-row-button" data-action="add-fiado-item">${icon('plus', 16)} Agregar producto</button><div class="form-total" data-fiado-total><span>Total del fiao</span><strong>$0.00</strong></div>${advance}<div class="info-callout">${icon('box', 17)}<span>Si escribes un apodo nuevo, se agregará al listado de Clientes al guardar el fiao. El stock disponible resta insumos, fiados y retiros. Deja el precio vacío para usar el precio actual.</span></div>`;
     }
 
@@ -700,7 +760,7 @@
     }
 
     function editEntity(entity, id) {
-        const item = entity === 'brand' ? { name: state.brandName } : id ? itemFor(entity, id) : null;
+        const item = entity === 'brand' ? { name: state.brandName } : entity === 'exchange_rate' ? { rate: state.exchangeRate } : id ? itemFor(entity, id) : null;
         if (id && !item) return toast('El registro ya no está disponible.', 'error');
         if (entity === 'purchase' && !state.data.suppliers.length) return toast('Primero agrega un proveedor para asociarlo a la compra.', 'error');
         if (entity === 'fiado' && !state.data.products.length) return toast('Primero registra una compra o producción para agregar productos al inventario.', 'error');
@@ -708,10 +768,11 @@
         if (['combo', 'recipe'].includes(entity) && !state.data.products.length) return toast('Primero agrega productos al catálogo.', 'error');
         const title = entity === 'brand'
             ? 'Cambiar nombre de la bodega'
-            : entity === 'combo' ? item ? 'Editar combo' : 'Crear combo' : entity === 'recipe' ? item ? 'Editar receta' : 'Crear receta' : item ? `Editar ${meta[entity === 'category' ? 'categories' : `${entity}s`]?.singular || 'registro'}` : entity === 'product' ? 'Agregar producto' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
-        const wide = ['purchase', 'fiado', 'production', 'combo', 'recipe'].includes(entity);
-        const submitLabel = entity === 'brand' ? 'Guardar nombre' : item ? 'Guardar cambios' : entity === 'product' ? 'Agregar producto' : entity === 'combo' ? 'Crear combo' : entity === 'recipe' ? 'Guardar receta' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : 'Crear registro';
-        const subtitle = entity === 'brand' ? 'Personaliza cómo aparece tu negocio en la aplicación.' : item ? 'Actualiza la información cuando lo necesites.' : 'Completa los datos para agregarlo a tu bodega.';
+            : entity === 'exchange_rate' ? 'Actualizar tasa de cambio'
+            : entity === 'combo' ? item ? 'Editar combo' : 'Crear combo' : entity === 'recipe' ? item ? 'Editar receta' : 'Crear receta' : entity === 'role' ? item ? 'Editar rol' : 'Crear rol' : item ? `Editar ${meta[entity === 'category' ? 'categories' : `${entity}s`]?.singular || 'registro'}` : entity === 'product' ? 'Agregar producto' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
+        const wide = ['purchase', 'fiado', 'production', 'combo', 'recipe', 'role'].includes(entity);
+        const submitLabel = entity === 'brand' ? 'Guardar nombre' : entity === 'exchange_rate' ? 'Guardar tasa' : item ? 'Guardar cambios' : entity === 'product' ? 'Agregar producto' : entity === 'combo' ? 'Crear combo' : entity === 'recipe' ? 'Guardar receta' : entity === 'role' ? 'Crear rol' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : 'Crear registro';
+        const subtitle = entity === 'brand' ? 'Personaliza cómo aparece tu negocio en la aplicación.' : entity === 'exchange_rate' ? 'Define la tasa que se sugerirá para los pagos de fiados.' : item ? 'Actualiza la información cuando lo necesites.' : 'Completa los datos para agregarlo a tu bodega.';
         showModal(formShell(title, subtitle, formContent(entity, item), submitLabel, wide, entity), false);
     }
 
@@ -719,9 +780,9 @@
         const record = itemFor(entity, id);
         if (!record) return;
         const type = entity === 'purchase' ? 'compra' : 'fiao';
-        const rate = entity === 'purchase' ? record.exchange_rate || '' : '36.50';
+        const rate = entity === 'purchase' ? record.exchange_rate || '' : state.exchangeRate ? String(state.exchangeRate).replace('.', ',') : '';
         const title = `Registrar pago · ${entity === 'purchase' ? escapeHtml(record.id) : escapeHtml(record.client_name)}`;
-        const content = `<input type="hidden" name="${entity}_id" value="${escapeHtml(record.id)}"><div class="payment-balance"><span>Pago pendiente</span><strong>${money(Math.max(0, record.balance_usd))}</strong></div><div class="form-grid">${field('amount', 'Monto pagado', '', 'number', { min: 0.000001, step: 'any', placeholder: '0.00' })}<label class="field"><span>Moneda en que pagó</span><select name="currency"><option value="USD">Dólares ($)</option><option value="BS">Bolívares (Bs)</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>${field('exchange_rate', 'Tasa $ → Bs', rate, 'number', { min: 0.000001, step: '0.000001', required: false, hint: 'Necesaria para pagos en bolívares.' })}</div><div class="info-callout">${icon('money', 17)}<span>Los pagos en bolívares se convierten a dólares usando esta tasa.</span></div>`;
+        const content = `<input type="hidden" name="${entity}_id" value="${escapeHtml(record.id)}"><div class="payment-balance"><span>Pago pendiente</span><strong>${money(Math.max(0, record.balance_usd))}</strong></div><div class="form-grid">${field('amount', 'Monto pagado', '', 'number', { min: 0.000001, step: 'any', placeholder: '0.00' })}<label class="field"><span>Moneda en que pagó</span><select name="currency"><option value="USD">Dólares ($)</option><option value="BS">Bolívares (Bs)</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>${field('exchange_rate', 'Tasa $ → Bs', rate, 'text', { inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, required: false, hint: entity === 'fiado' ? 'Sugerida desde la tasa general; puedes ajustarla para este pago.' : 'Necesaria para pagos en bolívares.' })}</div><div class="info-callout">${icon('money', 17)}<span>Los pagos en bolívares se convierten a dólares usando esta tasa.</span></div>`;
         showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">${type.toUpperCase()}</span><h2>${title}</h2><p>Agrega un abono a esta cuenta.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><form class="modal-form" data-payment-form data-entity="${entity}">${content}<div class="modal-footer"><button type="button" class="button button-quiet" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">Guardar pago ${icon('arrow', 16)}</button></div></form></section></div>`);
     }
 
@@ -910,6 +971,9 @@
             if (value instanceof File) continue;
             result[key] = value;
         }
+        if (form.dataset.entity === 'role') {
+            result.permissions = [...form.querySelectorAll('input[name="permissions"]:checked')].map((input) => input.value);
+        }
         if (form.querySelector('[data-repeat="purchase-items"]')) {
             result.items = [...form.querySelectorAll('.purchase-item-row')].map((row) => ({
                 description: row.querySelector('[name="description"]').value,
@@ -972,17 +1036,19 @@
     async function saveForm(form) {
         const entity = form.matches('[data-entity-form]') ? formObject(form) : null;
         const isBrand = form.dataset.entity === 'brand';
-        const current = isBrand ? state.brandName : form.dataset.entity === 'recipe' ? entity.product_name : form.querySelector('[name="original_id"], [name="id"], [name="original_name"], [name="original_rif"], [name="original_nickname"], [name="original_email"]')?.value;
+        const isExchangeRate = form.dataset.entity === 'exchange_rate';
+        const current = isBrand ? state.brandName : isExchangeRate ? state.exchangeRate : form.dataset.entity === 'recipe' ? entity.product_name : form.querySelector('[name="original_id"], [name="id"], [name="original_name"], [name="original_rif"], [name="original_nickname"], [name="original_email"]')?.value;
         const submit = form.querySelector('[type="submit"]');
         submit.disabled = true;
         submit.classList.add('is-loading');
         try {
             const response = await request(`${API}?action=save&entity=${form.dataset.entity || detectEntity(form)}`, { method: 'POST', body: JSON.stringify(entity) });
             if (isBrand) state.brandName = response.id;
+            if (isExchangeRate) state.exchangeRate = Number(response.id);
             closeModal();
             await loadData();
             render();
-            toast(isBrand ? 'El nombre de la bodega se actualizó correctamente.' : current ? 'Los cambios se guardaron correctamente.' : 'El registro se agregó correctamente.');
+            toast(isBrand ? 'El nombre de la bodega se actualizó correctamente.' : isExchangeRate ? 'La tasa de cambio se actualizó correctamente.' : current ? 'Los cambios se guardaron correctamente.' : 'El registro se agregó correctamente.');
         } catch (error) {
             toast(error.message, 'error');
             submit.disabled = false;
@@ -1012,9 +1078,26 @@
         }
     }
 
+    async function updateRateFromBcv(button) {
+        button.disabled = true;
+        try {
+            const response = await request(`${API}?action=refresh_bcv_rate`, { method: 'POST', body: JSON.stringify({}) });
+            state.exchangeRate = Number(response.exchange_rate);
+            const rateInput = root.querySelector('[data-entity-form][data-entity="exchange_rate"] [name="rate"]');
+            if (rateInput) rateInput.value = String(state.exchangeRate).replace('.', ',');
+            const rateLabel = root.querySelector('.exchange-rate-edit span');
+            if (rateLabel) rateLabel.textContent = number(state.exchangeRate, 2);
+            toast(`Tasa BCV actualizada: 1 $ = ${number(state.exchangeRate, 4)} Bs${response.date ? ` · ${response.date}` : ''}.`);
+        } catch (error) {
+            toast(error.message, 'error');
+        } finally {
+            button.disabled = false;
+        }
+    }
+
     async function deleteRecord(entity, id) {
         const item = itemFor(entity, id);
-        const label = entity === 'purchase' ? `la compra ${item?.id || ''}` : entity === 'fiado' ? `el fiao de ${item?.client_name || ''}` : entity === 'production' ? `la producción de ${item?.product_name || ''}` : entity === 'withdrawal' ? `el retiro de ${item?.product_name || ''}` : entity === 'recipe' ? `la receta de ${item?.product_name || ''}` : entity === 'combo' ? `el combo ${item?.name || ''}` : entity === 'supplier' ? `el proveedor ${item?.name || ''}` : entity === 'client' ? `el cliente ${item?.nickname || ''}` : entity === 'product' ? `el producto ${item?.name || ''}` : 'este usuario';
+        const label = entity === 'purchase' ? `la compra ${item?.id || ''}` : entity === 'fiado' ? `el fiao de ${item?.client_name || ''}` : entity === 'production' ? `la producción de ${item?.product_name || ''}` : entity === 'withdrawal' ? `el retiro de ${item?.product_name || ''}` : entity === 'recipe' ? `la receta de ${item?.product_name || ''}` : entity === 'combo' ? `el combo ${item?.name || ''}` : entity === 'supplier' ? `el proveedor ${item?.name || ''}` : entity === 'client' ? `el cliente ${item?.nickname || ''}` : entity === 'product' ? `el producto ${item?.name || ''}` : entity === 'role' ? `el rol ${item?.name || ''}` : entity === 'user' ? `el usuario ${item?.email || ''}` : 'este registro';
         if (!await askConfirmation('Eliminar registro', `¿Seguro que quieres eliminar ${label}? Esta acción no se puede deshacer.`, { confirmLabel: 'Eliminar', iconName: 'trash' })) return;
         try {
             await request(`${API}?action=delete&entity=${entity}`, { method: 'POST', body: JSON.stringify({ id: item?.id ?? id, item_type: item?.item_type }) });
@@ -1139,6 +1222,8 @@
         if (action === 'new-withdrawal') return editEntity('withdrawal');
         if (action === 'logout') return logout();
         if (action === 'edit-brand-name') return editEntity('brand');
+        if (action === 'edit-exchange-rate') return editEntity('exchange_rate');
+        if (action === 'fetch-bcv-rate') return updateRateFromBcv(button);
         if (action === 'profile') return editEntity('user', state.user?.email);
         if (action === 'reload') return boot();
         if (action === 'close-modal') return closeModal();
