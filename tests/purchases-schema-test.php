@@ -51,11 +51,13 @@ register_shutdown_function(static function (): void {
         if (abs((float)$quantity->fetchColumn() - 1.145) > 0.000001) {
             throw new RuntimeException('La cantidad de compra debe conservar tres decimales.');
         }
-        savePayment($pdo, 'purchase', [
+        savePaymentBatch($pdo, 'purchase', [
             'purchase_id' => $purchaseId,
-            'amount' => '2',
-            'currency' => 'USD',
             'exchange_rate' => '',
+            'payments' => [
+                ['amount' => '1', 'currency' => 'USD'],
+                ['amount' => '1', 'currency' => 'USD'],
+            ],
         ]);
         savePurchase($pdo, [
             'original_id' => $purchaseId,
@@ -63,6 +65,10 @@ register_shutdown_function(static function (): void {
             'supplier_id' => $supplierRif,
             'purchase_date' => '2026-11-27',
             'exchange_rate' => '',
+            'payments' => [
+                ['amount' => '0,50', 'currency' => 'USD'],
+                ['amount' => '0,50', 'currency' => 'USD'],
+            ],
             'items' => [[
                 'description' => 'Artículo de prueba',
                 'sale_price_usd' => '4',
@@ -73,7 +79,9 @@ register_shutdown_function(static function (): void {
             ]],
         ]);
         if ((string)$pdo->query('SELECT purchase_id FROM purchase_items')->fetchColumn() !== 'FACT-101'
-            || (string)$pdo->query('SELECT purchase_id FROM purchase_payments')->fetchColumn() !== 'FACT-101') {
+            || (string)$pdo->query('SELECT purchase_id FROM purchase_payments')->fetchColumn() !== 'FACT-101'
+            || (int)$pdo->query("SELECT COUNT(*) FROM purchase_payments WHERE purchase_id = 'FACT-101'")->fetchColumn() !== 4
+            || abs((float)$pdo->query("SELECT SUM(amount) FROM purchase_payments WHERE purchase_id = 'FACT-101'")->fetchColumn() - 3) > 0.0001) {
             throw new RuntimeException('El guardado debe mantener artículos y pagos vinculados al ID editado.');
         }
 

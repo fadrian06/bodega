@@ -58,6 +58,26 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('El adelanto en bolívares debe convertirse a dólares usando la tasa indicada.');
         }
 
+        $multiPaymentFiadoId = saveFiado($pdo, [
+            'client_id' => 'Cliente adelanto',
+            'fiado_date' => '2026-11-29',
+            'items' => [['product_id' => 'Producto adelanto', 'quantity' => '1', 'unit_price_usd' => '3']],
+            'payments' => [
+                ['amount' => '1', 'currency' => 'USD'],
+                ['amount' => '25', 'currency' => 'BS', 'exchange_rate' => '50'],
+            ],
+        ]);
+        $multiPaymentFiado = array_values(array_filter(
+            dashboardData($pdo)['fiados'],
+            static fn(array $fiado): bool => (int)$fiado['id'] === $multiPaymentFiadoId
+        ))[0] ?? null;
+        $multiPaymentCount = $pdo->prepare('SELECT COUNT(*) FROM fiado_payments WHERE fiado_id = ?');
+        $multiPaymentCount->execute([$multiPaymentFiadoId]);
+        if (!$multiPaymentFiado || abs((float)$multiPaymentFiado['paid_usd'] - 1.5) > 0.0001
+            || abs((float)$multiPaymentFiado['balance_usd'] - 1.5) > 0.0001 || (int)$multiPaymentCount->fetchColumn() !== 2) {
+            throw new RuntimeException('Al anotar un fiao debe poderse registrar más de un adelanto a la vez.');
+        }
+
         $initialFiados = (int)$pdo->query('SELECT COUNT(*) FROM fiados')->fetchColumn();
         $initialPayments = (int)$pdo->query('SELECT COUNT(*) FROM fiado_payments')->fetchColumn();
         try {

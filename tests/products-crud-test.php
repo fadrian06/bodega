@@ -32,6 +32,37 @@ register_shutdown_function(static function (): void {
         if (($categorizedProduct['category'] ?? null) !== 'Abarrotes') {
             throw new RuntimeException('La categoría opcional del producto debe guardarse y aparecer en los datos del listado.');
         }
+        $unitProductName = saveEntity($pdo, 'product', [
+            'name' => 'Producto por kilo',
+            'sale_price_usd' => '4,00',
+            'fiado_price_usd' => '3,50',
+            'unit' => 'kg',
+        ]);
+        $unitProduct = array_values(array_filter(dashboardData($pdo)['products'], static fn(array $item): bool => $item['name'] === $unitProductName))[0] ?? null;
+        if (($unitProduct['stock_unit'] ?? null) !== 'kg') {
+            throw new RuntimeException('La unidad de medida debe guardarse y aparecer en el catálogo.');
+        }
+        saveEntity($pdo, 'product', [
+            'original_name' => $unitProductName,
+            'name' => $unitProductName,
+            'sale_price_usd' => '4,00',
+            'fiado_price_usd' => '3,50',
+            'unit' => 'l',
+        ]);
+        $unitProduct = array_values(array_filter(dashboardData($pdo)['products'], static fn(array $item): bool => $item['name'] === $unitProductName))[0] ?? null;
+        if (($unitProduct['stock_unit'] ?? null) !== 'l') {
+            throw new RuntimeException('La unidad de medida debe poder cambiarse al editar el producto.');
+        }
+        try {
+            saveEntity($pdo, 'product', [
+                'name' => 'Unidad inválida',
+                'sale_price_usd' => '1',
+                'fiado_price_usd' => '1',
+                'unit' => 'box',
+            ]);
+            throw new RuntimeException('No debe aceptarse una unidad de medida no disponible.');
+        } catch (ApiException) {
+        }
         $zeroStockName = saveEntity($pdo, 'product', [
             'name' => 'Arroz',
             'sale_price_usd' => '1,00',
