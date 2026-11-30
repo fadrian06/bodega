@@ -69,7 +69,7 @@ El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye 
 - CRUD de proveedores con nombre y RIF.
 - Compras relacionadas con un proveedor, ID personalizado, fecha, hora, tasa, cliente, productos con subtotal en $ o Bs, precios de venta y de fiado editables y cálculo del costo unitario en $. Un producto escrito que no exista se agrega automáticamente al catálogo.
 - Pagos de compras en $ o Bs con tasa de conversión individual.
-- Productos que puedes agregar y editar desde Productos o al registrar compras; el catálogo no incluye productos preinstalados.
+- Productos que puedes agregar y editar desde Productos o al registrar compras; el catálogo no incluye productos preinstalados. Puedes eliminar un producto que solo tenga existencias iniciales y ningún movimiento o relación; al hacerlo, también se eliminan esas existencias. Los productos usados en compras, producciones, recetas, combos, fiados o retiros no se pueden eliminar.
 - Categorías independientes, sin categorías preinstaladas. Puedes escribir una nueva categoría directamente al agregar o editar un producto.
 - Combos con varios productos, precios de venta y fiado editables y disponibilidad calculada por el componente con menos unidades completas; se pueden usar en compras, fiados y retiros.
 - Producciones genéricas con descripción, fecha, cantidad, insumos consumidos y precios de venta y fiado; la sección Recetas permite crear, editar, reutilizar y eliminar recetas. El costo estimado suma las cantidades consumidas por el costo de compra más alto de cada insumo.
@@ -85,6 +85,18 @@ El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye 
 Las cantidades admiten fracciones. Al registrar una producción se puede crear automáticamente el producto descrito si aún no existe. Las recetas guardadas en la sección Recetas permiten repetir lotes y se pueden gestionar por separado de las producciones. El costo de un lote se calcula con el costo unitario de compra más alto de cada insumo; no modifica automáticamente sus precios. Registrar una compra o producción puede actualizar los precios de venta y de fiado del producto. Cuando cambia el precio de fiado general de un producto o combo, se actualizan los artículos de los fiados que aún tengan pago pendiente, incluso si tenían un precio particular; los fiados pagados conservan su importe. Al editar la composición de un combo, los fiados y retiros anteriores conservan la composición original registrada.
 
 La aplicación crea las tablas que falten con el esquema SQL vigente; no importa datos entre motores. Al conectarse, convierte `products.category` en referencias a `categories` y conserva las categorías existentes; una instalación nueva no incluye categorías preinstaladas. Las antiguas categorías predeterminadas Leche y Quesos se eliminan si están inactivas y ningún producto las usa; si tienen productos asociados, se conservan. En bases anteriores, el consumo histórico de leche (`productions.milk_quantity`) se convierte en filas de `production_inputs` antes de retirar esa columna. También migra `products.price_usd` a `products.fiado_price_usd` y crea `products.sale_price_usd` conservando el precio anterior en ambos campos; renombra `fiado_items.product_price_usd` a `fiado_items.product_fiado_price_usd` sin perder los precios históricos. Las producciones usan `production_inputs`, `production_recipes` y `production_recipe_inputs`; los combos y sus composiciones se guardan en `combos` y `combo_products`, y sus movimientos históricos en tablas de instantáneas relacionadas. Los retiros conservan el usuario asociado (`user_email` con clave foránea a `users.email`); los retiros anteriores quedan con usuario nulo. La primera cuenta existente y los usuarios de instalaciones previas reciben el rol Administrador; los permisos se verifican en el servidor y las listas de datos se filtran según las secciones autorizadas.
+
+## Desarrollo y pruebas
+
+- `api.php` contiene la API, el esquema y las reglas de negocio; `index.php` prepara la aplicación y sus encabezados; la interfaz vive en `assets/js/app.js` y `assets/css/app.css`.
+- Las pruebas de regresión están en `tests/`. Para ejecutarlas todas en PowerShell:
+
+  ```powershell
+  Get-ChildItem tests\*.php | ForEach-Object { php $_.FullName }
+  ```
+
+- Para validar cambios, ejecuta `php -l api.php`, `php -l index.php`, `node --check assets/js/app.js` cuando corresponda y `git diff --check`.
+- Los cambios de esquema deben conservar los datos existentes y funcionar tanto con SQLite como con MySQL; las verificaciones deben cubrir las relaciones y los cálculos de inventario afectados.
 
 ## Requisitos
 

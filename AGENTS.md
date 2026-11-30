@@ -1,9 +1,33 @@
 # Project guidelines
 
+## Application and layout
+
 - This is a Spanish-language PHP application for managing a small bodega. Keep visible copy in clear, natural Spanish and follow the terminology already used by the interface.
-- The application requires PHP 8.4.28 or newer, uses PDO, SQLite locally, and can use MySQL in production. Keep schema creation and any schema updates compatible with both engines.
-- Match the surrounding code style: four-space indentation, strict types in PHP, existing JavaScript patterns, and the current CSS conventions.
-- Validate all input on the server. Use prepared statements for SQL, preserve CSRF checks, and enforce authentication and authorization on API actions; hiding a control in the interface is not a security boundary.
-- Preserve existing data when changing schemas. Keep database relationships and inventory calculations consistent across purchases, production, fiados, combos, and withdrawals.
-- Add or update focused PHP regression tests for behavior and schema changes. Run the relevant tests plus `php -l`, `node --check` for JavaScript changes, and `git diff --check` when applicable.
-- Do not commit or publish changes unless explicitly requested. Do not include local databases, `storage/config.local.php`, or unrelated user files in changes.
+- `api.php` contains the API, database setup, and business rules. `index.php` is the web entry point. The frontend is in `assets/js/app.js` and `assets/css/app.css`; regression tests are in `tests/`.
+- The application requires PHP 8.4.28 or newer, uses PDO, SQLite locally, and can use MySQL in production. Keep schema creation and schema updates compatible with both engines.
+- Match surrounding style: four-space indentation, strict types in PHP, existing JavaScript patterns, and current CSS conventions.
+
+## Security and data integrity
+
+- Validate all input on the server and use prepared SQL statements. Preserve CSRF checks, authentication, and authorization on API actions; hiding a control in the interface is not a security boundary.
+- Preserve existing data when changing schemas. Keep foreign keys, unique keys, and query behavior consistent across SQLite and MySQL.
+- Never include `storage/bodega.sqlite`, its journal files, or `storage/config.local.php` in commits or deployment changes. Do not overwrite or delete unrelated user files or pre-existing working-tree changes.
+
+## Inventory rules
+
+- Product stock is derived from opening stock, purchases, and production outputs, less production inputs, fiados, and withdrawals. Keep all movement types in stock validation and calculations.
+- Combos do not have independent stock: availability is derived from the limiting component quantity. Preserve historical component snapshots for existing fiados and withdrawals.
+- Sale price and fiado price are separate. A product or combo fiado-price change updates only unpaid fiados; paid fiados and their recorded payments remain unchanged.
+- Products with movement or recipe/combo/fiado/withdrawal references cannot be deleted. A product with only opening stock and no other relationship may be deleted; its opening-stock record must be removed too.
+- Enforce role permissions in the API and keep the built-in Administrator role protected.
+
+## Tests and verification
+
+- Add or update focused PHP regression tests for behavior and schema changes. Run relevant tests; the complete suite can be run in PowerShell with `Get-ChildItem tests\*.php | ForEach-Object { php $_.FullName }`.
+- Run `php -l api.php` and `php -l index.php`, `node --check assets/js/app.js` for JavaScript changes, and `git diff --check` when applicable. Do not claim a test passed unless it was run.
+- For visual-only changes, inspect the affected markup/styles and report if no browser check was performed.
+
+## Current handoff
+
+- There are local, uncommitted changes in `api.php`, `assets/js/app.js`, and `tests/products-crud-test.php` for deleting products that have only opening stock, cleaning up that opening-stock row, and reusing the product name for a combo. Preserve these changes while continuing related work.
+- `.sublime/` and `.zed/` are untracked local directories; leave them untouched. Do not commit or publish changes unless explicitly requested.

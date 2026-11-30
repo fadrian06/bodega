@@ -1385,7 +1385,7 @@ function dashboardData(PDO $pdo): array
                COALESCE(pos.quantity, 0) + COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) - COALESCE(wth.quantity, 0) - COALESCE(pin.quantity, 0) - COALESCE(fct.quantity, 0) - COALESCE(cwt.quantity, 0) AS stock,
                'unidades' AS stock_unit,
                COALESCE(pht.highest_unit_cost_usd, 0) AS highest_purchase_cost_usd,
-               CASE WHEN pos.product_name IS NULL AND pt.product_name IS NULL
+               CASE WHEN pt.product_name IS NULL
                           AND prt.product_name IS NULL AND ft.product_name IS NULL AND wth.product_name IS NULL AND pin.product_name IS NULL AND pri.product_name IS NULL
                           AND NOT EXISTS (SELECT 1 FROM combo_products WHERE product_name = p.name)
                           AND NOT EXISTS (SELECT 1 FROM fiado_combo_item_products WHERE product_name = p.name)
@@ -2979,10 +2979,10 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
     } elseif ($entity === 'client') {
         $table = 'clients';
     } elseif ($entity === 'product') {
-        $usage = $pdo->prepare('SELECT 1 FROM product_opening_stocks WHERE product_name = ? UNION ALL SELECT 1 FROM purchase_items WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM production_inputs WHERE product_name = ? UNION ALL SELECT 1 FROM production_recipe_inputs WHERE input_product_name = ? UNION ALL SELECT 1 FROM fiado_items WHERE product_name = ? UNION ALL SELECT 1 FROM stock_withdrawals WHERE product_name = ? UNION ALL SELECT 1 FROM combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_combo_item_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = ? LIMIT 1');
-        $usage->execute([$id, $id, $id, $id, $id, $id, $id, $id, $id, $id]);
+        $usage = $pdo->prepare('SELECT 1 FROM purchase_items WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM production_inputs WHERE product_name = ? UNION ALL SELECT 1 FROM production_recipe_inputs WHERE input_product_name = ? UNION ALL SELECT 1 FROM fiado_items WHERE product_name = ? UNION ALL SELECT 1 FROM stock_withdrawals WHERE product_name = ? UNION ALL SELECT 1 FROM combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_combo_item_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = ? LIMIT 1');
+        $usage->execute([$id, $id, $id, $id, $id, $id, $id, $id, $id]);
         if ($usage->fetchColumn() !== false) {
-            throw new ApiException('No puedes eliminar un producto con existencias iniciales o relacionado con compras, producciones, combos, fiados o retiros.', 409);
+            throw new ApiException('No puedes eliminar un producto relacionado con compras, producciones, recetas, combos, fiados o retiros.', 409);
         }
         $table = 'products';
     } elseif ($entity === 'category') {

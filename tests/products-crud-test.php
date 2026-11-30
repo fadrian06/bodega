@@ -63,8 +63,8 @@ register_shutdown_function(static function (): void {
             dashboardData($pdo)['products'],
             static fn(array $item): bool => $item['name'] === $openingStockOnlyName
         ))[0] ?? null;
-        if (!$openingStockOnly || (int)$openingStockOnly['can_delete'] !== 0) {
-            throw new RuntimeException('El stock inicial debe impedir que se elimine un producto sin movimientos.');
+        if (!$openingStockOnly || (int)$openingStockOnly['can_delete'] !== 1) {
+            throw new RuntimeException('Un producto con solo existencias iniciales debe poder eliminarse.');
         }
         saveEntity($pdo, 'product', [
             'original_name' => $openingStockOnlyName,
@@ -76,10 +76,22 @@ register_shutdown_function(static function (): void {
         if (abs(availableProductStock($pdo, $openingStockOnlyName) - 2.5) > 0.0001) {
             throw new RuntimeException('La cantidad disponible inicial debe poder actualizarse desde el producto.');
         }
-        try {
-            deleteEntity($pdo, 'product', $openingStockOnlyName);
-            throw new RuntimeException('No debe permitirse eliminar un producto con existencias iniciales.');
-        } catch (ApiException) {
+        deleteEntity($pdo, 'product', $openingStockOnlyName);
+        $openingStockLookup = $pdo->prepare('SELECT 1 FROM product_opening_stocks WHERE product_name = ?');
+        $openingStockLookup->execute([$openingStockOnlyName]);
+        if ($openingStockLookup->fetchColumn() !== false) {
+            throw new RuntimeException('Al eliminar el producto también deben eliminarse sus existencias iniciales.');
+        }
+        saveEntity($pdo, 'combo', [
+            'name' => $openingStockOnlyName,
+            'sale_price_usd' => '2,00',
+            'fiado_price_usd' => '1,75',
+            'items' => [['product_name' => $productName, 'quantity' => '1']],
+        ]);
+        $comboLookup = $pdo->prepare('SELECT 1 FROM combos WHERE name = ?');
+        $comboLookup->execute([$openingStockOnlyName]);
+        if ($comboLookup->fetchColumn() === false) {
+            throw new RuntimeException('El nombre del producto eliminado debe poder reutilizarse para crear un combo.');
         }
         try {
             saveEntity($pdo, 'product', [

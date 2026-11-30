@@ -248,7 +248,7 @@
         root.innerHTML = `<main class="auth-layout">
             <section class="auth-aside">
                 <a class="brand brand-light" href="#"><span class="brand-mark">b.</span><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>CONTROL DIARIO, SIN COMPLICACIONES</small></span></a>
-                <div class="auth-pitch"><span class="eyebrow eyebrow-light">TU NEGOCIO, EN ORDEN</span><h1>Más tiempo para<br>lo que <em>sí importa.</em></h1><p>Compras, inventario y cuentas fiadas, en un solo lugar y a tu ritmo.</p><div class="auth-preview"><span class="preview-icon">${icon('spark', 19)}</span><div><strong>Todo bajo control</strong><small>Tus números claros, cada día.</small></div><span class="preview-live"><i></i> ACTIVO</span></div></div>
+                <div class="auth-pitch"><span class="eyebrow eyebrow-light">TU BODEGA, EN ORDEN</span><h1>Más tiempo para<br>lo que <em>sí importa.</em></h1><p>Compras, inventario y cuentas fiadas, en un solo lugar y a tu ritmo.</p><div class="auth-preview"><span class="preview-icon">${icon('spark', 19)}</span><div><strong>Todo bajo control</strong><small>Tus números claros, cada día.</small></div><span class="preview-live"><i></i> ACTIVO</span></div></div>
                 <div class="auth-decoration auth-decoration-one"></div><div class="auth-decoration auth-decoration-two"></div>
                 <p class="auth-footer">HECHO PARA EL DÍA A DÍA DE TU BODEGA <span>✳</span></p>
             </section>
@@ -772,7 +772,7 @@
             : entity === 'combo' ? item ? 'Editar combo' : 'Crear combo' : entity === 'recipe' ? item ? 'Editar receta' : 'Crear receta' : entity === 'role' ? item ? 'Editar rol' : 'Crear rol' : item ? `Editar ${meta[entity === 'category' ? 'categories' : `${entity}s`]?.singular || 'registro'}` : entity === 'product' ? 'Agregar producto' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
         const wide = ['purchase', 'fiado', 'production', 'combo', 'recipe', 'role'].includes(entity);
         const submitLabel = entity === 'brand' ? 'Guardar nombre' : entity === 'exchange_rate' ? 'Guardar tasa' : item ? 'Guardar cambios' : entity === 'product' ? 'Agregar producto' : entity === 'combo' ? 'Crear combo' : entity === 'recipe' ? 'Guardar receta' : entity === 'role' ? 'Crear rol' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : 'Crear registro';
-        const subtitle = entity === 'brand' ? 'Personaliza cómo aparece tu negocio en la aplicación.' : entity === 'exchange_rate' ? 'Define la tasa que se sugerirá para los pagos de fiados.' : item ? 'Actualiza la información cuando lo necesites.' : 'Completa los datos para agregarlo a tu bodega.';
+        const subtitle = entity === 'brand' ? 'Personaliza cómo aparece tu bodega en la aplicación.' : entity === 'exchange_rate' ? 'Define la tasa que se sugerirá para los pagos de fiados.' : item ? 'Actualiza la información cuando lo necesites.' : 'Completa los datos para agregarlo a tu bodega.';
         showModal(formShell(title, subtitle, formContent(entity, item), submitLabel, wide, entity), false);
     }
 
@@ -1098,7 +1098,10 @@
     async function deleteRecord(entity, id) {
         const item = itemFor(entity, id);
         const label = entity === 'purchase' ? `la compra ${item?.id || ''}` : entity === 'fiado' ? `el fiao de ${item?.client_name || ''}` : entity === 'production' ? `la producción de ${item?.product_name || ''}` : entity === 'withdrawal' ? `el retiro de ${item?.product_name || ''}` : entity === 'recipe' ? `la receta de ${item?.product_name || ''}` : entity === 'combo' ? `el combo ${item?.name || ''}` : entity === 'supplier' ? `el proveedor ${item?.name || ''}` : entity === 'client' ? `el cliente ${item?.nickname || ''}` : entity === 'product' ? `el producto ${item?.name || ''}` : entity === 'role' ? `el rol ${item?.name || ''}` : entity === 'user' ? `el usuario ${item?.email || ''}` : 'este registro';
-        if (!await askConfirmation('Eliminar registro', `¿Seguro que quieres eliminar ${label}? Esta acción no se puede deshacer.`, { confirmLabel: 'Eliminar', iconName: 'trash' })) return;
+        const consequence = entity === 'product' && Number(item?.initial_stock) > 0
+            ? ' También se eliminarán las existencias iniciales de ese producto.'
+            : '';
+        if (!await askConfirmation('Eliminar registro', `¿Seguro que quieres eliminar ${label}?${consequence} Esta acción no se puede deshacer.`, { confirmLabel: 'Eliminar', iconName: 'trash' })) return;
         try {
             await request(`${API}?action=delete&entity=${entity}`, { method: 'POST', body: JSON.stringify({ id: item?.id ?? id, item_type: item?.item_type }) });
             await loadData();
