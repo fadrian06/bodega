@@ -15,10 +15,10 @@
 
 ## Inventory rules
 
-- Product stock is derived from opening stock, purchases, and production outputs, less production inputs, fiados, and withdrawals. Keep all movement types in stock validation and calculations.
-- Combos do not have independent stock: availability is derived from the limiting component quantity. Preserve historical component snapshots for existing fiados and withdrawals.
+- Product stock is derived from opening stock, purchases, and production outputs, less sales, production inputs, fiados, and withdrawals. Keep all movement types in stock validation and calculations.
+- Combos do not have independent stock: availability is derived from the limiting component quantity. Preserve historical component snapshots for existing sales, fiados, and withdrawals.
 - Sale price and fiado price are separate. A product or combo fiado-price change updates only unpaid fiados; paid fiados and their recorded payments remain unchanged.
-- Products with movement or recipe/combo/fiado/withdrawal references cannot be deleted. A product with only opening stock and no other relationship may be deleted; its opening-stock record must be removed too.
+- Products with movement or recipe/combo/sale/fiado/withdrawal references cannot be deleted. A product with only opening stock and no other relationship may be deleted; its opening-stock record must be removed too.
 - Enforce role permissions in the API and keep the built-in Administrator role protected.
 
 ## Tests and verification
@@ -29,5 +29,5 @@
 
 ## Current handoff
 
-- There are local, uncommitted changes in `api.php`, `assets/js/app.js`, and `tests/products-crud-test.php` for deleting products that have only opening stock, cleaning up that opening-stock row, and reusing the product name for a combo. Preserve these changes while continuing related work.
+- Cash sales are separate from fiados. `saveSale()` validates and records product/combo stock movements transactionally; combo sales must snapshot their component quantities so later combo edits do not rewrite past stock movements.
 - `.sublime/` and `.zed/` are untracked local directories; leave them untouched. Do not commit or publish changes unless explicitly requested.
