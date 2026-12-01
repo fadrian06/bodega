@@ -36,7 +36,7 @@ register_shutdown_function(static function (): void {
         $columns = testTableColumns($pdo, 'users');
         $supplierColumns = testTableColumns($pdo, 'suppliers');
         if (($columns['email']['type'] ?? '') !== 'TEXT' || (int)($columns['email']['pk'] ?? 0) !== 1
-            || isset($columns['id']) || isset($columns['name']) || isset($columns['google_sub']) || isset($columns['avatar_url']) || isset($columns['password_hash'])
+            || isset($columns['id']) || !isset($columns['name']) || isset($columns['google_sub']) || isset($columns['avatar_url']) || isset($columns['password_hash'])
             || isset($columns['created_at']) || isset($supplierColumns['logo_mime']) || isset($supplierColumns['logo_data'])) {
             throw new RuntimeException('El esquema de autenticación o proveedores no se inicializó correctamente.');
         }
@@ -87,6 +87,11 @@ register_shutdown_function(static function (): void {
         $memberLookup->execute(['miembro@gmail.com']);
         if ($memberLookup->fetchColumn() !== $memberIdentity['email']) {
             throw new RuntimeException('No se conservó el correo como clave primaria de la cuenta.');
+        }
+        $memberNameLookup = $pdo->prepare('SELECT name FROM users WHERE email = ?');
+        $memberNameLookup->execute([$memberIdentity['email']]);
+        if ($memberNameLookup->fetchColumn() !== $memberIdentity['name']) {
+            throw new RuntimeException('El nombre verificado de Google debe conservarse para las sugerencias de clientes de compras.');
         }
         $_SESSION['user_email'] = $memberIdentity['email'];
         $updatedMemberEmail = saveUser($pdo, ['original_email' => $memberIdentity['email'], 'email' => 'miembro-actualizado@gmail.com']);

@@ -192,6 +192,84 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('El producto anterior debe conservarse mientras tenga otra compra asociada.');
         }
 
+        $wholeProduct = saveEntity($pdo, 'product', [
+            'name' => 'Producto solo entero',
+            'sale_price_usd' => '2',
+            'fiado_price_usd' => '1.50',
+            'allow_decimals' => '0',
+        ]);
+        try {
+            savePurchase($pdo, [
+                'id' => 'DECIMAL-PURCHASE-TEST',
+                'supplier_id' => $supplierRif,
+                'purchase_date' => '2026-11-27',
+                'exchange_rate' => '',
+                'items' => [[
+                    'description' => $wholeProduct,
+                    'sale_price_usd' => '2',
+                    'fiado_price_usd' => '1.50',
+                    'quantity' => '1.5',
+                    'subtotal' => '3',
+                    'currency' => 'USD',
+                ]],
+            ]);
+            throw new RuntimeException('No se debe aceptar una cantidad decimal para un producto que no las permite.');
+        } catch (ApiException) {
+        }
+
+        $componentOne = saveEntity($pdo, 'product', ['name' => 'Componente uno', 'sale_price_usd' => '3', 'fiado_price_usd' => '2']);
+        $componentTwo = saveEntity($pdo, 'product', ['name' => 'Componente dos', 'sale_price_usd' => '4', 'fiado_price_usd' => '3']);
+        saveEntity($pdo, 'combo', [
+            'name' => 'Combo de prueba',
+            'sale_price_usd' => '6',
+            'fiado_price_usd' => '5',
+            'items' => [
+                ['product_name' => $componentOne, 'quantity' => '2'],
+                ['product_name' => $componentTwo, 'quantity' => '1'],
+            ],
+        ]);
+        $pdo->prepare("INSERT INTO users(email, name, role_name) VALUES ('buyer@example.com', 'Cliente de prueba', 'Administrador')")->execute();
+        $comboPurchaseId = 'COMBO-PURCHASE-TEST';
+        $comboPurchase = [
+            'id' => $comboPurchaseId,
+            'supplier_id' => $supplierRif,
+            'customer_name' => 'buyer@example.com',
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => 'Combo de prueba',
+                'sale_price_usd' => '6',
+                'fiado_price_usd' => '5',
+                'quantity' => '2',
+                'subtotal' => '10',
+                'currency' => 'USD',
+            ]],
+        ];
+        savePurchase($pdo, $comboPurchase);
+        $comboPurchase['original_id'] = $comboPurchaseId;
+        savePurchase($pdo, $comboPurchase);
+        $savedComboPurchase = array_values(array_filter(
+            dashboardData($pdo)['purchases'],
+            static fn(array $purchase): bool => $purchase['id'] === $comboPurchaseId
+        ))[0] ?? null;
+        if (!$savedComboPurchase || count($savedComboPurchase['items']) !== 1
+            || $savedComboPurchase['items'][0]['description'] !== 'Combo de prueba'
+            || ($savedComboPurchase['items'][0]['item_type'] ?? '') !== 'combo'
+            || $savedComboPurchase['customer_name'] !== 'Cliente de prueba'
+            || abs((float)$savedComboPurchase['items'][0]['quantity'] - 2) > 0.000001
+            || abs(availableProductStock($pdo, $componentOne) - 4) > 0.000001
+            || abs(availableProductStock($pdo, $componentTwo) - 2) > 0.000001) {
+            throw new RuntimeException('Editar una compra debe preservar el combo como artículo y seguir sumando sus componentes a las existencias.');
+        }
+        try {
+            deleteEntity($pdo, 'combo', 'Combo de prueba');
+            throw new RuntimeException('No se debe eliminar un combo vinculado a una compra.');
+        } catch (ApiException $error) {
+            if (!str_contains($error->getMessage(), 'historial')) {
+                throw $error;
+            }
+        }
+
         fwrite(STDOUT, "purchases-schema-test-passed\n");
     } catch (Throwable $error) {
         fwrite(STDERR, $error->getMessage() . "\n");

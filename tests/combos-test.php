@@ -151,9 +151,10 @@ register_shutdown_function(static function (): void {
         deleteEntity($pdo, 'fiado', $fiadoId);
         $assertNear(availableProductStock($pdo, 'Desodorante'), 10, 'Eliminar el fiao devuelve las existencias de sus componentes');
 
+        deleteEntity($pdo, 'purchase', 'COMBO-TEST-PURCHASE');
         deleteEntity($pdo, 'combo', 'Combo limpieza');
         if ((int)$pdo->query("SELECT COUNT(*) FROM combos WHERE name = 'Combo limpieza'")->fetchColumn() !== 0) {
-            throw new RuntimeException('El combo debe poder eliminarse al no quedar fiados ni retiros asociados.');
+            throw new RuntimeException('El combo debe poder eliminarse cuando ya no queda historial asociado.');
         }
 
         fwrite(STDOUT, "combos-test-passed\n");

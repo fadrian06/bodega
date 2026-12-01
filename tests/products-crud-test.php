@@ -37,10 +37,11 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '4,00',
             'fiado_price_usd' => '3,50',
             'unit' => 'kg',
+            'allow_decimals' => '0',
         ]);
         $unitProduct = array_values(array_filter(dashboardData($pdo)['products'], static fn(array $item): bool => $item['name'] === $unitProductName))[0] ?? null;
-        if (($unitProduct['stock_unit'] ?? null) !== 'kg') {
-            throw new RuntimeException('La unidad de medida debe guardarse y aparecer en el catálogo.');
+        if (($unitProduct['stock_unit'] ?? null) !== 'kg' || (int)($unitProduct['allow_decimals'] ?? 1) !== 0) {
+            throw new RuntimeException('La unidad y la preferencia de decimales deben guardarse y aparecer en el catálogo.');
         }
         saveEntity($pdo, 'product', [
             'original_name' => $unitProductName,

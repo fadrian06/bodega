@@ -202,7 +202,76 @@
 
     function normalizePurchaseCostLabel(preview) {
         const amount = preview.querySelector('strong');
-        preview.replaceChildren(document.createTextNode('Costo unitario '), ...(amount ? [amount] : []));
+        preview.replaceChildren(...(amount ? [amount] : []));
+    }
+
+    function configureProductQuantity(input, itemType, productName, allowZero = false) {
+        if (!input) return;
+        const product = (state.data?.products || []).find((item) => String(item.name).toLocaleLowerCase('es') === String(productName || '').toLocaleLowerCase('es'));
+        const wholeUnitsOnly = itemType !== 'combo' && product && Number(product.allow_decimals) === 0;
+        input.step = wholeUnitsOnly ? '1' : 'any';
+        input.min = allowZero ? '0' : wholeUnitsOnly ? '1' : '0.000001';
+    }
+
+    function prepareProductForm(form) {
+        if (!form) return;
+        let toggle = form.querySelector('[name="allow_decimals"]');
+        if (!toggle) {
+            const label = document.createElement('label');
+            label.className = 'checkbox-field product-decimals-toggle';
+            toggle = document.createElement('input');
+            toggle.type = 'checkbox';
+            toggle.name = 'allow_decimals';
+            toggle.checked = Number(itemFor('product', form.querySelector('[name="original_name"]')?.value)?.allow_decimals ?? 1) === 1;
+            const text = document.createElement('span');
+            text.textContent = 'Acepta cantidades decimales';
+            label.append(toggle, text);
+            form.elements.unit?.closest('.field')?.after(label);
+        }
+        const initialStock = form.elements.initial_stock;
+        const updateStockPrecision = () => {
+            if (initialStock) {
+                initialStock.step = toggle.checked ? 'any' : '1';
+                initialStock.min = '0';
+            }
+        };
+        toggle.addEventListener('change', updateStockPrecision);
+        updateStockPrecision();
+    }
+
+    function preparePurchaseForm(form) {
+        if (!form) return;
+        const userNames = new Map((state.data?.users || []).map((user) => [
+            String(user.email || '').toLocaleLowerCase('es'),
+            String(user.name || user.email || '').split('@')[0],
+        ]));
+        form.querySelectorAll('datalist option').forEach((option) => {
+            const name = userNames.get(String(option.value).toLocaleLowerCase('es'));
+            if (name) option.value = name;
+        });
+        const customer = form.querySelector('[name="customer_name"]');
+        const customerName = customer && userNames.get(String(customer.value).toLocaleLowerCase('es'));
+        if (customerName) customer.value = customerName;
+
+        form.querySelectorAll('.purchase-item-row').forEach((row, index) => {
+            const preview = row.querySelector('.unit-cost-preview');
+            if (preview && !preview.closest('.purchase-cost-field')) {
+                const costField = document.createElement('div');
+                costField.className = 'field purchase-cost-field';
+                const label = document.createElement('span');
+                label.textContent = 'Costo unitario ($)';
+                costField.append(label, preview);
+                row.querySelector('[name="subtotal"]')?.closest('.field')?.after(costField);
+            }
+            if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
+            const description = row.querySelector('[name="description"]')?.value || '';
+            const isCombo = (state.data.combos || []).some((combo) => String(combo.name).toLocaleLowerCase('es') === description.toLocaleLowerCase('es'));
+            updateQuantityLabel(row, description, isCombo ? 'combo' : 'product');
+            configureProductQuantity(row.querySelector('[name="quantity"]'), isCombo ? 'combo' : 'product', description);
+        });
+        form.querySelectorAll('.payment-input-purchase').forEach((row, index) => {
+            if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
+        });
     }
 
     function paymentSummaryMarkup() {
@@ -253,11 +322,11 @@
     }
 
     function quantityLabel(productName, itemType = 'product') {
-        if (itemType === 'combo') return 'Cantidad (combos)';
-        if ((state.data?.combos || []).some((combo) => String(combo.name).toLocaleLowerCase('es') === String(productName || '').toLocaleLowerCase('es'))) return 'Cantidad (combos)';
+        if (itemType === 'combo') return 'Combos';
+        if ((state.data?.combos || []).some((combo) => String(combo.name).toLocaleLowerCase('es') === String(productName || '').toLocaleLowerCase('es'))) return 'Combos';
         const product = (state.data?.products || []).find((item) => String(item.name).toLocaleLowerCase('es') === String(productName || '').toLocaleLowerCase('es'));
         const unit = productUnit(product);
-        return `Cantidad (${unit === 'unidades' ? 'unidades' : unit})`;
+        return unit === 'kg' ? 'Kilos' : unit === 'L' ? 'Litros' : 'Unidades';
     }
 
     function quantityUnitLabel(quantity, productName, itemType = 'product') {
@@ -309,7 +378,10 @@
         const currencySelect = `<label class="field"><span>Moneda</span><select name="payment_currency"><option value="USD">$</option><option value="BS">Bs</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>`;
         const amount = field('payment_amount', 'Monto pagado', '', 'text', { placeholder: '0', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, required });
         const exchangeRate = entity === 'purchase' ? '' : field('payment_exchange_rate', 'Tasa $ → Bs', rate, 'text', { placeholder: 'Ej. 36,50', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, required: false });
-        return `<div class="repeat-row payment-input-row payment-input-${entity}">${amount}${currencySelect}${exchangeRate}<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar pago">${icon('trash', 16)}</button></div>`;
+        const removeControl = entity === 'purchase'
+            ? '<span class="remove-row-placeholder" aria-hidden="true"></span>'
+            : `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar pago">${icon('trash', 16)}</button>`;
+        return `<div class="repeat-row payment-input-row payment-input-${entity}">${amount}${currencySelect}${exchangeRate}${removeControl}</div>`;
     }
 
     function localDateInputValue() {
@@ -966,6 +1038,7 @@
             ? 'combos'
             : productUnit((state.data.products || []).find((product) => product.name === selected.name));
         label.textContent = `Cantidad retirada (${unit})`;
+        configureProductQuantity(form.elements.quantity, selected.item_type, selected.name);
     }
 
     function purchaseForm(item) {
@@ -975,7 +1048,7 @@
         const time = item ? item.purchase_time || '' : new Date().toTimeString().slice(0, 5);
         const exchangeRate = Number(item?.exchange_rate || 0);
         const vatBs = item && exchangeRate > 0 ? Number(item.vat_usd || 0) * exchangeRate : '';
-        const userSuggestions = state.data.users.map((user) => `<option value="${escapeHtml(user.email)}"></option>`).join('');
+        const userSuggestions = state.data.users.map((user) => `<option value="${escapeHtml(user.name || String(user.email).split('@')[0])}"></option>`).join('');
         const productSuggestions = [...state.data.products, ...(state.data.combos || [])].map((product) => `<option value="${escapeHtml(product.name)}"></option>`).join('');
         const paymentSection = `<div class="section-divider"><span>Registrar pagos</span><small>Opcional</small></div><div class="repeat-rows" data-repeat="purchase-payments">${paymentInputRow('purchase')}</div>${batchAddControl('add-purchase-payment', 'pagos')}<div class="info-callout">${icon('money', 17)}<span>El total estimado ya incluye el I.V.A. Los pagos en bolívares usan la tasa de compra.</span></div>`;
         return `<input type="hidden" name="original_id" value="${escapeHtml(item?.id || '')}"><div class="form-grid form-grid-three">${field('id', 'ID de compra', item?.id || '', 'text', { placeholder: 'Ej. CMP-0001', required: false, hint: 'Déjalo vacío al registrar para generar un ID automáticamente.' })}${selectField('supplier_id', 'Proveedor asociado', supplierOptions, item?.supplier_id)}${field('customer_name', 'Nombre del cliente', item?.customer_name || '', 'text', { placeholder: 'Quién realizó la compra', list: 'purchase-customer-suggestions', required: false })}${field('purchase_date', 'Fecha', date, 'date')}${field('purchase_time', 'Hora', time, 'time', { required: false })}${field('exchange_rate', 'Tasa $ → Bs', item?.exchange_rate || '', 'number', { min: 0.000001, step: '0.000001', placeholder: 'Ej. 36.50', required: false, hint: 'Necesaria si registras subtotales o pagos en bolívares.' })}</div><datalist id="purchase-customer-suggestions">${userSuggestions}</datalist><datalist id="purchase-product-suggestions">${productSuggestions}</datalist><div class="purchase-items-section"><div class="section-divider"><span>Productos comprados</span><small>El precio de venta se sugiere desde el costo unitario</small></div><div class="repeat-rows" data-repeat="purchase-items">${items.map((row, index) => purchaseItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-purchase-item', 'productos')}</div>${field('vat_bs', 'I.V.A. (Bs)', vatBs, 'number', { min: 0, step: 'any', placeholder: '0,00', required: false, hint: 'Se desglosa del total estimado usando la tasa de compra.' })}<div class="form-total purchase-form-total" data-purchase-total><div data-total-net-group><span>Total neto</span><strong><span data-total-net-usd>$0.00</span> · <span data-total-net-bs>Bs 0,00</span></strong></div><div data-total-vat-group><span>I.V.A.</span><strong><span data-total-vat-usd>$0.00</span> · <span data-total-vat-bs>Bs 0,00</span></strong></div><div><span>Total de compra</span><strong><span data-total-usd>$0.00</span> · <span data-total-bs>Bs 0,00</span></strong></div></div>${paymentSection}`;
@@ -1147,6 +1220,8 @@
         document.body.classList.add('modal-open');
         if (focusFirst) window.setTimeout(() => overlay.querySelector('input:not([type="hidden"]), select, button')?.focus(), 40);
         if (content.includes('data-entity-form')) updateComputedFields(overlay, false);
+        prepareProductForm(overlay.querySelector('[data-entity-form][data-entity="product"]'));
+        preparePurchaseForm(overlay.querySelector('[data-entity-form][data-entity="purchase"], [data-payment-form][data-entity="purchase"]'));
         const paymentForm = overlay.querySelector('[data-payment-form]');
         if (paymentForm) {
             const entity = paymentForm.dataset.entity;
@@ -1282,6 +1357,11 @@
     function updateComputedFields(container = document, suggestPrices = true) {
         normalizeDecimalInputs(container);
         const purchaseForm = container.querySelector('[data-entity-form]');
+        const productForm = container.querySelector('[data-entity-form][data-entity="product"]');
+        if (productForm?.elements.initial_stock && productForm.elements.allow_decimals) {
+            productForm.elements.initial_stock.step = productForm.elements.allow_decimals.checked ? 'any' : '1';
+            productForm.elements.initial_stock.min = '0';
+        }
         if (purchaseForm?.querySelector('[data-repeat="purchase-items"]')) {
             const rate = Number(purchaseForm.elements.exchange_rate?.value || 0);
             let totalUsd = 0;
@@ -1293,6 +1373,10 @@
                 const subtotalInput = row.querySelector('[name="subtotal"]');
                 const subtotal = Number(subtotalInput?.value || 0);
                 const currency = row.querySelector('[name="currency"]')?.value || 'USD';
+                const description = row.querySelector('[name="description"]')?.value || '';
+                const isCombo = (state.data.combos || []).some((combo) => String(combo.name).toLocaleLowerCase('es') === description.toLocaleLowerCase('es'));
+                updateQuantityLabel(row, description, isCombo ? 'combo' : 'product');
+                configureProductQuantity(row.querySelector('[name="quantity"]'), isCombo ? 'combo' : 'product', description);
                 const subtotalUsd = currency === 'BS' ? (rate > 0 ? subtotal / rate : 0) : subtotal;
                 const unitCost = quantity > 0 ? subtotalUsd / quantity : 0;
                 if (subtotalInput?.value !== '') {
@@ -1342,6 +1426,9 @@
         if (purchaseForm?.querySelector('[data-repeat="fiado-items"]')) {
             let total = 0;
             purchaseForm.querySelectorAll('.fiado-item-row').forEach((row) => {
+                const selected = parseInventoryValue(row.querySelector('[name="inventory_item"]')?.value || '');
+                configureProductQuantity(row.querySelector('[name="quantity"]'), selected.item_type, selected.name);
+                updateQuantityLabel(row, selected.name, selected.item_type);
                 total += decimalNumber(row.querySelector('[name="quantity"]')?.value) * decimalNumber(row.querySelector('[name="unit_price_usd"]')?.value);
             });
             const output = purchaseForm.querySelector('[data-fiado-total] strong');
@@ -1351,6 +1438,9 @@
         if (purchaseForm?.querySelector('[data-repeat="sale-items"]')) {
             let total = 0;
             purchaseForm.querySelectorAll('.sale-item-row').forEach((row) => {
+                const selected = parseInventoryValue(row.querySelector('[name="inventory_item"]')?.value || '');
+                configureProductQuantity(row.querySelector('[name="quantity"]'), selected.item_type, selected.name);
+                updateQuantityLabel(row, selected.name, selected.item_type);
                 total += decimalNumber(row.querySelector('[name="quantity"]')?.value) * decimalNumber(row.querySelector('[name="unit_price_usd"]')?.value);
             });
             const output = purchaseForm.querySelector('[data-sale-total-value]');
@@ -1361,7 +1451,9 @@
             let saleTotal = 0;
             let fiadoTotal = 0;
             comboForm.querySelectorAll('.combo-item-row').forEach((row) => {
-                const product = state.data.products.find((item) => String(item.name).toLocaleLowerCase('es') === String(row.querySelector('[name="product_name"]')?.value || '').toLocaleLowerCase('es'));
+                const productName = row.querySelector('[name="product_name"]')?.value || '';
+                const product = state.data.products.find((item) => String(item.name).toLocaleLowerCase('es') === productName.toLocaleLowerCase('es'));
+                configureProductQuantity(row.querySelector('[name="quantity"]'), 'product', productName);
                 const quantity = decimalNumber(row.querySelector('[name="quantity"]')?.value);
                 saleTotal += quantity * Number(product?.sale_price_usd || 0);
                 fiadoTotal += quantity * Number(product?.fiado_price_usd || 0);
@@ -1377,9 +1469,12 @@
             let totalUsd = 0;
             let hasInput = false;
             let missingCost = false;
+            const productionName = productionForm.elements.production_description?.value || '';
+            configureProductQuantity(productionForm.elements.quantity, 'product', productionName);
             productionForm.querySelectorAll('.production-input-row').forEach((row) => {
                 const productName = row.querySelector('[name="input_product_name"]')?.value || '';
                 const inputQuantity = decimalNumber(row.querySelector('[name="input_quantity"]')?.value);
+                configureProductQuantity(row.querySelector('[name="input_quantity"]'), 'product', productName);
                 if (!productName || inputQuantity <= 0) return;
                 hasInput = true;
                 const product = state.data.products.find((item) => String(item.name).toLocaleLowerCase('es') === productName.toLocaleLowerCase('es'));
@@ -1413,6 +1508,7 @@
         if (form.dataset.entity === 'role') {
             result.permissions = [...form.querySelectorAll('input[name="permissions"]:checked')].map((input) => input.value);
         }
+        if (form.dataset.entity === 'product') result.allow_decimals = form.querySelector('[name="allow_decimals"]')?.checked ? '1' : '0';
         const paymentRows = [...form.querySelectorAll('.payment-input-row')];
         if (paymentRows.length) {
             result.payments = paymentRows
@@ -1708,6 +1804,7 @@
             const rows = button.closest('.modal-card').querySelector('[data-repeat="purchase-items"]');
             const currency = rows.querySelector('.purchase-item-row:last-child [name="currency"]')?.value || 'USD';
             rows.insertAdjacentHTML('beforeend', Array.from({ length: batchCount(button) }, () => purchaseItemRow({ currency })).join(''));
+            preparePurchaseForm(rows.closest('form'));
             return updateComputedFields(button.closest('.modal-card'));
         }
         if (action === 'add-sale-item') {
@@ -1739,6 +1836,7 @@
             const rate = entity === 'purchase' ? '' : state.exchangeRate ? String(state.exchangeRate).replace('.', ',') : '';
             const required = entity === 'sale' && !form.elements.id?.value;
             rows.insertAdjacentHTML('beforeend', Array.from({ length: batchCount(button) }, () => paymentInputRow(entity, rate, required)).join(''));
+            if (entity === 'purchase') preparePurchaseForm(form);
             return updateComputedFields(button.closest('.modal-card'));
         }
         if (action === 'remove-row') {
