@@ -738,13 +738,19 @@ function filterDashboardData(array $data, array $permissions): array
     }
     if (!isset($visible['dashboard'])) {
         unset($data['dashboard']);
-    } elseif (!isset($visible['sales']) && isset($data['dashboard'])) {
-        $data['dashboard']['sales_total_usd'] = 0;
-        $data['dashboard']['sales_count'] = 0;
+    } elseif (isset($data['dashboard'])) {
+        $movementPermissions = [
+            'purchase' => 'purchases', 'sale' => 'sales', 'fiado' => 'fiados',
+            'production' => 'productions', 'withdrawal' => 'withdrawals',
+        ];
         $data['dashboard']['latest'] = array_values(array_filter(
             $data['dashboard']['latest'],
-            static fn(array $item): bool => $item['type'] !== 'sale'
+            static fn(array $item): bool => in_array($movementPermissions[$item['type']] ?? '', $permissions, true)
         ));
+        if (!isset($visible['sales'])) {
+            $data['dashboard']['sales_total_usd'] = 0;
+            $data['dashboard']['sales_count'] = 0;
+        }
     }
     return $data;
 }
@@ -1496,6 +1502,7 @@ function dashboardOverview(array $data): array
     $fiados = $data['fiados'];
     $products = $data['products'];
     $productions = $data['productions'];
+    $withdrawals = $data['withdrawals'];
     $latest = [];
     foreach ($purchases as $item) {
         $latest[] = [
@@ -1524,9 +1531,16 @@ function dashboardOverview(array $data): array
             'total_cost_usd' => $item['total_cost_usd'],
         ];
     }
+    foreach ($withdrawals as $item) {
+        $latest[] = [
+            'type' => 'withdrawal', 'id' => $item['id'], 'product_name' => $item['product_name'],
+            'item_type' => $item['item_type'], 'quantity' => $item['quantity'], 'reason' => $item['reason'],
+            'withdrawal_date' => $item['withdrawal_date'],
+        ];
+    }
     usort($latest, static function (array $a, array $b): int {
-        $dateA = (string)($a['purchase_date'] ?? $a['sale_date'] ?? $a['fiado_date'] ?? $a['production_date'] ?? '');
-        $dateB = (string)($b['purchase_date'] ?? $b['sale_date'] ?? $b['fiado_date'] ?? $b['production_date'] ?? '');
+        $dateA = (string)($a['purchase_date'] ?? $a['sale_date'] ?? $a['fiado_date'] ?? $a['production_date'] ?? $a['withdrawal_date'] ?? '');
+        $dateB = (string)($b['purchase_date'] ?? $b['sale_date'] ?? $b['fiado_date'] ?? $b['production_date'] ?? $b['withdrawal_date'] ?? '');
         return $dateB <=> $dateA ?: ((int)$b['id'] <=> (int)$a['id']);
     });
 
@@ -2689,7 +2703,7 @@ function saveFiado(PDO $pdo, array $data): int
     $date = validDate($data, 'fiado_date');
     $items = $data['items'] ?? [];
     if (!is_array($items) || count($items) < 1 || count($items) > 100) {
-        throw new ApiException('Agrega al menos un producto al fiao.');
+        throw new ApiException('Agrega al menos un producto al fiado.');
     }
     $payments = $data['payments'] ?? [];
     if (!is_array($payments)) {
@@ -2706,7 +2720,7 @@ function saveFiado(PDO $pdo, array $data): int
         }
         $productName = trim((string)($item['product_id'] ?? ''));
         if ($productName === '') {
-            throw new ApiException('Selecciona un producto o combo para el fiao.');
+            throw new ApiException('Selecciona un producto o combo para el fiado.');
         }
         $unitPrice = optionalNumberValue(
             ['unit_price_usd' => decimalInput($item['unit_price_usd'] ?? null)],
@@ -2736,7 +2750,7 @@ function saveFiado(PDO $pdo, array $data): int
                 $exists = $pdo->prepare('SELECT id FROM fiados WHERE id = ?');
                 $exists->execute([$id]);
                 if (!$exists->fetch()) {
-                    throw new ApiException('El fiao ya no existe.', 404);
+                    throw new ApiException('El fiado ya no existe.', 404);
                 }
             }
             $pdo->prepare('DELETE FROM fiado_items WHERE fiado_id = ?')->execute([$id]);
