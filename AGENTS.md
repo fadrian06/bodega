@@ -23,8 +23,9 @@
 
 ## Tests and verification
 
-- Add or update focused PHP regression tests for behavior and schema changes. Run relevant tests; the complete suite can be run in PowerShell with `Get-ChildItem tests\*.php | ForEach-Object { php $_.FullName }`.
+- Add or update focused PHP regression tests for behavior and schema changes. Run relevant tests; the complete suite can be run in PowerShell with `Get-ChildItem tests\*-test.php | ForEach-Object { php $_.FullName; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }`.
 - Run `php -l api.php` and `php -l index.php`, `node --check assets/js/app.js` for JavaScript changes, and `git diff --check` when applicable. Do not claim a test passed unless it was run.
+- The `.githooks/pre-commit` hook runs PHP/JavaScript syntax checks, all `tests/*-test.php` tests, and `git diff --cached --check`; any failure aborts the commit. Enable it per clone with `git config core.hooksPath .githooks`.
 - For visual-only changes, inspect the affected markup/styles and report if no browser check was performed.
 
 ## Current handoff

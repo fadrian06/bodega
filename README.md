@@ -91,13 +91,14 @@ La aplicación crea las tablas que falten con el esquema SQL vigente; no importa
 ## Desarrollo y pruebas
 
 - `api.php` contiene la API, el esquema y las reglas de negocio; `index.php` prepara la aplicación y sus encabezados; la interfaz vive en `assets/js/app.js` y `assets/css/app.css`.
+- Para activar la verificación automática antes de cada commit, ejecuta una vez `git config core.hooksPath .githooks` desde la carpeta del proyecto. El hook ejecuta la sintaxis de PHP y JavaScript, todas las pruebas `tests/*-test.php` y `git diff --cached --check`; si algo falla, Git cancela el commit. Después de clonar el repositorio hay que activar el hook de nuevo, ya que Git no comparte esta configuración local.
 - Las pruebas de regresión están en `tests/`. Para ejecutarlas todas en PowerShell:
 
   ```powershell
-  Get-ChildItem tests\*.php | ForEach-Object { php $_.FullName }
+  Get-ChildItem tests\*-test.php | ForEach-Object { php $_.FullName; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }
   ```
 
-- Para validar cambios, ejecuta `php -l api.php`, `php -l index.php`, `node --check assets/js/app.js` cuando corresponda y `git diff --check`.
+- Sin el hook, valida cambios ejecutando `php -l api.php`, `php -l index.php`, `node --check assets/js/app.js` cuando corresponda y `git diff --check`.
 - Los cambios de esquema deben conservar los datos existentes y funcionar tanto con SQLite como con MySQL; las verificaciones deben cubrir las relaciones y los cálculos de inventario afectados.
 
 ## Requisitos

@@ -1,0 +1,20 @@
+#!/bin/sh
+set -eu
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+run_check() {
+    printf '\n==> %s\n' "$*"
+    "$@"
+}
+
+run_check php -l api.php
+run_check php -l index.php
+run_check node --check assets/js/app.js
+
+for test_file in tests/*-test.php; do
+    run_check php "$test_file"
+done
+
+run_check git diff --cached --check
