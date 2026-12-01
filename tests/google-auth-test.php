@@ -36,10 +36,28 @@ register_shutdown_function(static function (): void {
         $columns = testTableColumns($pdo, 'users');
         $supplierColumns = testTableColumns($pdo, 'suppliers');
         if (($columns['email']['type'] ?? '') !== 'TEXT' || (int)($columns['email']['pk'] ?? 0) !== 1
-            || isset($columns['id']) || !isset($columns['name']) || isset($columns['google_sub']) || isset($columns['avatar_url']) || isset($columns['password_hash'])
-            || isset($columns['created_at']) || isset($supplierColumns['logo_mime']) || isset($supplierColumns['logo_data'])) {
+            || isset($columns['id']) || isset($columns['name']) || isset($columns['google_sub']) || isset($columns['avatar_url']) || isset($columns['password_hash'])
+            || isset($columns['created_at']) || !isset($columns['is_active']) || isset($supplierColumns['logo_mime']) || isset($supplierColumns['logo_data'])) {
             throw new RuntimeException('El esquema de autenticación o proveedores no se inicializó correctamente.');
         }
+        $legacyUsers = new PDO('sqlite::memory:');
+        $legacyUsers->exec('CREATE TABLE users (email TEXT PRIMARY KEY NOT NULL)');
+        ensureUserActiveColumn($legacyUsers);
+        ensureUserActiveColumn($legacyUsers);
+        $legacyUsers->exec("INSERT INTO users(email) VALUES ('anterior@gmail.com')");
+        if ((int)$legacyUsers->query("SELECT is_active FROM users WHERE email = 'anterior@gmail.com'")->fetchColumn() !== 1) {
+            throw new RuntimeException('La migración debe mantener activas las cuentas existentes.');
+        }
+        $pdo->exec("ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT ''");
+        $pdo->prepare("INSERT INTO users(email, name, role_name) VALUES ('legacy@gmail.com', 'Nombre antiguo', 'Administrador')")->execute();
+        removeUserNameColumn($pdo);
+        removeUserNameColumn($pdo);
+        $legacyAccount = $pdo->query("SELECT email, role_name FROM users WHERE email = 'legacy@gmail.com'")->fetch();
+        if (isset(testTableColumns($pdo, 'users')['name']) || ($legacyAccount['email'] ?? '') !== 'legacy@gmail.com'
+            || ($legacyAccount['role_name'] ?? '') !== 'Administrador') {
+            throw new RuntimeException('La migración debe eliminar la columna de nombre de las cuentas existentes.');
+        }
+        $pdo->exec("DELETE FROM users WHERE email = 'legacy@gmail.com'");
 
         $claims = [
             'aud' => 'test-client-id',
@@ -63,8 +81,8 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('El perfil público debe conservar el nombre y avatar verificados de Google.');
         }
         $dashboardUsers = dashboardData($pdo)['users'];
-        if (!isset($dashboardUsers[0]['email']) || array_key_exists('created_at', $dashboardUsers[0])) {
-            throw new RuntimeException('La consulta de usuarios no debe incluir created_at.');
+        if (!isset($dashboardUsers[0]['email']) || array_key_exists('name', $dashboardUsers[0]) || array_key_exists('created_at', $dashboardUsers[0])) {
+            throw new RuntimeException('La consulta de usuarios no debe incluir nombres ni created_at.');
         }
         $untrustedAvatar = validateGoogleClaims([...$claims, 'picture' => 'https://googleusercontent.com.example.org/avatar.png'], 'test-client-id', 'session-nonce');
         if ($untrustedAvatar['avatar_url'] !== null) {
@@ -75,6 +93,9 @@ register_shutdown_function(static function (): void {
         if ($memberId !== 'miembro@gmail.com') {
             throw new RuntimeException('El acceso pendiente debe identificarse por correo.');
         }
+        if ((int)publicUser($pdo, $memberId)['is_active'] !== 1) {
+            throw new RuntimeException('Las cuentas nuevas deben estar activas por defecto.');
+        }
         $memberIdentity = validateGoogleClaims([
             ...$claims,
             'email' => 'miembro@gmail.com',
@@ -83,15 +104,60 @@ register_shutdown_function(static function (): void {
         if (resolveGoogleUser($pdo, $memberIdentity) !== $memberIdentity['email']) {
             throw new RuntimeException('No se autorizó el acceso con el correo registrado.');
         }
+        $_SESSION['user_email'] = $adminId;
+        setUserActive($pdo, $memberId, false);
+        if ((int)publicUser($pdo, $memberId)['is_active'] !== 0) {
+            throw new RuntimeException('No se guardó el estado inactivo de la cuenta.');
+        }
+        try {
+            resolveGoogleUser($pdo, $memberIdentity);
+            throw new RuntimeException('Se permitió iniciar sesión a una cuenta inactiva.');
+        } catch (ApiException $error) {
+            if ($error->status !== 403) {
+                throw $error;
+            }
+        }
+        $_SESSION['user_email'] = $memberId;
+        try {
+            requireActiveUser($pdo);
+            throw new RuntimeException('Se permitió continuar una sesión de una cuenta inactiva.');
+        } catch (ApiException $error) {
+            if ($error->status !== 403) {
+                throw $error;
+            }
+        }
+        saveRole($pdo, ['name' => 'Gestor de usuarios', 'permissions' => ['users']]);
+        saveUser($pdo, ['email' => 'gestor@gmail.com', 'role_name' => 'Gestor de usuarios']);
+        $_SESSION['user_email'] = 'gestor@gmail.com';
+        try {
+            setUserActive($pdo, $adminId, false);
+            throw new RuntimeException('Se permitió desactivar al único administrador activo.');
+        } catch (ApiException $error) {
+            if ($error->status !== 409) {
+                throw $error;
+            }
+        }
+        $_SESSION['user_email'] = $adminId;
+        try {
+            setUserActive($pdo, $adminId, false);
+            throw new RuntimeException('Se permitió desactivar la propia cuenta.');
+        } catch (ApiException $error) {
+            if ($error->status !== 409) {
+                throw $error;
+            }
+        }
+        setUserActive($pdo, $memberId, true);
+        if (resolveGoogleUser($pdo, $memberIdentity) !== $memberIdentity['email']) {
+            throw new RuntimeException('No se pudo restaurar el acceso de una cuenta reactivada.');
+        }
         $memberLookup = $pdo->prepare('SELECT email FROM users WHERE email = ?');
         $memberLookup->execute(['miembro@gmail.com']);
         if ($memberLookup->fetchColumn() !== $memberIdentity['email']) {
             throw new RuntimeException('No se conservó el correo como clave primaria de la cuenta.');
         }
-        $memberNameLookup = $pdo->prepare('SELECT name FROM users WHERE email = ?');
-        $memberNameLookup->execute([$memberIdentity['email']]);
-        if ($memberNameLookup->fetchColumn() !== $memberIdentity['name']) {
-            throw new RuntimeException('El nombre verificado de Google debe conservarse para las sugerencias de clientes de compras.');
+        $publicMember = publicUser($pdo, $memberIdentity['email'], $memberIdentity);
+        if (($publicMember['name'] ?? '') !== $memberIdentity['name']) {
+            throw new RuntimeException('El perfil público debe usar el nombre verificado recibido de Google.');
         }
         $_SESSION['user_email'] = $memberIdentity['email'];
         $updatedMemberEmail = saveUser($pdo, ['original_email' => $memberIdentity['email'], 'email' => 'miembro-actualizado@gmail.com']);

@@ -241,10 +241,9 @@
 
     function preparePurchaseForm(form) {
         if (!form) return;
-        const userNames = new Map((state.data?.users || []).map((user) => [
-            String(user.email || '').toLocaleLowerCase('es'),
-            String(user.name || user.email || '').split('@')[0],
-        ]));
+        const currentEmail = String(state.user?.email || '').toLocaleLowerCase('es');
+        const currentName = String(state.user?.name || '').trim();
+        const userNames = currentEmail && currentName ? new Map([[currentEmail, currentName]]) : new Map();
         form.querySelectorAll('datalist option').forEach((option) => {
             const name = userNames.get(String(option.value).toLocaleLowerCase('es'));
             if (name) option.value = name;
@@ -272,6 +271,14 @@
         form.querySelectorAll('.payment-input-purchase').forEach((row, index) => {
             if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
         });
+    }
+
+    function purchaseCustomerName(value) {
+        const customer = String(value || '');
+        const currentEmail = String(state.user?.email || '').toLocaleLowerCase('es');
+        return customer && currentEmail && customer.toLocaleLowerCase('es') === currentEmail && state.user?.name
+            ? state.user.name
+            : customer;
     }
 
     function paymentSummaryMarkup() {
@@ -667,7 +674,7 @@
         const query = normalizeSearchText(state.query.trim());
         const filtered = query ? items.filter((item) => normalizeSearchText(JSON.stringify(item)).includes(query)) : items;
         const label = config.singular[0].toUpperCase() + config.singular.slice(1);
-        const createLabel = view === 'products' ? 'Agregar producto' : view === 'combos' ? 'Registrar combo' : view === 'recipes' ? 'Registrar receta' : view === 'categories' ? 'Agregar categoría' : view === 'purchases' ? 'Registrar compra' : view === 'sales' ? 'Registrar venta' : view === 'fiados' ? 'Anotar fiao' : view === 'withdrawals' ? 'Registrar retiro' : view === 'productions' ? 'Registrar producción' : view === 'suppliers' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : view === 'roles' ? 'Registrar rol' : `Nuevo ${config.singular}`;
+        const createLabel = view === 'users' ? 'Registrar usuario' : view === 'products' ? 'Agregar producto' : view === 'combos' ? 'Registrar combo' : view === 'recipes' ? 'Registrar receta' : view === 'categories' ? 'Agregar categoría' : view === 'purchases' ? 'Registrar compra' : view === 'sales' ? 'Registrar venta' : view === 'fiados' ? 'Anotar fiao' : view === 'withdrawals' ? 'Registrar retiro' : view === 'productions' ? 'Registrar producción' : view === 'suppliers' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : view === 'roles' ? 'Registrar rol' : `Nuevo ${config.singular}`;
         const createButton = `<button class="button button-primary" data-action="create" data-entity="${config.entity}">${icon('plus', 18)}<span>${createLabel}</span></button>${view === 'products' ? `<button class="button button-outline" data-action="create" data-entity="combo">${icon('plus', 18)}<span>Registrar combo</span></button>` : ''}`;
         const emptyAction = query ? '' : `<button class="button button-primary button-small" data-action="create" data-entity="${config.entity}">${icon('plus', 16)} ${createLabel}</button>`;
         return `<section class="collection-heading"><div><div class="heading-kicker"><span>${icon(config.icon, 15)}</span> ADMINISTRACIÓN</div><h1>${config.title}</h1><p>${config.description}</p></div><div class="heading-actions">${createButton}</div></section>
@@ -768,10 +775,12 @@
     }
 
     function userTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>USUARIO</th><th>CORREO</th><th>ROL ASIGNADO</th><th>ACCESO</th><th></th></tr></thead><tbody>${items.map((item) => {
+        return `<div class="table-scroll"><table><thead><tr><th>NOMBRE</th><th>CORREO</th><th>ROL</th><th>ACCESO</th><th></th></tr></thead><tbody>${items.map((item) => {
             const isCurrentUser = String(item.email).toLowerCase() === String(state.user?.email || '').toLowerCase();
+            const isActive = Number(item.is_active) === 1;
             const profile = isCurrentUser ? state.user : { email: item.email, name: String(item.email).split('@')[0] };
-            return `<tr><td><div class="entity-cell">${avatarMarkup(profile, 'table-avatar avatar-tone-0')}<span class="entity-primary"><strong>${escapeHtml(profile.name || item.email)}</strong><small>${isCurrentUser ? 'Tu cuenta de Google' : 'Miembro del equipo'}</small></span></div></td><td><span class="email-cell">${escapeHtml(item.email)}</span></td><td><span class="count-chip">${escapeHtml(item.role_name || 'Sin rol')}</span></td><td><span class="status-pill status-active"><i></i>Activo</span></td><td>${rowActions('user', item.email)}</td></tr>`;
+            const accessStatus = `<${isCurrentUser ? 'span' : 'button'} class="status-pill ${isActive ? 'status-active' : 'status-inactive'}" ${isCurrentUser ? '' : `type="button" data-action="toggle-user" data-id="${escapeHtml(item.email)}" aria-label="${isActive ? 'Desactivar' : 'Activar'} cuenta ${escapeHtml(item.email)}" title="${isActive ? 'Desactivar acceso' : 'Activar acceso'}"` }><i></i>${isActive ? 'Activo' : 'Inactivo'}</${isCurrentUser ? 'span' : 'button'}>`;
+            return `<tr><td><div class="entity-cell">${avatarMarkup(profile, 'table-avatar avatar-tone-0')}<span class="entity-primary"><strong>${escapeHtml(profile.name || item.email)}</strong><small>${isCurrentUser ? 'Tu cuenta de Google' : 'Miembro del equipo'}</small></span></div></td><td><span class="email-cell">${escapeHtml(item.email)}</span></td><td><span class="count-chip">${escapeHtml(item.role_name || 'Sin rol')}</span></td><td>${accessStatus}</td><td>${rowActions('user', item.email)}</td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -787,7 +796,7 @@
     }
 
     function purchaseTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>COMPRA</th><th>PROVEEDOR / CLIENTE</th><th>FECHA</th><th>TOTAL</th><th>ESTADO</th><th></th></tr></thead><tbody>${items.map((item) => `<tr><td><button class="code-button" data-action="details" data-entity="purchase" data-id="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button><small class="under-cell">${countText(item.items.length, 'producto', 'productos')}</small></td><td><span class="entity-primary"><strong>${escapeHtml(item.supplier_name)}</strong><small>${escapeHtml(item.customer_name || '—')}</small></span></td><td><span class="date-cell">${dateLabel(item.purchase_date)}</span><small class="under-cell">${escapeHtml(item.purchase_time || '—')}</small></td><td><strong class="price-cell">${money(item.total_usd)}</strong></td><td>${balanceBadge(item.balance_usd, item.paid_usd)}</td><td>${rowActions('purchase', item.id, true)}</td></tr>`).join('')}</tbody></table></div>`;
+        return `<div class="table-scroll"><table><thead><tr><th>COMPRA</th><th>PROVEEDOR / CLIENTE</th><th>FECHA</th><th>TOTAL</th><th>ESTADO</th><th></th></tr></thead><tbody>${items.map((item) => `<tr><td><button class="code-button" data-action="details" data-entity="purchase" data-id="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button><small class="under-cell">${countText(item.items.length, 'producto', 'productos')}</small></td><td><span class="entity-primary"><strong>${escapeHtml(item.supplier_name)}</strong><small>${escapeHtml(purchaseCustomerName(item.customer_name) || '—')}</small></span></td><td><span class="date-cell">${dateLabel(item.purchase_date)}</span><small class="under-cell">${escapeHtml(item.purchase_time || '—')}</small></td><td><strong class="price-cell">${money(item.total_usd)}</strong></td><td>${balanceBadge(item.balance_usd, item.paid_usd)}</td><td>${rowActions('purchase', item.id, true)}</td></tr>`).join('')}</tbody></table></div>`;
     }
 
     function saleTable(items) {
@@ -973,8 +982,8 @@
         const isSelf = String(item?.email || '').toLowerCase() === String(state.user?.email || '').toLowerCase();
         const roles = (state.data.roles || []).map((role) => ({ id: role.name, label: role.name }));
         const roleField = isSelf
-            ? `<div class="role-current"><span>Rol asignado</span><strong>${escapeHtml(item?.role_name || state.user?.role_name || '—')}</strong></div>`
-            : selectField('role_name', 'Rol asignado', roles, item?.role_name || '', 'Seleccionar rol');
+            ? `<div class="role-current"><span>Rol</span><strong>${escapeHtml(item?.role_name || state.user?.role_name || '—')}</strong></div>`
+            : selectField('role_name', 'Rol', roles, item?.role_name || '', 'Seleccionar rol');
         return `<input type="hidden" name="original_email" value="${escapeHtml(item?.email || '')}"><div class="form-grid">${field('email', 'Correo', item?.email || '', 'email', { placeholder: 'tunombre@gmail.com', pattern: '.+@gmail\\.com' })}${roleField}</div><div class="info-callout">${icon('shield', 17)}<span>Este usuario ingresará con Google usando la misma dirección Gmail.${isSelf ? ' Tu rol no se puede cambiar desde el perfil propio.' : ''}</span></div>`;
     }
 
@@ -1048,7 +1057,7 @@
         const time = item ? item.purchase_time || '' : new Date().toTimeString().slice(0, 5);
         const exchangeRate = Number(item?.exchange_rate || 0);
         const vatBs = item && exchangeRate > 0 ? Number(item.vat_usd || 0) * exchangeRate : '';
-        const userSuggestions = state.data.users.map((user) => `<option value="${escapeHtml(user.name || String(user.email).split('@')[0])}"></option>`).join('');
+        const userSuggestions = state.data.users.map((user) => `<option value="${escapeHtml(user.email)}"></option>`).join('');
         const productSuggestions = [...state.data.products, ...(state.data.combos || [])].map((product) => `<option value="${escapeHtml(product.name)}"></option>`).join('');
         const paymentSection = `<div class="section-divider"><span>Registrar pagos</span><small>Opcional</small></div><div class="repeat-rows" data-repeat="purchase-payments">${paymentInputRow('purchase')}</div>${batchAddControl('add-purchase-payment', 'pagos')}<div class="info-callout">${icon('money', 17)}<span>El total estimado ya incluye el I.V.A. Los pagos en bolívares usan la tasa de compra.</span></div>`;
         return `<input type="hidden" name="original_id" value="${escapeHtml(item?.id || '')}"><div class="form-grid form-grid-three">${field('id', 'ID de compra', item?.id || '', 'text', { placeholder: 'Ej. CMP-0001', required: false, hint: 'Déjalo vacío al registrar para generar un ID automáticamente.' })}${selectField('supplier_id', 'Proveedor asociado', supplierOptions, item?.supplier_id)}${field('customer_name', 'Nombre del cliente', item?.customer_name || '', 'text', { placeholder: 'Quién realizó la compra', list: 'purchase-customer-suggestions', required: false })}${field('purchase_date', 'Fecha', date, 'date')}${field('purchase_time', 'Hora', time, 'time', { required: false })}${field('exchange_rate', 'Tasa $ → Bs', item?.exchange_rate || '', 'number', { min: 0.000001, step: '0.000001', placeholder: 'Ej. 36.50', required: false, hint: 'Necesaria si registras subtotales o pagos en bolívares.' })}</div><datalist id="purchase-customer-suggestions">${userSuggestions}</datalist><datalist id="purchase-product-suggestions">${productSuggestions}</datalist><div class="purchase-items-section"><div class="section-divider"><span>Productos comprados</span><small>El precio de venta se sugiere desde el costo unitario</small></div><div class="repeat-rows" data-repeat="purchase-items">${items.map((row, index) => purchaseItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-purchase-item', 'productos')}</div>${field('vat_bs', 'I.V.A. (Bs)', vatBs, 'number', { min: 0, step: 'any', placeholder: '0,00', required: false, hint: 'Se desglosa del total estimado usando la tasa de compra.' })}<div class="form-total purchase-form-total" data-purchase-total><div data-total-net-group><span>Total neto</span><strong><span data-total-net-usd>$0.00</span> · <span data-total-net-bs>Bs 0,00</span></strong></div><div data-total-vat-group><span>I.V.A.</span><strong><span data-total-vat-usd>$0.00</span> · <span data-total-vat-bs>Bs 0,00</span></strong></div><div><span>Total de compra</span><strong><span data-total-usd>$0.00</span> · <span data-total-bs>Bs 0,00</span></strong></div></div>${paymentSection}`;
@@ -1149,10 +1158,10 @@
         const title = entity === 'brand'
             ? 'Cambiar nombre de la bodega'
             : entity === 'exchange_rate' ? 'Actualizar tasa de cambio'
-            : entity === 'combo' ? item ? 'Editar combo' : 'Registrar combo' : entity === 'recipe' ? item ? 'Editar receta' : 'Registrar receta' : entity === 'role' ? item ? 'Editar rol' : 'Registrar rol' : entity === 'sale' && !item ? 'Registrar venta' : item ? `Editar ${meta[entity === 'category' ? 'categories' : `${entity}s`]?.singular || 'registro'}` : entity === 'product' ? 'Agregar producto' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
+            : entity === 'combo' ? item ? 'Editar combo' : 'Registrar combo' : entity === 'recipe' ? item ? 'Editar receta' : 'Registrar receta' : entity === 'role' ? item ? 'Editar rol' : 'Registrar rol' : entity === 'sale' && !item ? 'Registrar venta' : item ? `Editar ${meta[entity === 'category' ? 'categories' : `${entity}s`]?.singular || 'registro'}` : entity === 'product' ? 'Agregar producto' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : entity === 'user' ? 'Registrar usuario' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
         const wide = ['purchase', 'sale', 'fiado', 'production', 'combo', 'recipe', 'role'].includes(entity);
-        const submitLabel = entity === 'brand' ? 'Guardar nombre' : entity === 'exchange_rate' ? 'Guardar tasa' : item ? 'Guardar cambios' : entity === 'product' ? 'Agregar producto' : entity === 'combo' ? 'Registrar combo' : entity === 'recipe' ? 'Registrar receta' : entity === 'role' ? 'Registrar rol' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'sale' ? 'Registrar venta' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : 'Crear registro';
-        const subtitle = entity === 'brand' ? 'Personaliza cómo aparece tu bodega en la aplicación.' : entity === 'exchange_rate' ? 'Define la tasa que se sugerirá para los pagos de fiados.' : item ? 'Actualiza la información cuando lo necesites.' : 'Completa los datos para agregarlo a tu bodega.';
+        const submitLabel = entity === 'brand' ? 'Guardar nombre' : entity === 'exchange_rate' ? 'Guardar tasa' : item ? 'Guardar cambios' : entity === 'product' ? 'Agregar producto' : entity === 'combo' ? 'Registrar combo' : entity === 'recipe' ? 'Registrar receta' : entity === 'role' ? 'Registrar rol' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'sale' ? 'Registrar venta' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : entity === 'user' ? 'Registrar usuario' : 'Crear registro';
+        const subtitle = entity === 'brand' ? 'Personaliza cómo aparece tu bodega en la aplicación.' : entity === 'exchange_rate' ? 'Define la tasa que se sugerirá para los pagos de fiados.' : item ? 'Actualiza la información cuando lo necesites.' : entity === 'user' ? 'Completa los datos para registrarlo en tu bodega.' : 'Completa los datos para agregarlo a tu bodega.';
         showModal(formShell(title, subtitle, formContent(entity, item), submitLabel, wide, entity), false);
         if (entity === 'purchase' || entity === 'fiado') {
             const form = root.querySelector(`[data-entity-form][data-entity="${entity}"]`);
@@ -1198,7 +1207,7 @@
         const paid = item.paid_usd;
         const balance = Math.max(0, item.balance_usd);
         const payments = item.payments.length ? `<div class="detail-section"><div class="section-divider"><span>Pagos recibidos</span>${!isSale && balance > 0.005 ? `<button class="text-link text-link-small" data-action="new-payment" data-entity="${entity}" data-id="${safeItemId}">${icon('plus', 14)} Registrar pago</button>` : ''}</div><div class="payments-list">${item.payments.map((payment) => `<div class="payment-row"><span class="payment-dot">${icon('check', 14)}</span><span class="payment-copy"><strong>${money(payment.amount, payment.currency)}</strong><small>${dateLabel(String(payment.paid_at).slice(0, 10))}${payment.currency === 'BS' ? ` · tasa ${number(payment.exchange_rate, 4)}` : ''}</small></span><span class="payment-usd">${money(payment.amount_usd)}</span>${isSale ? '' : `<button class="row-action row-action-delete" data-action="delete-payment" data-entity="${entity}" data-id="${escapeHtml(payment.id)}" aria-label="Eliminar pago">${icon('trash', 15)}</button>`}</div>`).join('')}</div></div>` : `<div class="detail-section"><div class="section-divider"><span>Pagos recibidos</span></div><div class="no-payments"><span>${icon('money', 18)}</span><span>No hay pagos registrados todavía.</span>${!isSale && balance > 0.005 ? `<button class="text-link text-link-small" data-action="new-payment" data-entity="${entity}" data-id="${safeItemId}">${icon('plus', 14)} Registrar pago</button>` : ''}</div></div>`;
-        const metadata = isPurchase ? `<div><span>Proveedor</span><strong>${escapeHtml(item.supplier_name)}</strong></div><div><span>Cliente</span><strong>${escapeHtml(item.customer_name || '—')}</strong></div><div><span>Fecha y hora</span><strong>${dateLabel(date)} · ${escapeHtml(item.purchase_time || '—')}</strong></div><div><span>Tasa de compra</span><strong>${Number(item.exchange_rate) > 0 ? `1 $ = ${number(item.exchange_rate, 4)} Bs` : '—'}</strong></div>` : isSale ? `<div><span>Cliente</span><strong>${escapeHtml(item.client_name || 'Cliente histórico')}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>` : `<div><span>Cliente</span><strong>${escapeHtml(item.client_name)}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>`;
+        const metadata = isPurchase ? `<div><span>Proveedor</span><strong>${escapeHtml(item.supplier_name)}</strong></div><div><span>Cliente</span><strong>${escapeHtml(purchaseCustomerName(item.customer_name) || '—')}</strong></div><div><span>Fecha y hora</span><strong>${dateLabel(date)} · ${escapeHtml(item.purchase_time || '—')}</strong></div><div><span>Tasa de compra</span><strong>${Number(item.exchange_rate) > 0 ? `1 $ = ${number(item.exchange_rate, 4)} Bs` : '—'}</strong></div>` : isSale ? `<div><span>Cliente</span><strong>${escapeHtml(item.client_name || 'Cliente histórico')}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>` : `<div><span>Cliente</span><strong>${escapeHtml(item.client_name)}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>`;
         const hasVat = isPurchase && Number(item.vat_usd) > 0;
         const purchaseBreakdown = hasVat ? `<div><span>Total neto</span><strong>${item.net_usd === null ? '—' : money(item.net_usd)} · ${item.net_bs === null ? '—' : money(item.net_bs, 'BS')}</strong></div><div><span>I.V.A.</span><strong>${money(item.vat_usd)} · ${item.vat_bs === null ? '—' : money(item.vat_bs, 'BS')}</strong></div>` : '';
         const summary = isPurchase
@@ -1768,6 +1777,24 @@
                 await loadData();
                 render();
                 toast('El estado de la categoría se actualizó.');
+            } catch (error) {
+                toast(error.message, 'error');
+            }
+            return;
+        }
+        if (action === 'toggle-user') {
+            const user = state.data.users.find((item) => String(item.email).toLowerCase() === String(id).toLowerCase());
+            if (!user) return;
+            const isActive = Number(user.is_active) === 1;
+            if (isActive && !await askConfirmation('Desactivar acceso', `La cuenta ${user.email} no podrá volver a iniciar sesión y sus sesiones abiertas dejarán de tener acceso.`, { confirmLabel: 'Desactivar', iconName: 'shield' })) return;
+            try {
+                await request(`${API}?action=user_status`, {
+                    method: 'POST',
+                    body: JSON.stringify({ email: user.email, is_active: isActive ? 0 : 1 }),
+                });
+                await loadData();
+                render();
+                toast(`La cuenta quedó ${isActive ? 'inactiva' : 'activa'}.`);
             } catch (error) {
                 toast(error.message, 'error');
             }

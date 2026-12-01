@@ -80,7 +80,7 @@ El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye 
 - Fiados asociados a clientes, con productos o combos, cantidades, adelantos y pagos en $ o Bs. Puedes crear un cliente escribiendo su apodo en el fiao; cada artículo usa el precio de fiado actual como valor inicial, pero permite indicar otro para ese fiao.
 - Las existencias suman stock inicial, compras y productos elaborados; restan ventas, insumos consumidos, fiados y retiros. Los combos no tienen stock independiente: sus componentes se descuentan y cada disponibilidad se recalcula automáticamente; las ventas conservan una instantánea de los componentes para que editar el combo no altere movimientos pasados.
 - La tabla de Productos muestra el costo unitario de compra más alto. Cada producción estima su costo usando los insumos del lote y el mayor costo de compra de cada producto.
-- CRUD de clientes por apodo y usuarios registrados por Gmail; todos ingresan exclusivamente mediante Google. Los usuarios pueden tener distintos roles.
+- CRUD de clientes por apodo y usuarios registrados por Gmail; todos ingresan exclusivamente mediante Google. Los usuarios pueden tener distintos roles y un administrador puede activar o desactivar su acceso.
 - CRUD de roles con permisos por sección. El rol Administrador se crea automáticamente con todos los permisos, y no se puede editar ni eliminar; los roles asignados a usuarios tampoco se pueden eliminar.
 - Búsqueda en los listados.
 
@@ -106,4 +106,4 @@ La aplicación crea las tablas que falten con el esquema SQL vigente; no importa
 - Extensiones `pdo_sqlite` para desarrollo local y `pdo_mysql` para producción MySQL, además de `mbstring`, `fileinfo` y sesiones de PHP.
 - Apache con permiso de escritura en `storage` y `AllowOverride` habilitado para respetar la regla de acceso de `.htaccess`.
 
-La API verifica en el servidor las credenciales de Google y exige que el correo Gmail esté verificado y coincida con el `GOOGLE_CLIENT_ID` configurado. Las cuentas existentes se vinculan automáticamente al iniciar con el mismo Gmail; los usuarios agregados después deben ser dados de alta primero por un administrador. La sesión usa cookie `HttpOnly` y token CSRF en las operaciones de escritura. Para producción, habilita HTTPS y conserva copias de seguridad periódicas de la base MySQL configurada.
+La API verifica en el servidor las credenciales de Google y exige que el correo Gmail esté verificado y coincida con el `GOOGLE_CLIENT_ID` configurado. Las cuentas existentes se vinculan automáticamente al iniciar con el mismo Gmail; los usuarios agregados después deben ser dados de alta primero por un administrador. El nombre y el avatar se toman del perfil verificado de Google y se mantienen en la sesión, sin guardarse en la tabla `users`. La sesión usa cookie `HttpOnly` y token CSRF en las operaciones de escritura. Para producción, habilita HTTPS y conserva copias de seguridad periódicas de la base MySQL configurada.

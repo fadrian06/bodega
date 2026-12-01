@@ -228,7 +228,7 @@ register_shutdown_function(static function (): void {
                 ['product_name' => $componentTwo, 'quantity' => '1'],
             ],
         ]);
-        $pdo->prepare("INSERT INTO users(email, name, role_name) VALUES ('buyer@example.com', 'Cliente de prueba', 'Administrador')")->execute();
+        $pdo->prepare("INSERT INTO users(email, role_name) VALUES ('buyer@example.com', 'Administrador')")->execute();
         $comboPurchaseId = 'COMBO-PURCHASE-TEST';
         $comboPurchase = [
             'id' => $comboPurchaseId,
@@ -255,7 +255,7 @@ register_shutdown_function(static function (): void {
         if (!$savedComboPurchase || count($savedComboPurchase['items']) !== 1
             || $savedComboPurchase['items'][0]['description'] !== 'Combo de prueba'
             || ($savedComboPurchase['items'][0]['item_type'] ?? '') !== 'combo'
-            || $savedComboPurchase['customer_name'] !== 'Cliente de prueba'
+            || $savedComboPurchase['customer_name'] !== 'buyer@example.com'
             || abs((float)$savedComboPurchase['items'][0]['quantity'] - 2) > 0.000001
             || abs(availableProductStock($pdo, $componentOne) - 4) > 0.000001
             || abs(availableProductStock($pdo, $componentTwo) - 2) > 0.000001) {

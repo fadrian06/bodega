@@ -126,19 +126,35 @@ function ensureProductCategoryColumn(PDO $pdo): void
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name)');
 }
 
-function ensureUserNameColumn(PDO $pdo): void
+function removeUserNameColumn(PDO $pdo): void
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
         $columns = array_column($pdo->query('SHOW COLUMNS FROM users')->fetchAll(), 'Field');
-        if (!in_array('name', $columns, true)) {
-            $pdo->exec("ALTER TABLE users ADD COLUMN name VARCHAR(180) NOT NULL DEFAULT '' AFTER email");
+        if (in_array('name', $columns, true)) {
+            $pdo->exec('ALTER TABLE users DROP COLUMN name');
         }
         return;
     }
 
     $columns = array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
-    if (!in_array('name', $columns, true)) {
-        $pdo->exec("ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT ''");
+    if (in_array('name', $columns, true)) {
+        $pdo->exec('ALTER TABLE users DROP COLUMN name');
+    }
+}
+
+function ensureUserActiveColumn(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $columns = array_column($pdo->query('SHOW COLUMNS FROM users')->fetchAll(), 'Field');
+        if (!in_array('is_active', $columns, true)) {
+            $pdo->exec('ALTER TABLE users ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1');
+        }
+        return;
+    }
+
+    $columns = array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
+    if (!in_array('is_active', $columns, true)) {
+        $pdo->exec('ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1');
     }
 }
 
@@ -877,7 +893,8 @@ function initializeSqliteSchema(PDO $pdo): void
         );
         CREATE TABLE IF NOT EXISTS users (
             email TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-            role_name TEXT NULL REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT
+            role_name TEXT NULL REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+            is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1))
         );
         CREATE TABLE IF NOT EXISTS app_settings (
             setting_key TEXT PRIMARY KEY NOT NULL,
@@ -985,7 +1002,8 @@ function initializeSqliteSchema(PDO $pdo): void
     $pdo->exec("INSERT OR IGNORE INTO app_settings(setting_key, setting_value) VALUES ('brand_name', 'la bodeguita')");
     ensureProductPricingColumns($pdo);
     ensureProductCategoryColumn($pdo);
-    ensureUserNameColumn($pdo);
+    removeUserNameColumn($pdo);
+    ensureUserActiveColumn($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensurePurchaseComboSchema($pdo);
@@ -1023,6 +1041,7 @@ function initializeMysqlSchema(PDO $pdo): void
             CREATE TABLE IF NOT EXISTS users (
                 email VARCHAR(180) NOT NULL,
                 role_name VARCHAR(80) NULL,
+                is_active TINYINT(1) NOT NULL DEFAULT 1,
                 PRIMARY KEY (email),
                 KEY idx_users_role_name (role_name),
                 CONSTRAINT fk_users_role FOREIGN KEY (role_name) REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT
@@ -1217,7 +1236,8 @@ function initializeMysqlSchema(PDO $pdo): void
     $pdo->exec("INSERT IGNORE INTO app_settings(setting_key, setting_value) VALUES ('brand_name', 'la bodeguita')");
     ensureProductPricingColumns($pdo);
     ensureProductCategoryColumn($pdo);
-    ensureUserNameColumn($pdo);
+    removeUserNameColumn($pdo);
+    ensureUserActiveColumn($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensurePurchaseComboSchema($pdo);
@@ -1446,29 +1466,25 @@ function verifyGoogleCredential(string $credential, string $expectedNonce): arra
 
 function resolveGoogleUser(PDO $pdo, array $identity): string
 {
-    $name = trim((string)($identity['name'] ?? ''));
     $pdo->beginTransaction();
     try {
-        $byEmail = $pdo->prepare('SELECT email FROM users WHERE email = ?');
+        $byEmail = $pdo->prepare('SELECT email, is_active FROM users WHERE email = ?');
         $byEmail->execute([$identity['email']]);
-        $email = $byEmail->fetchColumn();
-        if ($email !== false) {
-            if ($name !== '') {
-                $pdo->prepare('UPDATE users SET name = ? WHERE email = ?')->execute([$name, $email]);
+        $user = $byEmail->fetch();
+        if ($user !== false) {
+            if ((int)$user['is_active'] !== 1) {
+                throw new ApiException('Esta cuenta está inactiva. Pide a un administrador que la active.', 403);
             }
             $pdo->commit();
-            return (string)$email;
+            return (string)$user['email'];
         }
 
         if ((int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn() !== 0) {
             throw new ApiException('Esta cuenta de Google no tiene acceso a la bodega. Pide al administrador que la agregue.', 403);
         }
 
-        if ($name === '') {
-            $name = explode('@', (string)$identity['email'])[0];
-        }
-        $insert = $pdo->prepare("INSERT INTO users(email, name, role_name) VALUES (?, ?, 'Administrador')");
-        $insert->execute([$identity['email'], $name]);
+        $insert = $pdo->prepare("INSERT INTO users(email, role_name) VALUES (?, 'Administrador')");
+        $insert->execute([$identity['email']]);
         $pdo->commit();
         return (string)$identity['email'];
     } catch (Throwable $error) {
@@ -1571,6 +1587,16 @@ function requireAuth(): void
     }
 }
 
+function requireActiveUser(PDO $pdo): void
+{
+    requireAuth();
+    $stmt = $pdo->prepare('SELECT is_active FROM users WHERE email = ?');
+    $stmt->execute([(string)$_SESSION['user_email']]);
+    if ((int)$stmt->fetchColumn() !== 1) {
+        throw new ApiException('Tu cuenta está inactiva o ya no tiene acceso a la bodega.', 403);
+    }
+}
+
 function verifyCsrf(): void
 {
     $token = $_SERVER['HTTP_X_CSRF_TOKEN'] ?? '';
@@ -1586,19 +1612,20 @@ function makeCsrf(): string
 
 function publicUser(PDO $pdo, string $email, array $profile = []): ?array
 {
-    $stmt = $pdo->prepare('SELECT email, name, role_name FROM users WHERE email = ?');
+    $stmt = $pdo->prepare('SELECT email, role_name, is_active FROM users WHERE email = ?');
     $stmt->execute([$email]);
     $user = $stmt->fetch();
     if (!$user) {
         return null;
     }
     $userEmail = (string)$user['email'];
-    $name = trim((string)($profile['name'] ?? '')) ?: trim((string)($user['name'] ?? ''));
+    $name = trim((string)($profile['name'] ?? ''));
     return [
         'email' => $userEmail,
         'name' => $name !== '' ? $name : (strstr($userEmail, '@', true) ?: $userEmail),
         'avatar_url' => is_string($profile['avatar_url'] ?? null) ? $profile['avatar_url'] : null,
         'role_name' => (string)$user['role_name'],
+        'is_active' => (int)$user['is_active'],
         'permissions' => getRolePermissions($pdo, (string)$user['role_name']),
     ];
 }
@@ -1776,7 +1803,11 @@ function dashboardData(PDO $pdo): array
         $combo['fiado_price_usd'] = (float)$combo['fiado_price_usd'];
     }
     unset($combo);
-    $users = $pdo->query('SELECT email, name, role_name FROM users ORDER BY email')->fetchAll();
+    $users = $pdo->query('SELECT email, role_name, is_active FROM users ORDER BY email')->fetchAll();
+    foreach ($users as &$user) {
+        $user['is_active'] = (int)$user['is_active'];
+    }
+    unset($user);
     $roles = $pdo->query(<<<'SQL'
         SELECT r.name AS id, r.name, r.is_system, COUNT(u.email) AS user_count
         FROM roles r
@@ -1793,12 +1824,9 @@ function dashboardData(PDO $pdo): array
 
     $purchases = $pdo->query(<<<'SQL'
         SELECT p.id, p.supplier_rif AS supplier_id, s.name AS supplier_name, p.date AS purchase_date,
-               p.time AS purchase_time, p.exchange_rate,
-               CASE WHEN u.name IS NOT NULL AND u.name <> '' THEN u.name ELSE p.customer_name END AS customer_name,
-               p.vat_usd
+               p.time AS purchase_time, p.exchange_rate, p.customer_name, p.vat_usd
         FROM purchases p
         JOIN suppliers s ON s.rif = p.supplier_rif
-        LEFT JOIN users u ON u.email = p.customer_name
         ORDER BY p.date DESC, p.time DESC, p.id DESC
         SQL)->fetchAll();
     $purchaseIndex = [];
@@ -2538,13 +2566,16 @@ function saveUser(PDO $pdo, array $data): string
         throw new ApiException('Ingresa una dirección válida de Gmail.');
     }
     $currentRole = null;
+    $currentActive = 1;
     if ($originalEmail !== '') {
-        $current = $pdo->prepare('SELECT role_name FROM users WHERE email = ?');
+        $current = $pdo->prepare('SELECT role_name, is_active FROM users WHERE email = ?');
         $current->execute([$originalEmail]);
-        $currentRole = $current->fetchColumn();
-        if ($currentRole === false) {
+        $currentUser = $current->fetch();
+        if ($currentUser === false) {
             throw new ApiException('El usuario ya no existe.', 404);
         }
+        $currentRole = $currentUser['role_name'];
+        $currentActive = (int)$currentUser['is_active'];
     }
     $roleName = trim((string)($data['role_name'] ?? ($currentRole ?: 'Administrador')));
     $role = $pdo->prepare('SELECT name FROM roles WHERE name = ?');
@@ -2553,9 +2584,9 @@ function saveUser(PDO $pdo, array $data): string
     if ($roleName === false) {
         throw new ApiException('Selecciona un rol válido.');
     }
-    if ($currentRole === 'Administrador' && $roleName !== 'Administrador'
-        && (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role_name = 'Administrador'")->fetchColumn() <= 1) {
-        throw new ApiException('Asigna primero otro usuario al rol Administrador antes de cambiar este acceso.', 409);
+    if ($currentRole === 'Administrador' && $roleName !== 'Administrador' && $currentActive === 1
+        && (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role_name = 'Administrador' AND is_active = 1")->fetchColumn() <= 1) {
+        throw new ApiException('Asigna primero otro usuario al rol Administrador activo antes de cambiar este acceso.', 409);
     }
 
     if ($originalEmail !== '') {
@@ -2569,6 +2600,30 @@ function saveUser(PDO $pdo, array $data): string
     $stmt = $pdo->prepare('INSERT INTO users(email, role_name) VALUES (?, ?)');
     $stmt->execute([$email, $roleName]);
     return $email;
+}
+
+function setUserActive(PDO $pdo, string $email, bool $isActive): void
+{
+    $email = strtolower(trim($email));
+    if ($email === '') {
+        throw new ApiException('Selecciona una cuenta válida.');
+    }
+    if (!$isActive && hash_equals(strtolower((string)($_SESSION['user_email'] ?? '')), $email)) {
+        throw new ApiException('No puedes desactivar la cuenta con la que tienes la sesión abierta.', 409);
+    }
+
+    $stmt = $pdo->prepare('SELECT role_name, is_active FROM users WHERE email = ?');
+    $stmt->execute([$email]);
+    $user = $stmt->fetch();
+    if (!$user) {
+        throw new ApiException('El usuario ya no existe.', 404);
+    }
+    if (!$isActive && $user['role_name'] === 'Administrador' && (int)$user['is_active'] === 1
+        && (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role_name = 'Administrador' AND is_active = 1")->fetchColumn() <= 1) {
+        throw new ApiException('Debe quedar al menos un usuario con el rol Administrador activo.', 409);
+    }
+
+    $pdo->prepare('UPDATE users SET is_active = ? WHERE email = ?')->execute([$isActive ? 1 : 0, $email]);
 }
 
 function saveRole(PDO $pdo, array $data): string
@@ -3593,11 +3648,15 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
         if (hash_equals(strtolower((string)($_SESSION['user_email'] ?? '')), $email)) {
             throw new ApiException('No puedes eliminar el usuario con el que tienes la sesión abierta.');
         }
-        $role = $pdo->prepare('SELECT role_name FROM users WHERE email = ?');
-        $role->execute([$email]);
-        if ($role->fetchColumn() === 'Administrador'
-            && (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role_name = 'Administrador'")->fetchColumn() <= 1) {
-            throw new ApiException('Debe quedar al menos un usuario con el rol Administrador.', 409);
+        $user = $pdo->prepare('SELECT role_name, is_active FROM users WHERE email = ?');
+        $user->execute([$email]);
+        $account = $user->fetch();
+        if (!$account) {
+            throw new ApiException('El registro ya no existe.', 404);
+        }
+        $activeAdministrators = (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role_name = 'Administrador' AND is_active = 1")->fetchColumn();
+        if ($account['role_name'] === 'Administrador' && $activeAdministrators <= (int)$account['is_active']) {
+            throw new ApiException('Debe quedar al menos un usuario con el rol Administrador activo.', 409);
         }
         $stmt = $pdo->prepare('DELETE FROM users WHERE email = ?');
         $stmt->execute([$email]);
@@ -3781,8 +3840,9 @@ try {
     if ($action === 'status' && $method === 'GET') {
         $userCount = (int)$pdo->query('SELECT COUNT(*) FROM users')->fetchColumn();
         $user = !empty($_SESSION['user_email']) ? publicUser($pdo, (string)$_SESSION['user_email'], $_SESSION['google_profile'] ?? []) : null;
-        if (!$user) {
-            unset($_SESSION['user_id'], $_SESSION['user_email'], $_SESSION['google_profile']);
+        if (!$user || (int)$user['is_active'] !== 1) {
+            unset($_SESSION['user_id'], $_SESSION['user_email'], $_SESSION['google_profile'], $_SESSION['csrf']);
+            $user = null;
         }
         $googleNonce = !$user && googleClientId() !== ''
             ? ($_SESSION['google_nonce'] ??= bin2hex(random_bytes(32)))
@@ -3824,7 +3884,7 @@ try {
         respond(['ok' => true]);
     }
 
-    requireAuth();
+    requireActiveUser($pdo);
     if ($action === 'data' && $method === 'GET') {
         $permissions = userPermissions($pdo, (string)$_SESSION['user_email']);
         $data = filterDashboardData(dashboardData($pdo), $permissions);
@@ -3836,6 +3896,14 @@ try {
     }
     verifyCsrf();
     $data = input();
+    if ($action === 'user_status') {
+        requirePermission($pdo, 'users');
+        if (!array_key_exists('is_active', $data) || !in_array($data['is_active'], [0, 1, '0', '1', false, true], true)) {
+            throw new ApiException('El estado de la cuenta no es válido.');
+        }
+        setUserActive($pdo, (string)($data['email'] ?? ''), in_array($data['is_active'], [1, '1', true], true));
+        respond(['ok' => true]);
+    }
     if ($action === 'refresh_bcv_rate') {
         requirePermission($pdo, 'settings');
         $bcv = fetchBcvRate();
