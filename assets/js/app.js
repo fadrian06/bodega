@@ -296,9 +296,20 @@
     }
 
     function prepareComboForm(form) {
+        updateComboPriceFields(form);
         form?.querySelectorAll('.combo-item-row').forEach((row, index) => {
             if (index > 0) row.querySelectorAll(':scope > .field > span:first-child').forEach((label) => label.remove());
             updateNewProductFields(row, 'combo');
+        });
+    }
+
+    function updateComboPriceFields(form) {
+        const available = form?.querySelector('.combo-availability-toggle input[type="checkbox"]')?.checked ?? true;
+        const priceFields = form?.querySelector('.combo-prices');
+        if (!priceFields) return;
+        priceFields.hidden = !available;
+        priceFields.querySelectorAll('input').forEach((input) => {
+            input.disabled = !available;
         });
     }
 
@@ -485,7 +496,7 @@
 
     async function boot() {
         saveScrollPositions();
-        root.innerHTML = '<div class="loading-screen"><div class="loading-mark">B</div><span class="spinner"></span><p>Preparando tu bodega…</p></div>';
+        root.innerHTML = '<div class="loading-screen"><img class="loading-mark" src="favicon.ico" alt=""><span class="spinner"></span><p>Preparando tu bodega…</p></div>';
         try {
             const status = await request(`${API}?action=status`);
             state.brandName = status.brand_name || 'la bodeguita';
@@ -522,12 +533,12 @@
         document.title = `${state.brandName} — Gestión de bodega`;
         root.innerHTML = `<main class="auth-layout">
             <section class="auth-aside">
-                <a class="brand brand-light" href="#"><span class="brand-mark">b.</span><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>CONTROL DIARIO, SIN COMPLICACIONES</small></span></a>
+                <a class="brand brand-light" href="#"><img class="brand-mark" src="favicon.ico" alt=""><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>CONTROL DIARIO, SIN COMPLICACIONES</small></span></a>
                 <div class="auth-pitch"><span class="eyebrow eyebrow-light">TU BODEGA, EN ORDEN</span><h1>Más tiempo para<br>lo que <em>sí importa.</em></h1><p>Compras, inventario y cuentas fiadas, en un solo lugar y a tu ritmo.</p><div class="auth-preview"><span class="preview-icon">${icon('spark', 19)}</span><div><strong>Todo bajo control</strong><small>Tus números claros, cada día.</small></div><span class="preview-live"><i></i> ACTIVO</span></div></div>
                 <div class="auth-decoration auth-decoration-one"></div><div class="auth-decoration auth-decoration-two"></div>
                 <p class="auth-footer">HECHO PARA EL DÍA A DÍA DE TU BODEGA <span>✳</span></p>
             </section>
-            <section class="auth-main"><div class="auth-form-wrap"><div class="auth-mobile-brand"><span class="brand-mark">b.</span> ${escapeHtml(state.brandName)}</div>
+            <section class="auth-main"><div class="auth-form-wrap"><div class="auth-mobile-brand"><img class="brand-mark" src="favicon.ico" alt=""> ${escapeHtml(state.brandName)}</div>
                 <span class="eyebrow">${setup ? 'PRIMEROS PASOS' : 'QUÉ BUENO VERTE'}</span>
                 <h2>${setup ? 'Crea tu acceso' : 'Inicia sesión'}</h2>
                 <p class="auth-subtitle">${setup ? 'Crea el acceso administrador usando tu cuenta de Google.' : 'Continúa de forma segura usando tu cuenta de Google.'}</p>
@@ -600,7 +611,7 @@
         const groups = [...new Set(availableMenu.map((item) => item.group))];
         root.innerHTML = `<div class="app-shell">
             <aside class="sidebar" id="sidebar">
-                <div class="brand-sidebar-row"><div class="brand brand-sidebar"><img class="brand-mark" src="favicon.svg" alt=""><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>GESTIÓN DE BODEGA</small></span></div>${hasPermission('settings') ? `<button class="brand-edit" type="button" data-action="edit-brand-name" title="Cambiar nombre de la bodega" aria-label="Cambiar nombre de la bodega">${icon('edit', 15)}</button><button class="brand-edit exchange-rate-edit" type="button" data-action="edit-exchange-rate" title="Actualizar tasa $ → Bs" aria-label="Actualizar tasa $ a Bs"><span>${number(state.exchangeRate, 2)}</span>${icon('money', 15)}</button>` : ''}</div>
+                <div class="brand-sidebar-row"><div class="brand brand-sidebar"><img class="brand-mark" src="favicon.ico" alt=""><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>GESTIÓN DE BODEGA</small></span></div>${hasPermission('settings') ? `<button class="brand-edit" type="button" data-action="edit-brand-name" title="Cambiar nombre de la bodega" aria-label="Cambiar nombre de la bodega">${icon('edit', 15)}</button><button class="brand-edit exchange-rate-edit" type="button" data-action="edit-exchange-rate" title="Actualizar tasa $ → Bs" aria-label="Actualizar tasa $ a Bs"><span>${number(state.exchangeRate, 2)}</span>${icon('money', 15)}</button>` : ''}</div>
                 <div class="sidebar-divider"></div>
                 <nav class="main-nav" aria-label="Navegación principal">${groups.map((group) => `<div class="nav-group"><span class="nav-label">${escapeHtml(group)}</span>${availableMenu.filter((item) => item.group === group).map((item) => `<button class="nav-link ${state.view === item.id ? 'active' : ''}" data-view="${item.id}">${icon(item.icon, 19)}<span>${item.label}</span>${item.id === 'fiados' && dueBalance() > 0 ? '<i class="nav-dot"></i>' : ''}</button>`).join('')}</div>`).join('')}</nav>
                 <div class="sidebar-bottom"><div class="sidebar-tip"><span class="tip-icon">${icon('spark', 17)}</span><div><strong>Un buen día empieza aquí</strong><p>Registra tus movimientos al momento y mantén todo al día.</p></div></div><button class="sidebar-user" data-action="profile">${avatarMarkup(state.user, 'avatar')}<span class="sidebar-user-copy"><strong>${escapeHtml(state.user?.name || 'Usuario')}</strong><small>${escapeHtml(state.user?.email || '')}</small></span><span class="user-menu-icon">${icon('dots', 18)}</span></button></div>
@@ -1029,9 +1040,10 @@
     function comboForm(item) {
         const rows = item?.items?.length ? item.items : [{ product_name: '', quantity: 1 }];
         const edited = item ? 'true' : 'false';
+        const priceFieldsHidden = Number(item?.available_to_customers ?? 1) === 1 ? '' : ' hidden';
         const productSuggestions = (state.data.products || []).flatMap((product) => [...new Set([product.display_name, product.purchase_name, ...(product.aliases || [])].filter(Boolean))]
             .map((description) => `<option value="${escapeHtml(description)}"></option>`)).join('');
-        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><datalist id="combo-product-suggestions">${productSuggestions}</datalist>${field('name', 'Nombre del combo', item?.name || '', 'text', { placeholder: 'Ej. Cartón de huevos', maxLength: 180 })}<div class="section-divider"><span>Lo que incluye</span><small>Elige un producto o escribe uno nuevo</small></div><div class="repeat-rows" data-repeat="combo-items">${rows.map((row, index) => comboItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-combo-item', 'productos')}<div class="form-grid combo-prices">${field('sale_price_usd', 'Precio de venta del combo ($)', item?.sale_price_usd ?? '', 'text', { placeholder: 'Precio sugerido por productos', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, data: { 'combo-price': 'sale', 'price-edited': edited } })}${field('fiado_price_usd', 'Precio de fiado del combo ($)', item?.fiado_price_usd ?? '', 'text', { placeholder: 'Precio sugerido por productos', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, data: { 'combo-price': 'fiado', 'price-edited': edited } })}</div><div class="info-callout">${icon('box', 17)}<span>Los productos nuevos se agregan al catálogo sin existencias y con precios de $0; podrás editarlos en Productos. La disponibilidad se calcula según el producto que permita armar menos combos.</span></div>`;
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><datalist id="combo-product-suggestions">${productSuggestions}</datalist>${field('name', 'Nombre del combo', item?.name || '', 'text', { placeholder: 'Ej. Cartón de huevos', maxLength: 180 })}<div class="section-divider"><span>Lo que incluye</span><small>Elige un producto o escribe uno nuevo</small></div><div class="repeat-rows" data-repeat="combo-items">${rows.map((row, index) => comboItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-combo-item', 'productos')}<div class="form-grid combo-prices"${priceFieldsHidden}>${field('sale_price_usd', 'Precio de venta del combo ($)', item?.sale_price_usd ?? '', 'text', { placeholder: 'Precio sugerido por productos', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, data: { 'combo-price': 'sale', 'price-edited': edited } })}${field('fiado_price_usd', 'Precio de fiado del combo ($)', item?.fiado_price_usd ?? '', 'text', { placeholder: 'Precio sugerido por productos', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30, data: { 'combo-price': 'fiado', 'price-edited': edited } })}</div><div class="info-callout">${icon('box', 17)}<span>Los productos nuevos se agregan al catálogo sin existencias y con precios de $0; podrás editarlos en Productos. La disponibilidad se calcula según el producto que permita armar menos combos.</span></div>`;
     }
 
     function comboItemRow(item = {}, removable = false) {
@@ -2032,6 +2044,7 @@
     });
 
     root.addEventListener('change', (event) => {
+        if (event.target.matches('.combo-availability-toggle input[type="checkbox"]')) updateComboPriceFields(event.target.closest('form'));
         if (event.target.matches('[name="currency"], [name="exchange_rate"], [name="payment_currency"], [name="payment_exchange_rate"]')) updateComputedFields(event.target.closest('.modal-card'));
         if (event.target.matches('[name="description"]')) {
             const row = event.target.closest('.purchase-item-row');

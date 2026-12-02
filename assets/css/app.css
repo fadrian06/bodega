@@ -302,6 +302,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     .field select option::checkmark { color: var(--green); }
 }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px 13px; margin-bottom: 15px; }
+.combo-prices[hidden] { display: none; }
 .product-form-grid > * { order: 4; }
 .product-form-grid > :nth-child(1) { order: 2; }
 .product-form-grid > :nth-child(2) { order: 1; }

@@ -177,14 +177,36 @@ register_shutdown_function(static function (): void {
         $restrictedComboName = 'Combo solo en compras';
         saveEntity($pdo, 'combo', [
             'name' => $restrictedComboName,
-            'sale_price_usd' => '1',
-            'fiado_price_usd' => '1',
             'available_to_customers' => '0',
             'items' => [['product_name' => 'Desodorante', 'quantity' => '1']],
         ]);
         $restrictedCombo = array_values(array_filter(dashboardData($pdo)['combos'], static fn(array $item): bool => $item['name'] === $restrictedComboName))[0] ?? null;
-        if (!$restrictedCombo || (int)$restrictedCombo['available_to_customers'] !== 0) {
-            throw new RuntimeException('El estado solo en compras debe persistirse y aparecer en los datos de combos.');
+        if (!$restrictedCombo || (int)$restrictedCombo['available_to_customers'] !== 0
+            || (float)$restrictedCombo['sale_price_usd'] !== 0.0 || (float)$restrictedCombo['fiado_price_usd'] !== 0.0) {
+            throw new RuntimeException('Un combo solo para compras debe guardarse sin precios para clientes.');
+        }
+        saveEntity($pdo, 'combo', [
+            'original_name' => 'Combo de productos nuevos',
+            'name' => 'Combo de productos nuevos',
+            'available_to_customers' => '0',
+            'items' => [['product_name' => 'Galletas María', 'quantity' => '2']],
+        ]);
+        $existingRestrictedCombo = array_values(array_filter(dashboardData($pdo)['combos'], static fn(array $item): bool => $item['name'] === 'Combo de productos nuevos'))[0] ?? null;
+        if (!$existingRestrictedCombo || (int)$existingRestrictedCombo['available_to_customers'] !== 0
+            || (float)$existingRestrictedCombo['sale_price_usd'] !== 3.0 || (float)$existingRestrictedCombo['fiado_price_usd'] !== 2.5) {
+            throw new RuntimeException('Restringir un combo existente sin precios no debe borrar sus precios guardados.');
+        }
+        try {
+            saveEntity($pdo, 'combo', [
+                'name' => 'Combo público sin precios',
+                'available_to_customers' => '1',
+                'items' => [['product_name' => 'Desodorante', 'quantity' => '1']],
+            ]);
+            throw new RuntimeException('Los precios deben seguir siendo obligatorios para combos disponibles para clientes.');
+        } catch (ApiException $error) {
+            if ($error->getMessage() !== 'Revisa los valores numéricos ingresados.') {
+                throw $error;
+            }
         }
         $assertRejected = static function (callable $operation): void {
             try {

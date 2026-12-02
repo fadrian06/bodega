@@ -2698,13 +2698,13 @@ function saveCombo(PDO $pdo, array $data): string
 {
     $originalName = text($data, 'original_name', 180, false);
     $name = text($data, 'name', 180);
-    $salePrice = numberValue(['sale_price_usd' => decimalInput($data['sale_price_usd'] ?? null)], 'sale_price_usd', 0);
-    $fiadoPrice = numberValue(['fiado_price_usd' => decimalInput($data['fiado_price_usd'] ?? null)], 'fiado_price_usd', 0);
     $customerAvailability = $data['available_to_customers'] ?? '1';
     if (!in_array($customerAvailability, [true, false, 1, 0, '1', '0', 'true', 'false', 'on', 'off'], true)) {
         throw new ApiException('Indica si el combo estará disponible para los clientes.');
     }
     $availableToCustomers = in_array($customerAvailability, [true, 1, '1', 'true', 'on'], true) ? 1 : 0;
+    $salePrice = $availableToCustomers ? numberValue(['sale_price_usd' => decimalInput($data['sale_price_usd'] ?? null)], 'sale_price_usd', 0) : null;
+    $fiadoPrice = $availableToCustomers ? numberValue(['fiado_price_usd' => decimalInput($data['fiado_price_usd'] ?? null)], 'fiado_price_usd', 0) : null;
     $rows = $data['items'] ?? [];
     if (!is_array($rows) || count($rows) < 1 || count($rows) > 100) {
         throw new ApiException('Agrega al menos un producto al combo.');
@@ -2787,18 +2787,30 @@ function saveCombo(PDO $pdo, array $data): string
             if ($exists->fetchColumn() === false) {
                 throw new ApiException('El combo ya no existe.', 404);
             }
-            $pdo->prepare('UPDATE combos SET name = ?, sale_price_usd = ?, fiado_price_usd = ?, available_to_customers = ? WHERE name = ?')
-                ->execute([$name, $salePrice, $fiadoPrice, $availableToCustomers, $originalName]);
+            if ($availableToCustomers) {
+                $pdo->prepare('UPDATE combos SET name = ?, sale_price_usd = ?, fiado_price_usd = ?, available_to_customers = ? WHERE name = ?')
+                    ->execute([$name, $salePrice, $fiadoPrice, $availableToCustomers, $originalName]);
+            } else {
+                $pdo->prepare('UPDATE combos SET name = ?, available_to_customers = ? WHERE name = ?')
+                    ->execute([$name, $availableToCustomers, $originalName]);
+            }
         } else {
-            $pdo->prepare('INSERT INTO combos(name, sale_price_usd, fiado_price_usd, available_to_customers) VALUES (?, ?, ?, ?)')
-                ->execute([$name, $salePrice, $fiadoPrice, $availableToCustomers]);
+            if ($availableToCustomers) {
+                $pdo->prepare('INSERT INTO combos(name, sale_price_usd, fiado_price_usd, available_to_customers) VALUES (?, ?, ?, ?)')
+                    ->execute([$name, $salePrice, $fiadoPrice, $availableToCustomers]);
+            } else {
+                $pdo->prepare('INSERT INTO combos(name, available_to_customers) VALUES (?, ?)')
+                    ->execute([$name, $availableToCustomers]);
+            }
         }
         $pdo->prepare('DELETE FROM combo_products WHERE combo_name = ?')->execute([$name]);
         $insert = $pdo->prepare('INSERT INTO combo_products(combo_name, product_name, quantity) VALUES (?, ?, ?)');
         foreach ($normalized as $component) {
             $insert->execute([$name, $component['product_name'], $component['quantity']]);
         }
-        updateOpenFiadoComboPrices($pdo, $name, $fiadoPrice);
+        if ($availableToCustomers) {
+            updateOpenFiadoComboPrices($pdo, $name, $fiadoPrice);
+        }
         $pdo->commit();
         return $name;
     } catch (Throwable $error) {
