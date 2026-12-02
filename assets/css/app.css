@@ -264,10 +264,9 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 
 .modal-open { overflow: hidden; }
 .modal-backdrop { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; overflow-y: auto; padding: 25px; background: rgba(15, 29, 21, .46); backdrop-filter: blur(3px); }
-.modal-card { width: min(100%, 510px); max-height: calc(100vh - 50px); overflow: auto; border: 1px solid rgba(238,242,235,.9); border-radius: 15px; background: #fff; box-shadow: var(--shadow); animation: modal-in .19s ease-out; }
+.modal-card { display: flex; width: min(100%, 510px); max-height: calc(100vh - 50px); flex-direction: column; overflow: hidden; border: 1px solid rgba(238,242,235,.9); border-radius: 15px; background: #fff; box-shadow: var(--shadow); animation: modal-in .19s ease-out; }
 .modal-wide { width: min(100%, 760px); }
-.details-modal { scrollbar-gutter: stable; }
-.modal-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 23px 24px 18px; border-bottom: 1px solid #eff2ee; }
+.modal-header { display: flex; flex: 0 0 auto; align-items: flex-start; justify-content: space-between; gap: 18px; padding: 23px 24px 18px; border-bottom: 1px solid #eff2ee; }
 .modal-header .eyebrow { color: #809083; }
 .modal-header h2 { margin: 7px 0 4px; font-family: 'Manrope', sans-serif; font-size: 21px; letter-spacing: -.7px; }
 .modal-header p { margin: 0; color: #919d95; font-size: 11px; }
@@ -283,7 +282,9 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .confirm-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 22px; padding-top: 16px; border-top: 1px solid var(--line); }
 .button-danger { color: #fff; background: #b94f4a; box-shadow: 0 4px 9px rgba(185,79,74,.15); }
 .button-danger:hover { background: #a9423d; box-shadow: 0 5px 14px rgba(185,79,74,.22); }
-.modal-form { padding: 19px 24px 22px; }
+.modal-form { min-height: 0; overflow-y: auto; padding: 19px 24px 22px; }
+.details-body { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
+.details-modal > .modal-footer { flex: 0 0 auto; }
 .field { --select-control-height: 39px; position: relative; display: flex; min-width: 0; flex-direction: column; gap: 7px; }
 .field > span:first-child { color: #526057; font-size: 10px; font-weight: 600; }
 .field > span:first-child i { color: #a1aaa4; font-size: 9px; font-style: normal; font-weight: 400; }

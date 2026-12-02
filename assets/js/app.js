@@ -1516,7 +1516,13 @@
             preparePaymentSummary(paymentForm, record?.total_usd ?? null, record?.paid_usd || 0);
         }
         const details = overlay.querySelector('.details-modal');
-        if (details) normalizeDetailsModal(details);
+        if (details) {
+            normalizeDetailsModal(details);
+            const detailsBody = document.createElement('div');
+            detailsBody.className = 'details-body';
+            [...details.children].filter((child) => !child.matches('.modal-header, .modal-footer')).forEach((child) => detailsBody.append(child));
+            details.insertBefore(detailsBody, details.querySelector('.modal-footer'));
+        }
         normalizeFiadoForm(overlay.querySelector('[data-entity-form][data-entity="fiado"]'));
     }
 
