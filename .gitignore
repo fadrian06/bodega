@@ -1,3 +1,5 @@
 /storage/*.sqlite
 /storage/*.sqlite-*
 /storage/config.local.php
+/.sublime/
+/.zed/
