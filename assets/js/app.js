@@ -3,6 +3,134 @@
 
     const root = document.querySelector('#app');
     const API = 'api.php';
+    let backdropPointer = null;
+    let tooltipPointerTarget = null;
+    let tooltipFocusTarget = null;
+    let activeTooltipTarget = null;
+    let activeTooltipDescription = null;
+    let interfaceTooltip = null;
+
+    function convertNativeTitle(element) {
+        const title = element.getAttribute('title');
+        element.removeAttribute('title');
+        if (!title?.trim()) return;
+
+        if (element.matches('button') && !element.hasAttribute('aria-label') && !element.hasAttribute('aria-labelledby') && !element.textContent.trim()) {
+            element.setAttribute('aria-label', title);
+        }
+
+        let target = element;
+        if (element.matches(':disabled')) {
+            target = document.createElement('span');
+            target.className = 'tooltip-anchor';
+            element.before(target);
+            target.append(element);
+        }
+        target.dataset.tooltip ||= title;
+    }
+
+    function convertNativeTitles(container) {
+        if (container.nodeType === Node.ELEMENT_NODE && container.hasAttribute('title')) convertNativeTitle(container);
+        container.querySelectorAll?.('[title]').forEach(convertNativeTitle);
+    }
+
+    function hideInterfaceTooltip() {
+        if (activeTooltipTarget) {
+            if (activeTooltipDescription === null) activeTooltipTarget.removeAttribute('aria-describedby');
+            else activeTooltipTarget.setAttribute('aria-describedby', activeTooltipDescription);
+        }
+        activeTooltipTarget = null;
+        activeTooltipDescription = null;
+        if (interfaceTooltip) interfaceTooltip.hidden = true;
+    }
+
+    function updateInterfaceTooltip() {
+        const target = tooltipFocusTarget || tooltipPointerTarget;
+        if (!target?.isConnected || !target.dataset.tooltip) {
+            hideInterfaceTooltip();
+            return;
+        }
+        if (activeTooltipTarget === target) return;
+
+        hideInterfaceTooltip();
+        if (!interfaceTooltip) {
+            interfaceTooltip = document.createElement('div');
+            interfaceTooltip.id = 'app-tooltip';
+            interfaceTooltip.className = 'interface-tooltip';
+            interfaceTooltip.setAttribute('role', 'tooltip');
+            interfaceTooltip.hidden = true;
+            document.body.append(interfaceTooltip);
+        }
+
+        activeTooltipTarget = target;
+        activeTooltipDescription = target.getAttribute('aria-describedby');
+        const describedBy = (activeTooltipDescription || '').split(/\s+/).filter(Boolean);
+        if (!describedBy.includes(interfaceTooltip.id)) describedBy.push(interfaceTooltip.id);
+        target.setAttribute('aria-describedby', describedBy.join(' '));
+        interfaceTooltip.textContent = target.dataset.tooltip;
+        interfaceTooltip.hidden = false;
+
+        const targetBounds = target.getBoundingClientRect();
+        const tooltipBounds = interfaceTooltip.getBoundingClientRect();
+        const left = Math.min(
+            Math.max(8, targetBounds.left + targetBounds.width / 2 - tooltipBounds.width / 2),
+            Math.max(8, window.innerWidth - tooltipBounds.width - 8),
+        );
+        let top = targetBounds.top - tooltipBounds.height - 8;
+        if (top < 8) top = Math.min(targetBounds.bottom + 8, window.innerHeight - tooltipBounds.height - 8);
+        interfaceTooltip.style.left = `${left}px`;
+        interfaceTooltip.style.top = `${Math.max(8, top)}px`;
+    }
+
+    function dismissInterfaceTooltip() {
+        tooltipPointerTarget = null;
+        tooltipFocusTarget = null;
+        hideInterfaceTooltip();
+    }
+
+    convertNativeTitles(document.documentElement);
+    new MutationObserver((mutations) => {
+        for (const mutation of mutations) {
+            if (mutation.type === 'attributes') convertNativeTitle(mutation.target);
+            mutation.addedNodes?.forEach((node) => {
+                if (node.nodeType === Node.ELEMENT_NODE) convertNativeTitles(node);
+            });
+        }
+        if (activeTooltipTarget && !activeTooltipTarget.isConnected) dismissInterfaceTooltip();
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ['title'], childList: true, subtree: true });
+
+    document.addEventListener('pointerover', (event) => {
+        if (event.pointerType === 'touch') return;
+        tooltipPointerTarget = event.target.closest?.('[data-tooltip]') || null;
+        updateInterfaceTooltip();
+    });
+    document.addEventListener('pointerout', (event) => {
+        if (event.pointerType === 'touch') return;
+        const target = event.target.closest?.('[data-tooltip]');
+        if (!target || target !== tooltipPointerTarget || (event.relatedTarget instanceof Node && target.contains(event.relatedTarget))) return;
+        tooltipPointerTarget = null;
+        updateInterfaceTooltip();
+    });
+    document.addEventListener('focusin', (event) => {
+        tooltipFocusTarget = event.target.closest?.('[data-tooltip]') || null;
+        updateInterfaceTooltip();
+    });
+    document.addEventListener('focusout', (event) => {
+        const target = event.target.closest?.('[data-tooltip]');
+        if (!target || target !== tooltipFocusTarget || (event.relatedTarget instanceof Node && target.contains(event.relatedTarget))) return;
+        tooltipFocusTarget = null;
+        updateInterfaceTooltip();
+    });
+    document.addEventListener('pointerdown', (event) => {
+        if (event.pointerType === 'touch') dismissInterfaceTooltip();
+    });
+    document.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape') dismissInterfaceTooltip();
+    });
+    document.addEventListener('scroll', dismissInterfaceTooltip, true);
+    window.addEventListener('resize', dismissInterfaceTooltip);
+    window.addEventListener('blur', dismissInterfaceTooltip);
+
     const menu = [
         { id: 'dashboard', label: 'Resumen', icon: 'grid', group: 'Principal' },
         { id: 'purchases', label: 'Compras', icon: 'cart', group: 'Operaciones' },
@@ -993,7 +1121,7 @@
             case 'brand':
                 return `${field('name', 'Nombre de la bodega', item?.name || state.brandName, 'text', { placeholder: 'Ej. La bodeguita', maxLength: 80 })}<div class="info-callout">${icon('store', 17)}<span>Este nombre se mostrará en el acceso, el menú y las pantallas de la aplicación.</span></div>`;
             case 'exchange_rate':
-                return `${field('rate', 'Tasa actual ($ → Bs)', String(item?.rate ?? state.exchangeRate).replace('.', ','), 'text', { placeholder: 'Ej. 36,50', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}<button type="button" class="button button-outline button-bcv" data-action="fetch-bcv-rate">${icon('money', 16)} Actualizar desde BCV</button><div class="info-callout">${icon('money', 17)}<span>Esta tasa se sugerirá al registrar pagos de ventas, adelantar pagos de fiados y registrar sus abonos. Cada pago conserva la tasa usada en su registro; también puedes editar la tasa manualmente.</span></div>`;
+                return `${field('rate', 'Tasa actual ($ → Bs)', String(item?.rate ?? state.exchangeRate).replace('.', ','), 'text', { placeholder: 'Ej. 36,50', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}<button type="button" class="button button-outline button-bcv" data-action="fetch-bcv-rate">${icon('money', 16)} Actualizar desde BCV</button><div class="info-callout">${icon('money', 17)}<span>Esta tasa se sugerirá al registrar pagos de ventas o fiados. Cada pago conserva la tasa usada en su registro; también puedes editar la tasa manualmente.</span></div>`;
             case 'supplier':
                 return `<input type="hidden" name="original_rif" value="${escapeHtml(item?.rif || '')}"><div class="form-grid">${field('name', 'Nombre del proveedor', item?.name || '', 'text', { placeholder: 'Ej. Distribuidora El Sol' })}${field('rif', 'RIF', item?.rif || '', 'text', { placeholder: 'J-12345678-9', maxLength: 40 })}</div>`;
             case 'client':
@@ -1287,8 +1415,8 @@
             : entity === 'exchange_rate' ? 'Actualizar tasa de cambio'
             : entity === 'combo' ? item ? 'Editar combo' : 'Agregar combo' : entity === 'product_brand' ? item ? 'Editar marca' : 'Agregar marca' : entity === 'recipe' ? item ? 'Editar receta' : 'Registrar receta' : entity === 'role' ? item ? 'Editar rol' : 'Agregar rol' : entity === 'sale' && !item ? 'Registrar venta' : item ? `Editar ${meta[entity === 'category' ? 'categories' : entity === 'product_brand' ? 'brands' : `${entity}s`]?.singular || 'registro'}` : entity === 'product' ? 'Agregar producto' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : entity === 'user' ? 'Registrar usuario' : `Nuevo ${meta[`${entity}s`]?.singular || 'registro'}`;
         const wide = ['purchase', 'sale', 'fiado', 'production', 'combo', 'recipe', 'role'].includes(entity);
-        const submitLabel = entity === 'brand' ? 'Guardar nombre' : entity === 'exchange_rate' ? 'Guardar tasa' : item ? 'Guardar cambios' : entity === 'product' ? 'Agregar producto' : entity === 'product_brand' ? 'Agregar marca' : entity === 'combo' ? 'Agregar combo' : entity === 'recipe' ? 'Registrar receta' : entity === 'role' ? 'Agregar rol' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'sale' ? 'Registrar venta' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : entity === 'user' ? 'Registrar usuario' : 'Crear registro';
-        const subtitle = entity === 'brand' ? 'Personaliza cómo aparece tu bodega en la aplicación.' : entity === 'exchange_rate' ? 'Define la tasa que se sugerirá para los pagos de fiados.' : item ? 'Actualiza la información cuando lo necesites.' : entity === 'user' ? 'Completa los datos para registrarlo en tu bodega.' : 'Completa los datos para agregarlo a tu bodega.';
+        const submitLabel = item ? 'Guardar cambios' : entity === 'brand' ? 'Guardar nombre' : entity === 'exchange_rate' ? 'Guardar tasa' : entity === 'product' ? 'Agregar producto' : entity === 'product_brand' ? 'Agregar marca' : entity === 'combo' ? 'Agregar combo' : entity === 'recipe' ? 'Registrar receta' : entity === 'role' ? 'Agregar rol' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'sale' ? 'Registrar venta' : entity === 'fiado' ? 'Anotar fiao' : entity === 'withdrawal' ? 'Registrar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : entity === 'user' ? 'Registrar usuario' : 'Crear registro';
+        const subtitle = entity === 'brand' ? 'Personaliza cómo aparece tu bodega en la aplicación.' : entity === 'exchange_rate' ? 'Define la tasa que se sugerirá para los pagos de ventas o fiados.' : item ? 'Actualiza la información cuando lo necesites.' : entity === 'user' ? 'Completa los datos para registrarlo en tu bodega.' : 'Completa los datos para agregarlo a tu bodega.';
         showModal(formShell(title, subtitle, formContent(entity, item), submitLabel, wide, entity), false);
         if (entity === 'purchase' || entity === 'fiado') {
             const form = root.querySelector(`[data-entity-form][data-entity="${entity}"]`);
@@ -1356,6 +1484,7 @@
     }
 
     function showModal(content, focusFirst = true) {
+        dismissInterfaceTooltip();
         const overlay = document.querySelector('#overlay-root');
         if (!overlay) return;
         overlay.innerHTML = content;
@@ -1410,6 +1539,7 @@
     }
 
     function askConfirmation(title, message, { confirmLabel = 'Confirmar', tone = 'danger', iconName = 'alert' } = {}) {
+        dismissInterfaceTooltip();
         const overlay = document.querySelector('#overlay-root');
         if (!overlay || confirmationResolver) return Promise.resolve(false);
 
@@ -1868,6 +1998,34 @@
 
     window.addEventListener('pagehide', saveScrollPositions);
 
+    function shouldCloseBackdrop(event, backdrop) {
+        const pointer = backdropPointer;
+        backdropPointer = null;
+        return event.target === backdrop
+            && pointer?.backdrop === backdrop
+            && pointer.startedOnBackdrop
+            && pointer.endedOnBackdrop;
+    }
+
+    root.addEventListener('pointerdown', (event) => {
+        const backdrop = event.target.closest?.('.modal-backdrop, .confirm-backdrop');
+        backdropPointer = backdrop ? {
+            backdrop,
+            pointerId: event.pointerId,
+            startedOnBackdrop: event.target === backdrop,
+            endedOnBackdrop: false,
+        } : null;
+    });
+
+    root.addEventListener('pointerup', (event) => {
+        if (!backdropPointer || backdropPointer.pointerId !== event.pointerId) return;
+        backdropPointer.endedOnBackdrop = event.target === backdropPointer.backdrop;
+    });
+
+    root.addEventListener('pointercancel', (event) => {
+        if (backdropPointer?.pointerId === event.pointerId) backdropPointer = null;
+    });
+
     root.addEventListener('click', async (event) => {
         const viewButton = event.target.closest('[data-view]');
         if (viewButton) {
@@ -1887,7 +2045,7 @@
         const { action, entity, id } = button.dataset;
         if (action === 'confirm-cancel') return resolveConfirmation(false);
         if (action === 'confirm-accept') return resolveConfirmation(true);
-        if (action === 'confirm-backdrop-close' && event.target === button) return resolveConfirmation(false);
+        if (action === 'confirm-backdrop-close' && shouldCloseBackdrop(event, button)) return resolveConfirmation(false);
         if (action === 'create') return editEntity(entity);
         if (action === 'edit') {
             return editEntity(entity, id);
@@ -1942,7 +2100,7 @@
         if (action === 'profile') return editEntity('user', state.user?.email);
         if (action === 'reload') return boot();
         if (action === 'close-modal') return closeModal();
-        if (action === 'backdrop-close' && event.target === button) return closeModal();
+        if (action === 'backdrop-close' && shouldCloseBackdrop(event, button)) return closeModal();
         if (action === 'toggle-menu') {
             document.querySelector('#sidebar')?.classList.toggle('sidebar-open');
             document.querySelector('.sidebar-scrim')?.classList.toggle('visible');

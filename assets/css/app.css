@@ -32,6 +32,9 @@ button, input, select { font: inherit; }
 button { color: inherit; }
 button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid rgba(67, 144, 102, .3); outline-offset: 2px; }
 button:disabled { cursor: wait; opacity: .7; }
+.tooltip-anchor { display: inline-flex; }
+.interface-tooltip { position: fixed; z-index: 120; max-width: min(280px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow: auto; padding: 7px 10px; border: 1px solid rgba(255,255,255,.12); border-radius: 7px; color: #f3f8f3; background: #24372b; box-shadow: 0 6px 20px rgba(0,0,0,.2); font-size: 11px; line-height: 1.45; text-align: center; overflow-wrap: anywhere; pointer-events: none; }
+.interface-tooltip[hidden] { display: none; }
 ::selection { color: #173c2a; background: #d1ead6; }
 
 .app-shell { min-height: 100vh; }
