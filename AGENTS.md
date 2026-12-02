@@ -15,20 +15,22 @@
 
 ## Inventory rules
 
+- Product identity uses the manually entered `products.code` primary key. Keep `products.name` as the stable internal reference used by historical foreign keys; `official_name` may repeat across different brand/presentation variants. Keep the purchase name distinguishable from the official name and other aliases, and preserve the exact invoice description per purchase item.
+- Display product identity in the order brand → official name → presentation. Brand entry remains text with a datalist so authorized product workflows can register a new brand alongside a product; brand CRUD must not delete brands that are still assigned.
 - Product stock is derived from opening stock, purchases, and production outputs, less sales, production inputs, fiados, and withdrawals. Keep all movement types in stock validation and calculations.
-- Combos do not have independent stock: availability is derived from the limiting component quantity. Preserve historical component snapshots for existing sales, fiados, and withdrawals.
+- Combos do not have independent stock: availability is derived from the limiting included product quantity. A combo can be restricted to purchases; enforce that restriction in the API as well as the interface, while preserving historical combo snapshots.
 - Sale price and fiado price are separate. A product or combo fiado-price change updates only unpaid fiados; paid fiados and their recorded payments remain unchanged.
 - Products with movement or recipe/combo/sale/fiado/withdrawal references cannot be deleted. A product with only opening stock and no other relationship may be deleted; its opening-stock record must be removed too.
 - Enforce role permissions in the API and keep the built-in Administrator role protected.
 
 ## Tests and verification
 
-- Add or update focused PHP regression tests for behavior and schema changes. Run relevant tests; the complete suite can be run in PowerShell with `Get-ChildItem tests\*-test.php | ForEach-Object { php $_.FullName; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }`.
+- Add or update focused PHP regression tests for behavior and schema changes, including SQLite/MySQL-compatible migrations for product identity and names. Run relevant tests; the complete suite can be run in PowerShell with `Get-ChildItem tests\*-test.php | ForEach-Object { php $_.FullName; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }`.
 - Run `php -l api.php` and `php -l index.php`, `node --check assets/js/app.js` for JavaScript changes, and `git diff --check` when applicable. Do not claim a test passed unless it was run.
 - The `.githooks/pre-commit` hook runs PHP/JavaScript syntax checks, all `tests/*-test.php` tests, and `git diff --cached --check`; any failure aborts the commit. Enable it per clone with `git config core.hooksPath .githooks`.
 - For visual-only changes, inspect the affected markup/styles and report if no browser check was performed.
 
 ## Current handoff
 
-- Cash sales are separate from fiados. `saveSale()` validates and records product/combo stock movements transactionally; combo sales must snapshot their component quantities so later combo edits do not rewrite past stock movements.
+- Cash sales are separate from fiados. `saveSale()` validates and records product/combo stock movements transactionally; combo sales must snapshot their included product quantities so later combo edits do not rewrite past stock movements.
 - `.sublime/` and `.zed/` are untracked local directories; leave them untouched. Do not commit or publish changes unless explicitly requested.

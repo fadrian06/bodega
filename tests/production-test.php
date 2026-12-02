@@ -36,10 +36,10 @@ register_shutdown_function(static function (): void {
             'purchase_date' => '2026-11-27',
             'exchange_rate' => '',
             'items' => [[
-                'description' => 'Leche', 'sale_price_usd' => '3', 'fiado_price_usd' => '2,75',
+                'description' => 'Leche', 'product_code' => 'TEST-PROD-LECHE', 'sale_price_usd' => '3', 'fiado_price_usd' => '2,75',
                 'quantity' => '10', 'subtotal' => '20', 'currency' => 'USD',
             ], [
-                'description' => 'Harina', 'sale_price_usd' => '2,50', 'fiado_price_usd' => '2,25',
+                'description' => 'Harina', 'product_code' => 'TEST-PROD-HARINA', 'sale_price_usd' => '2,50', 'fiado_price_usd' => '2,25',
                 'quantity' => '10', 'subtotal' => '20', 'currency' => 'USD',
             ]],
         ]);
@@ -56,6 +56,7 @@ register_shutdown_function(static function (): void {
 
         $productionId = saveProduction($pdo, [
             'production_description' => 'Queso',
+            'product_code' => 'TEST-PROD-QUESO',
             'production_date' => '2026-11-27',
             'quantity' => '4',
             'inputs' => [
@@ -112,6 +113,7 @@ register_shutdown_function(static function (): void {
         saveProduction($pdo, [
             'id' => $secondProductionId,
             'production_description' => 'Pan',
+            'product_code' => 'TEST-PROD-PAN',
             'production_date' => '2026-11-29',
             'quantity' => '3',
             'inputs' => [['product_name' => 'Harina', 'quantity' => '1,5']],

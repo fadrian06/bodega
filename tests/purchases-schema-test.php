@@ -39,6 +39,7 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => 'Artículo de prueba',
+                'product_code' => 'PURCHASE-ARTICLE-1',
                 'sale_price_usd' => '4',
                 'fiado_price_usd' => '3.50',
                 'quantity' => '1.145',
@@ -111,6 +112,7 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => $originalProduct,
+                'product_code' => 'PURCHASE-ROSAL-1',
                 'sale_price_usd' => '3.25',
                 'fiado_price_usd' => '2.75',
                 'quantity' => '5',
@@ -126,6 +128,7 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => $renamedProduct,
+                'product_code' => 'PURCHASE-ROSAL-2',
                 'sale_price_usd' => '0.81',
                 'fiado_price_usd' => '0.71',
                 'quantity' => '20',
@@ -150,6 +153,7 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => $sharedProduct,
+                'product_code' => 'PURCHASE-SHARED-1',
                 'sale_price_usd' => '1',
                 'fiado_price_usd' => '0.90',
                 'quantity' => '1',
@@ -179,6 +183,7 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => 'Artículo actualizado',
+                'product_code' => 'PURCHASE-UPDATED-1',
                 'sale_price_usd' => '1',
                 'fiado_price_usd' => '0.90',
                 'quantity' => '1',

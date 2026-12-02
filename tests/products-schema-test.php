@@ -19,8 +19,10 @@ register_shutdown_function(static function (): void {
         if (isset($newColumns['id']) || isset($newColumns['stock']) || isset($newColumns['created_at'])
             || isset($newColumns['price_usd']) || !isset($newColumns['fiado_price_usd'])
             || !isset($newColumns['sale_price_usd']) || isset($newColumns['category']) || !isset($newColumns['category_name'])
-            || (int)($newColumns['name']['pk'] ?? 0) !== 1) {
-            throw new RuntimeException('El esquema debe separar los precios y relacionar categorías, sin id, stock ni created_at.');
+            || !isset($newColumns['brand']) || !isset($newColumns['presentation']) || !isset($newColumns['aliases'])
+            || !isset($newColumns['purchase_name']) || !isset($newColumns['official_name'])
+            || (int)($newColumns['code']['pk'] ?? 0) !== 1 || (int)($newColumns['name']['pk'] ?? 0) !== 0) {
+            throw new RuntimeException('El esquema debe separar precios, categorías y datos descriptivos sin id, stock ni created_at.');
         }
 
         $legacyPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
@@ -31,6 +33,10 @@ register_shutdown_function(static function (): void {
         ensureProductPricingColumns($legacyPdo);
         ensureProductPricingColumns($legacyPdo);
         ensureProductCategoryColumn($legacyPdo);
+        ensureProductMetadataColumns($legacyPdo);
+        ensureProductMetadataColumns($legacyPdo);
+        ensureProductIdentityColumns($legacyPdo);
+        ensureProductIdentityColumns($legacyPdo);
         $legacyProduct = $legacyPdo->query("SELECT name, fiado_price_usd, sale_price_usd, category_name FROM products WHERE name = 'Producto anterior'")->fetch();
         if (!$legacyProduct || $legacyProduct['name'] !== 'Producto anterior'
             || abs((float)$legacyProduct['fiado_price_usd'] - 2.5) > 0.0001
@@ -40,9 +46,12 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('La actualización debe conservar los precios y convertir la categoría en una referencia activa.');
         }
         $legacyProductColumns = testTableColumns($legacyPdo, 'products');
+        $legacyMetadata = $legacyPdo->query("SELECT brand, presentation, aliases, code, official_name, purchase_name FROM products WHERE name = 'Producto anterior'")->fetch();
         $legacyFiadoItemColumns = testTableColumns($legacyPdo, 'fiado_items');
         $legacyFiadoPrice = (float)$legacyPdo->query('SELECT product_fiado_price_usd FROM fiado_items WHERE id = 1')->fetchColumn();
         if (isset($legacyProductColumns['price_usd']) || isset($legacyProductColumns['category'])
+            || $legacyMetadata['brand'] !== '' || $legacyMetadata['presentation'] !== '' || $legacyMetadata['aliases'] !== '[]'
+            || $legacyMetadata['code'] !== 'LEGACY-000001' || $legacyMetadata['official_name'] !== 'Producto anterior' || $legacyMetadata['purchase_name'] !== ''
             || isset($legacyFiadoItemColumns['product_price_usd'])
             || abs($legacyFiadoPrice - 3.25) > 0.0001) {
             throw new RuntimeException('La migración debe renombrar los campos anteriores sin perder sus valores.');

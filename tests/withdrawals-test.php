@@ -156,8 +156,8 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '2,00',
             'fiado_price_usd' => '1,75',
         ]);
-        if ($renamedProduct !== 'Arroz retirado'
-            || (int)$pdo->query("SELECT COUNT(*) FROM stock_withdrawals WHERE product_name = 'Arroz retirado'")->fetchColumn() !== 2) {
+        if ($renamedProduct !== $productName
+            || (int)$pdo->query("SELECT COUNT(*) FROM stock_withdrawals WHERE product_name = " . $pdo->quote($productName))->fetchColumn() !== 2) {
             throw new RuntimeException('Renombrar el producto debe conservar las referencias de los retiros.');
         }
 

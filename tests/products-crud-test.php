@@ -17,6 +17,9 @@ register_shutdown_function(static function (): void {
         saveEntity($pdo, 'category', ['name' => 'Limpieza', 'is_active' => '1']);
         $productName = saveEntity($pdo, 'product', [
             'name' => 'Producto editable de prueba',
+            'brand' => 'Marca de prueba',
+            'presentation' => '140 GR',
+            'aliases' => 'Nombre alternativo, Otro nombre',
             'category_name' => 'Abarrotes',
             'sale_price_usd' => '1,25',
             'fiado_price_usd' => '1,10',
@@ -31,6 +34,23 @@ register_shutdown_function(static function (): void {
         ))[0] ?? null;
         if (($categorizedProduct['category'] ?? null) !== 'Abarrotes') {
             throw new RuntimeException('La categoría opcional del producto debe guardarse y aparecer en los datos del listado.');
+        }
+        if (($categorizedProduct['brand'] ?? null) !== 'Marca de prueba'
+            || ($categorizedProduct['presentation'] ?? null) !== '140 GR'
+            || ($categorizedProduct['aliases'] ?? null) !== ['Nombre alternativo', 'Otro nombre']) {
+            throw new RuntimeException('La marca, presentación y alias deben guardarse y aparecer en los datos del listado.');
+        }
+        $variantKey = saveEntity($pdo, 'product', [
+            'code' => 'PRODUCT-VARIANT-001',
+            'name' => 'Producto editable de prueba',
+            'brand' => 'Marca variante',
+            'presentation' => '1 KG',
+            'sale_price_usd' => '1,25',
+            'fiado_price_usd' => '1,10',
+        ]);
+        $sameOfficialName = array_values(array_filter(dashboardData($pdo)['products'], static fn(array $item): bool => $item['name'] === 'Producto editable de prueba'));
+        if (count($sameOfficialName) !== 2 || $variantKey === $productName || $sameOfficialName[0]['code'] === $sameOfficialName[1]['code']) {
+            throw new RuntimeException('El nombre oficial puede repetirse en variantes y cada producto mantiene su propio código.');
         }
         $unitProductName = saveEntity($pdo, 'product', [
             'name' => 'Producto por kilo',
@@ -49,10 +69,37 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '4,00',
             'fiado_price_usd' => '3,50',
             'unit' => 'l',
+            'aliases' => 'Alias kilo',
         ]);
         $unitProduct = array_values(array_filter(dashboardData($pdo)['products'], static fn(array $item): bool => $item['name'] === $unitProductName))[0] ?? null;
         if (($unitProduct['stock_unit'] ?? null) !== 'l') {
             throw new RuntimeException('La unidad de medida debe poder cambiarse al editar el producto.');
+        }
+        try {
+            saveEntity($pdo, 'product', [
+                'name' => 'Producto con alias repetido',
+                'aliases' => 'Alias kilo',
+                'sale_price_usd' => '1',
+                'fiado_price_usd' => '1',
+            ]);
+            throw new RuntimeException('No debe asignarse el mismo alias a varios productos.');
+        } catch (ApiException) {
+        }
+        saveEntity($pdo, 'product', [
+            'original_name' => $productName,
+            'name' => $productName,
+            'brand' => 'Marca actualizada',
+            'presentation' => '1 KG',
+            'aliases' => "Nombre alternativo\nNombre actualizado",
+            'category_name' => 'Abarrotes',
+            'sale_price_usd' => '1,25',
+            'fiado_price_usd' => '1,10',
+        ]);
+        $updatedProduct = array_values(array_filter(dashboardData($pdo)['products'], static fn(array $item): bool => $item['name'] === $productName))[0] ?? null;
+        if (($updatedProduct['brand'] ?? null) !== 'Marca actualizada'
+            || ($updatedProduct['presentation'] ?? null) !== '1 KG'
+            || ($updatedProduct['aliases'] ?? null) !== ['Nombre alternativo', 'Nombre actualizado']) {
+            throw new RuntimeException('Los datos de marca, presentación y alias deben poder actualizarse.');
         }
         try {
             saveEntity($pdo, 'product', [
@@ -138,6 +185,23 @@ register_shutdown_function(static function (): void {
 
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor de prueba', 'J-12345678-9']);
         $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Cliente de prueba']);
+        savePurchase($pdo, [
+            'id' => 'PRODUCT-ALIAS-PURCHASE',
+            'supplier_id' => 'J-12345678-9',
+            'purchase_date' => '2026-11-27',
+            'items' => [[
+                'description' => 'Alias kilo',
+                'sale_price_usd' => '1,25',
+                'fiado_price_usd' => '1,10',
+                'quantity' => '1',
+                'subtotal' => '1',
+                'currency' => 'USD',
+            ]],
+        ]);
+        $aliasPurchaseProduct = $pdo->query("SELECT product_name FROM purchase_items WHERE purchase_id = 'PRODUCT-ALIAS-PURCHASE'")->fetchColumn();
+        if ($aliasPurchaseProduct !== $unitProductName) {
+            throw new RuntimeException('Registrar una compra usando un alias debe asociarla al producto original.');
+        }
         $stockEditName = saveEntity($pdo, 'product', [
             'name' => 'Producto para editar stock inicial',
             'sale_price_usd' => '2,00',
@@ -222,8 +286,8 @@ register_shutdown_function(static function (): void {
             'fiado_price_usd' => '2,00',
             'initial_stock' => '5,5',
         ]);
-        if ($renamedProduct !== 'Producto editable renombrado') {
-            throw new RuntimeException('La edición debe devolver el nombre actualizado.');
+        if ($renamedProduct !== $productName) {
+            throw new RuntimeException('La edición debe conservar la clave estable del producto.');
         }
 
         foreach ([
@@ -233,14 +297,18 @@ register_shutdown_function(static function (): void {
         ] as [$query, $id]) {
             $reference = $pdo->prepare($query);
             $reference->execute([$id]);
-            if ($reference->fetchColumn() !== 'Producto editable renombrado') {
-                throw new RuntimeException('Renombrar el producto debe conservar sus referencias históricas.');
+            if ($reference->fetchColumn() !== $productName) {
+                throw new RuntimeException('Renombrar el producto debe conservar las referencias internas estables de sus movimientos.');
             }
+        }
+        $renamedProductRow = $pdo->query("SELECT code, official_name FROM products WHERE name = " . $pdo->quote($productName))->fetch();
+        if (!$renamedProductRow || $renamedProductRow['official_name'] !== 'Producto editable renombrado') {
+            throw new RuntimeException('El nombre oficial actualizado debe cambiar sin alterar el código del producto.');
         }
 
         $product = array_values(array_filter(
             dashboardData($pdo)['products'],
-            static fn(array $item): bool => $item['name'] === 'Producto editable renombrado'
+            static fn(array $item): bool => $item['id'] === $productName
         ))[0] ?? null;
         if (!$product || abs((float)$product['sale_price_usd'] - 2.5) > 0.0001
             || abs((float)$product['fiado_price_usd'] - 2.0) > 0.0001
@@ -248,7 +316,7 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('La edición debe guardar ambos precios y la categoría y conservar el stock inicial y el calculado.');
         }
         try {
-            deleteEntity($pdo, 'product', 'Producto editable renombrado');
+            deleteEntity($pdo, 'product', $productName);
             throw new RuntimeException('No debe permitirse eliminar un producto con existencias iniciales o movimientos.');
         } catch (ApiException) {
         }

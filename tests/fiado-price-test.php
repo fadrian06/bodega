@@ -15,12 +15,12 @@ register_shutdown_function(static function (): void {
         $pdo = db();
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor de prueba', 'J-12345678-9']);
         $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Cliente de prueba']);
-        $pdo->prepare('INSERT INTO products(name, fiado_price_usd, sale_price_usd) VALUES (?, ?, ?)')->execute(['Producto de prueba', 1.24, 2.5]);
+        $pdo->prepare('INSERT INTO products(code, name, official_name, fiado_price_usd, sale_price_usd) VALUES (?, ?, ?, ?, ?)')->execute(['FIADO-PRODUCT-1', 'Producto de prueba', 'Producto de prueba', 1.24, 2.5]);
         $pdo->prepare('INSERT INTO purchases(id, supplier_rif, date, time, exchange_rate, customer_name, vat_usd) VALUES (?, ?, ?, ?, ?, ?, ?)')
             ->execute(['TEST-1', 'J-12345678-9', '2026-11-27', '', 0, '', 0]);
         $purchaseId = 'TEST-1';
-        $pdo->prepare('INSERT INTO purchase_items(purchase_id, product_name, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?)')
-            ->execute([$purchaseId, 'Producto de prueba', 10, 12.4, 'USD']);
+        $pdo->prepare('INSERT INTO purchase_items(purchase_id, product_name, purchase_name, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute([$purchaseId, 'Producto de prueba', 'Producto de prueba', 10, 12.4, 'USD']);
 
         $fiadoId = saveFiado($pdo, [
             'client_id' => 'Cliente de prueba',

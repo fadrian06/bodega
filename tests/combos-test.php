@@ -22,8 +22,8 @@ register_shutdown_function(static function (): void {
         $pdo->prepare('INSERT INTO users(email) VALUES (?)')->execute(['combo-test@gmail.com']);
         $_SESSION['user_email'] = 'combo-test@gmail.com';
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor combos', 'J-COMBO-1']);
-        foreach (['Desodorante', 'Jabón'] as $name) {
-            $pdo->prepare('INSERT INTO products(name, sale_price_usd, fiado_price_usd) VALUES (?, 2, 1.5)')->execute([$name]);
+        foreach (['Desodorante', 'Jabón'] as $index => $name) {
+            $pdo->prepare('INSERT INTO products(code, name, official_name, sale_price_usd, fiado_price_usd) VALUES (?, ?, ?, 2, 1.5)')->execute(['COMBO-PRODUCT-' . $index, $name, $name]);
         }
 
         saveEntity($pdo, 'combo', [
@@ -156,6 +156,79 @@ register_shutdown_function(static function (): void {
         if ((int)$pdo->query("SELECT COUNT(*) FROM combos WHERE name = 'Combo limpieza'")->fetchColumn() !== 0) {
             throw new RuntimeException('El combo debe poder eliminarse cuando ya no queda historial asociado.');
         }
+
+        saveEntity($pdo, 'combo', [
+            'name' => 'Combo de productos nuevos',
+            'sale_price_usd' => '3',
+            'fiado_price_usd' => '2.5',
+            'items' => [['product_name' => 'Galletas María', 'product_code' => 'COMBO-GALLETAS', 'official_name' => 'Galletas María', 'quantity' => '2']],
+        ]);
+        $newProduct = $pdo->query("SELECT name, code, official_name, sale_price_usd, fiado_price_usd, unit, allow_decimals FROM products WHERE code = 'COMBO-GALLETAS'")->fetch();
+        if (!$newProduct || $newProduct['name'] !== 'Galletas María' || $newProduct['code'] !== 'COMBO-GALLETAS' || $newProduct['official_name'] !== 'Galletas María'
+            || (float)$newProduct['sale_price_usd'] !== 0.0 || (float)$newProduct['fiado_price_usd'] !== 0.0
+            || $newProduct['unit'] !== 'unit' || (int)$newProduct['allow_decimals'] !== 1) {
+            throw new RuntimeException('Los productos nuevos escritos al crear un combo deben agregarse al catálogo con valores iniciales seguros.');
+        }
+        $newComboProduct = $pdo->query("SELECT cp.product_name, cp.quantity, p.official_name FROM combo_products cp JOIN products p ON p.name = cp.product_name WHERE cp.combo_name = 'Combo de productos nuevos'")->fetch();
+        if (!$newComboProduct || $newComboProduct['product_name'] !== 'Galletas María' || $newComboProduct['official_name'] !== 'Galletas María' || (float)$newComboProduct['quantity'] !== 2.0) {
+            throw new RuntimeException('El combo debe vincular la descripción nueva al producto creado automáticamente.');
+        }
+
+        $restrictedComboName = 'Combo solo en compras';
+        saveEntity($pdo, 'combo', [
+            'name' => $restrictedComboName,
+            'sale_price_usd' => '1',
+            'fiado_price_usd' => '1',
+            'available_to_customers' => '0',
+            'items' => [['product_name' => 'Desodorante', 'quantity' => '1']],
+        ]);
+        $restrictedCombo = array_values(array_filter(dashboardData($pdo)['combos'], static fn(array $item): bool => $item['name'] === $restrictedComboName))[0] ?? null;
+        if (!$restrictedCombo || (int)$restrictedCombo['available_to_customers'] !== 0) {
+            throw new RuntimeException('El estado solo en compras debe persistirse y aparecer en los datos de combos.');
+        }
+        $assertRejected = static function (callable $operation): void {
+            try {
+                $operation();
+                throw new RuntimeException('No debe usarse un combo restringido fuera de Compras.');
+            } catch (ApiException $error) {
+                if ($error->getMessage() !== 'Este combo solo está disponible para compras.') {
+                    throw $error;
+                }
+            }
+        };
+        $assertRejected(static fn() => saveEntity($pdo, 'sale', [
+            'client_id' => 'Cliente combo',
+            'sale_date' => '2026-11-30',
+            'items' => [['item_type' => 'combo', 'product_id' => $restrictedComboName, 'quantity' => '1', 'unit_price_usd' => '1']],
+            'payments' => [['amount' => '1', 'currency' => 'USD']],
+        ]));
+        $assertRejected(static fn() => saveFiado($pdo, [
+            'client_id' => 'Cliente combo',
+            'fiado_date' => '2026-11-30',
+            'items' => [['item_type' => 'combo', 'product_id' => $restrictedComboName, 'quantity' => '1', 'unit_price_usd' => '1']],
+        ]));
+        $assertRejected(static fn() => saveEntity($pdo, 'withdrawal', [
+            'item_type' => 'combo',
+            'combo_name' => $restrictedComboName,
+            'withdrawal_date' => '2026-11-30',
+            'quantity' => '1',
+            'reason' => 'personal',
+        ]));
+        savePurchase($pdo, [
+            'id' => 'COMBO-RESTRICTED-PURCHASE',
+            'supplier_id' => 'J-COMBO-1',
+            'purchase_date' => '2026-11-30',
+            'items' => [[
+                'description' => $restrictedComboName,
+                'sale_price_usd' => '1',
+                'fiado_price_usd' => '1',
+                'quantity' => '1',
+                'subtotal' => '4',
+                'currency' => 'USD',
+            ]],
+        ]);
+        deleteEntity($pdo, 'purchase', 'COMBO-RESTRICTED-PURCHASE');
+        deleteEntity($pdo, 'combo', $restrictedComboName);
 
         fwrite(STDOUT, "combos-test-passed\n");
     } catch (Throwable $error) {

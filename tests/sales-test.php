@@ -71,8 +71,8 @@ register_shutdown_function(static function (): void {
 
         $pdo->prepare('INSERT INTO users(email) VALUES (?)')->execute(['sales-test@gmail.com']);
         $_SESSION['user_email'] = 'sales-test@gmail.com';
-        foreach ([['Arroz venta', 10], ['Jabón venta', 20]] as [$name, $stock]) {
-            $pdo->prepare('INSERT INTO products(name, sale_price_usd, fiado_price_usd) VALUES (?, 2, 1.5)')->execute([$name]);
+        foreach ([['Arroz venta', 10], ['Jabón venta', 20]] as $index => [$name, $stock]) {
+            $pdo->prepare('INSERT INTO products(code, name, official_name, sale_price_usd, fiado_price_usd) VALUES (?, ?, ?, 2, 1.5)')->execute(['SALE-PROD-' . $index, $name, $name]);
             $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?)')->execute([$name, $stock]);
         }
         saveEntity($pdo, 'combo', [

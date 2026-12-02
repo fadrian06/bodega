@@ -56,6 +56,7 @@ register_shutdown_function(static function (): void {
             'exchange_rate' => '',
             'items' => [[
                 'description' => 'Producto dinámico',
+                'product_code' => 'TEST-DYNAMIC-PRODUCT',
                 'sale_price_usd' => '20',
                 'fiado_price_usd' => '10',
                 'quantity' => '30',
@@ -139,6 +140,7 @@ register_shutdown_function(static function (): void {
 
         $productionId = saveProduction($pdo, [
             'production_description' => 'Queso',
+            'product_code' => 'TEST-DYNAMIC-CHEESE',
             'production_date' => '2026-11-27',
             'quantity' => '5',
             'inputs' => [['product_name' => 'Producto dinámico', 'quantity' => '1']],

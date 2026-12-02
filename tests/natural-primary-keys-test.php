@@ -15,11 +15,15 @@ register_shutdown_function(static function (): void {
 
     try {
         $pdo = db();
-        foreach (['suppliers' => 'rif', 'clients' => 'nickname', 'products' => 'name'] as $table => $key) {
+        foreach (['suppliers' => 'rif', 'clients' => 'nickname', 'products' => 'code'] as $table => $key) {
             $columns = testTableColumns($pdo, $table);
             if (isset($columns['id']) || ($columns[$key]['type'] ?? '') !== 'TEXT' || (int)($columns[$key]['pk'] ?? 0) !== 1) {
                 throw new RuntimeException("{$table} debe usar {$key} como clave primaria textual y no tener id.");
             }
+        }
+        $productColumns = testTableColumns($pdo, 'products');
+        if (!isset($productColumns['official_name']) || (int)($productColumns['name']['pk'] ?? 0) !== 0) {
+            throw new RuntimeException('El nombre oficial no debe ser la clave primaria del producto.');
         }
 
         fwrite(STDOUT, "natural-primary-keys-test-passed\n");
