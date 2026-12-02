@@ -671,6 +671,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     }
 
     body, .auth-layout { background: var(--canvas); color: var(--ink); }
+    .brand-mark { color: #c6e899; background: #293d2d; }
     .topbar { border-bottom-color: #29352d; background: rgba(17, 24, 20, .92); }
     .breadcrumb strong { color: #dce6df; }
     .today-pill, .topbar-icon, .mobile-menu, .button-quiet, .button-outline,
