@@ -103,6 +103,39 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('Las compras sin ID deben recibir un identificador automático.');
         }
 
+        $comboName = 'Combo solo compras de prueba';
+        saveEntity($pdo, 'combo', [
+            'name' => $comboName,
+            'sale_price_usd' => '8',
+            'fiado_price_usd' => '7',
+            'available_to_customers' => '1',
+            'items' => [['product_name' => 'Artículo de prueba', 'quantity' => '1']],
+        ]);
+        saveEntity($pdo, 'combo', [
+            'original_name' => $comboName,
+            'name' => $comboName,
+            'available_to_customers' => '0',
+            'items' => [['product_name' => 'Artículo de prueba', 'quantity' => '1']],
+        ]);
+        savePurchase($pdo, [
+            'id' => 'INTERNAL-COMBO-TEST',
+            'supplier_id' => $supplierRif,
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => $comboName,
+                'quantity' => '1',
+                'subtotal' => '8',
+                'currency' => 'USD',
+            ]],
+        ]);
+        $comboPrices = $pdo->prepare('SELECT sale_price_usd, fiado_price_usd FROM combos WHERE name = ?');
+        $comboPrices->execute([$comboName]);
+        $comboPrices = $comboPrices->fetch(PDO::FETCH_ASSOC);
+        if (!$comboPrices || (float)$comboPrices['sale_price_usd'] !== 8.0 || (float)$comboPrices['fiado_price_usd'] !== 7.0) {
+            throw new RuntimeException('Comprar un combo solo para Compras no debe exigir ni reemplazar sus precios para clientes.');
+        }
+
         $originalProduct = 'ROSAL AMARILLO *4R 600H';
         $renamedProduct = 'ROSAL AMARILLO 600H';
         $renamePurchaseId = savePurchase($pdo, [

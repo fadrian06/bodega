@@ -3306,7 +3306,7 @@ function savePurchase(PDO $pdo, array $data): string
             }
         }
         $productInsert = $pdo->prepare('INSERT INTO products(code, name, official_name, purchase_name, fiado_price_usd, sale_price_usd, brand, presentation) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-        $comboLookup = $pdo->prepare('SELECT name FROM combos WHERE name = ?');
+        $comboLookup = $pdo->prepare('SELECT name, available_to_customers FROM combos WHERE name = ?');
         $comboItemInsert = $pdo->prepare('INSERT INTO purchase_combo_items(purchase_id, combo_name, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?)');
         $insert = $pdo->prepare('INSERT INTO purchase_items(purchase_id, product_name, purchase_name, quantity, subtotal, currency, combo_item_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
         $itemsTotalBs = 0.0;
@@ -3315,8 +3315,6 @@ function savePurchase(PDO $pdo, array $data): string
                 throw new ApiException('Hay un producto de compra inválido.');
             }
             $description = text($item, 'description', 180);
-            $salePrice = numberValue(['sale_price_usd' => decimalInput($item['sale_price_usd'] ?? null)], 'sale_price_usd', 0);
-            $fiadoPrice = numberValue(['fiado_price_usd' => decimalInput($item['fiado_price_usd'] ?? null)], 'fiado_price_usd', 0);
             $itemCurrency = currency($item);
             $subtotal = numberValue($item, 'subtotal', 0);
             $quantity = numberValue($item, 'quantity', 0.000001);
@@ -3325,16 +3323,20 @@ function savePurchase(PDO $pdo, array $data): string
             }
             $itemsTotalBs += $itemCurrency === 'BS' ? $subtotal : $subtotal * $rate;
             $comboLookup->execute([$description]);
-            $comboName = $comboLookup->fetchColumn();
-            if ($comboName !== false) {
-                $comboName = (string)$comboName;
+            $combo = $comboLookup->fetch(PDO::FETCH_ASSOC);
+            if ($combo) {
+                $comboName = (string)$combo['name'];
                 $components = comboComponents($pdo, $comboName);
                 if (!$components) {
                     throw new ApiException('El combo seleccionado no tiene productos asociados.');
                 }
-                $pdo->prepare('UPDATE combos SET sale_price_usd = ?, fiado_price_usd = ? WHERE name = ?')
-                    ->execute([$salePrice, $fiadoPrice, $comboName]);
-                updateOpenFiadoComboPrices($pdo, $comboName, $fiadoPrice);
+                if ((int)$combo['available_to_customers'] === 1) {
+                    $salePrice = numberValue(['sale_price_usd' => decimalInput($item['sale_price_usd'] ?? null)], 'sale_price_usd', 0);
+                    $fiadoPrice = numberValue(['fiado_price_usd' => decimalInput($item['fiado_price_usd'] ?? null)], 'fiado_price_usd', 0);
+                    $pdo->prepare('UPDATE combos SET sale_price_usd = ?, fiado_price_usd = ? WHERE name = ?')
+                        ->execute([$salePrice, $fiadoPrice, $comboName]);
+                    updateOpenFiadoComboPrices($pdo, $comboName, $fiadoPrice);
+                }
                 $comboItemInsert->execute([$id, $comboName, $quantity, $subtotal, $itemCurrency]);
                 $comboItemId = (int)$pdo->lastInsertId();
                 $expanded = [];
@@ -3371,6 +3373,8 @@ function savePurchase(PDO $pdo, array $data): string
                 }
                 continue;
             }
+            $salePrice = numberValue(['sale_price_usd' => decimalInput($item['sale_price_usd'] ?? null)], 'sale_price_usd', 0);
+            $fiadoPrice = numberValue(['fiado_price_usd' => decimalInput($item['fiado_price_usd'] ?? null)], 'fiado_price_usd', 0);
             $productCode = trim((string)($item['product_code'] ?? ''));
             $productName = $productCode !== '' ? productNameByAlias($pdo, $productCode) : null;
             $productName ??= productNameByAlias($pdo, $description);

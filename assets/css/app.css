@@ -303,6 +303,8 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 }
 .form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 15px 13px; margin-bottom: 15px; }
 .combo-prices[hidden] { display: none; }
+.purchase-price-fields { display: contents; }
+.purchase-price-fields[hidden] { display: none; }
 .product-form-grid > * { order: 4; }
 .product-form-grid > :nth-child(1) { order: 2; }
 .product-form-grid > :nth-child(2) { order: 1; }
