@@ -18,7 +18,7 @@ header("Content-Security-Policy: default-src 'self'; img-src 'self' data: https:
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
     <title>Bodega — Gestión inteligente</title>
-    <link rel="icon" type="image/svg+xml" href="favicon.svg?v=<?= filemtime(__DIR__ . '/favicon.svg') ?>" sizes="any">
+    <link rel="icon" type="image/x-icon" href="favicon.ico?v=<?= filemtime(__DIR__ . '/favicon.ico') ?>">
     <link rel="stylesheet" href="assets/css/app.css?v=<?= filemtime(__DIR__ . '/assets/css/app.css') ?>">
     <script src="assets/js/app.js?v=<?= filemtime(__DIR__ . '/assets/js/app.js') ?>" defer></script>
 </head>
