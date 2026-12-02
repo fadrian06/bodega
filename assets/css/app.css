@@ -758,7 +758,13 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     .form-total strong { color: #b2d8b2; }
     .payment-balance { border-color: #483c2c; background: #2c261d; }
     .payment-balance span { color: #c0ae94; }
-    .payment-balance strong, .balance-open-text { color: #e0b78a; }
+    .payment-balance strong { color: #e0b78a; }
+    .balance-open-text { color: #e0b78a !important; }
+    .payment-summary { border-color: #354139; background: #171f1a; }
+    .payment-summary span { color: #9aa99f; }
+    .payment-summary strong { color: #d9e3dc; }
+    .payment-summary [data-payment-paid] { color: #a2d0aa; }
+    .payment-summary [data-payment-balance] { color: #e0b78a; }
     .detail-meta { background: #202a23; }
     .detail-meta strong, .balance-summary strong, .payment-copy strong { color: #d9e3dc; }
     .balance-summary { border-color: #354139; background: #171f1a; }
