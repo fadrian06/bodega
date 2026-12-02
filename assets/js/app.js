@@ -630,6 +630,7 @@
         const greeting = hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
         const greetingName = (state.user?.name || state.user?.email || 'amigo').split(/[\s@]/)[0];
         const quickActions = [
+            ['purchases', 'new-purchase', 'cart', 'Registrar compra', 'Registra productos adquiridos', 'quick-icon-blue'],
             ['sales', 'new-sale', 'cart', 'Registrar venta', 'Vende productos o combos disponibles', 'quick-icon-blue'],
             ['productions', 'new-production', 'factory', 'Registrar producción', 'Agrega lo que elaboras', 'quick-icon-blue'],
             ['fiados', 'new-fiado', 'credit', 'Anotar fiado', 'Registra una cuenta por cobrar', 'quick-icon-orange'],
