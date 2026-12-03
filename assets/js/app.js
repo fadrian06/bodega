@@ -381,17 +381,6 @@
 
     function preparePurchaseForm(form) {
         if (!form) return;
-        const currentEmail = String(state.user?.email || '').toLocaleLowerCase('es');
-        const currentName = String(state.user?.name || '').trim();
-        const userNames = currentEmail && currentName ? new Map([[currentEmail, currentName]]) : new Map();
-        form.querySelectorAll('datalist option').forEach((option) => {
-            const name = userNames.get(String(option.value).toLocaleLowerCase('es'));
-            if (name) option.value = name;
-        });
-        const customer = form.querySelector('[name="customer_name"]');
-        const customerName = customer && userNames.get(String(customer.value).toLocaleLowerCase('es'));
-        if (customerName) customer.value = customerName;
-
         form.querySelectorAll('.purchase-item-row').forEach((row, index) => {
             const preview = row.querySelector('.unit-cost-preview');
             if (preview && !preview.closest('.purchase-cost-field')) {
@@ -414,14 +403,6 @@
         form.querySelectorAll('.payment-input-purchase').forEach((row, index) => {
             if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
         });
-    }
-
-    function purchaseCustomerName(value) {
-        const customer = String(value || '');
-        const currentEmail = String(state.user?.email || '').toLocaleLowerCase('es');
-        return customer && currentEmail && customer.toLocaleLowerCase('es') === currentEmail && state.user?.name
-            ? state.user.name
-            : customer;
     }
 
     function purchaseCombo(description) {
@@ -1004,7 +985,7 @@
     }
 
     function purchaseTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>COMPRA</th><th>PROVEEDOR / CLIENTE</th><th>FECHA</th><th>TOTAL</th><th>ESTADO</th><th></th></tr></thead><tbody>${items.map((item) => `<tr><td><button class="code-button" data-action="details" data-entity="purchase" data-id="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button><small class="under-cell">${countText(item.items.length, 'producto', 'productos')}</small></td><td><span class="entity-primary"><strong>${escapeHtml(item.supplier_name)}</strong><small>${escapeHtml(purchaseCustomerName(item.customer_name) || '—')}</small></span></td><td><span class="date-cell">${dateLabel(item.purchase_date)}</span><small class="under-cell">${escapeHtml(item.purchase_time || '—')}</small></td><td><strong class="price-cell">${money(item.total_usd)}</strong></td><td>${balanceBadge(item.balance_usd, item.paid_usd)}</td><td>${rowActions('purchase', item.id, true, item.balance_usd)}</td></tr>`).join('')}</tbody></table></div>`;
+        return `<div class="table-scroll"><table><thead><tr><th>COMPRA</th><th>PROVEEDOR / CLIENTE</th><th>FECHA</th><th>TOTAL</th><th>ESTADO</th><th></th></tr></thead><tbody>${items.map((item) => `<tr><td><button class="code-button" data-action="details" data-entity="purchase" data-id="${escapeHtml(item.id)}">${escapeHtml(item.id)}</button><small class="under-cell">${countText(item.items.length, 'producto', 'productos')}</small></td><td><span class="entity-primary"><strong>${escapeHtml(item.supplier_name)}</strong><small>${escapeHtml(item.customer_name || '—')}</small></span></td><td><span class="date-cell">${dateLabel(item.purchase_date)}</span><small class="under-cell">${escapeHtml(item.purchase_time || '—')}</small></td><td><strong class="price-cell">${money(item.total_usd)}</strong></td><td>${balanceBadge(item.balance_usd, item.paid_usd)}</td><td>${rowActions('purchase', item.id, true, item.balance_usd)}</td></tr>`).join('')}</tbody></table></div>`;
     }
 
     function saleTable(items) {
@@ -1468,7 +1449,7 @@
         const paid = item.paid_usd;
         const balance = Math.max(0, item.balance_usd);
         const payments = item.payments.length ? `<div class="detail-section"><div class="section-divider"><span>Pagos recibidos</span>${!isSale && balance > 0.005 ? `<button class="text-link text-link-small" data-action="new-payment" data-entity="${entity}" data-id="${safeItemId}">${icon('plus', 14)} Registrar pago</button>` : ''}</div><div class="payments-list">${item.payments.map((payment) => `<div class="payment-row"><span class="payment-dot">${icon('check', 14)}</span><span class="payment-copy"><strong>${money(payment.amount, payment.currency)}</strong><small>${dateLabel(String(payment.paid_at).slice(0, 10))}${payment.currency === 'BS' ? ` · tasa ${number(payment.exchange_rate, 4)}` : ''}</small></span><span class="payment-usd">${money(payment.amount_usd)}</span>${isSale ? '' : `<button class="row-action row-action-delete" data-action="delete-payment" data-entity="${entity}" data-id="${escapeHtml(payment.id)}" aria-label="Eliminar pago">${icon('trash', 15)}</button>`}</div>`).join('')}</div></div>` : `<div class="detail-section"><div class="section-divider"><span>Pagos recibidos</span></div><div class="no-payments"><span>${icon('money', 18)}</span><span>No hay pagos registrados todavía.</span>${!isSale && balance > 0.005 ? `<button class="text-link text-link-small" data-action="new-payment" data-entity="${entity}" data-id="${safeItemId}">${icon('plus', 14)} Registrar pago</button>` : ''}</div></div>`;
-        const metadata = isPurchase ? `<div><span>Proveedor</span><strong>${escapeHtml(item.supplier_name)}</strong></div><div><span>Cliente</span><strong>${escapeHtml(purchaseCustomerName(item.customer_name) || '—')}</strong></div><div><span>Fecha y hora</span><strong>${dateLabel(date)} · ${escapeHtml(item.purchase_time || '—')}</strong></div><div><span>Tasa de compra</span><strong>${Number(item.exchange_rate) > 0 ? `1 $ = ${number(item.exchange_rate, 4)} Bs` : '—'}</strong></div>` : isSale ? `<div><span>Cliente</span><strong>${escapeHtml(item.client_name || 'Cliente histórico')}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>` : `<div><span>Cliente</span><strong>${escapeHtml(item.client_name)}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>`;
+        const metadata = isPurchase ? `<div><span>Proveedor</span><strong>${escapeHtml(item.supplier_name)}</strong></div><div><span>Cliente</span><strong>${escapeHtml(item.customer_name || '—')}</strong></div><div><span>Fecha y hora</span><strong>${dateLabel(date)} · ${escapeHtml(item.purchase_time || '—')}</strong></div><div><span>Tasa de compra</span><strong>${Number(item.exchange_rate) > 0 ? `1 $ = ${number(item.exchange_rate, 4)} Bs` : '—'}</strong></div>` : isSale ? `<div><span>Cliente</span><strong>${escapeHtml(item.client_name || 'Cliente histórico')}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>` : `<div><span>Cliente</span><strong>${escapeHtml(item.client_name)}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>`;
         const hasVat = isPurchase && Number(item.vat_usd) > 0;
         const purchaseBreakdown = hasVat ? `<div><span>Total neto</span><strong>${item.net_usd === null ? '—' : money(item.net_usd)} · ${item.net_bs === null ? '—' : money(item.net_bs, 'BS')}</strong></div><div><span>I.V.A.</span><strong>${money(item.vat_usd)} · ${item.vat_bs === null ? '—' : money(item.vat_bs, 'BS')}</strong></div>` : '';
         const summary = isPurchase
