@@ -35,6 +35,7 @@ register_shutdown_function(static function (): void {
             'Producto empate por hora',
             'Producto empate por fecha',
             'Producto con compra directa y combo',
+            'Producto comprado solo en combo',
         ];
         foreach ($products as $index => $name) {
             $productInsert->execute(['MIN-COST-' . $index, $name, $name]);
@@ -95,6 +96,13 @@ register_shutdown_function(static function (): void {
             'items' => [['product_name' => 'Producto con compra directa y combo', 'quantity' => '1']],
         ]);
         $recordPurchase('COMBO-DERIVED-COST', 'J-MIN-COST-2', '2026-10-02', '08:00', 100, 'Combo excluido del costo mínimo', '1', '0.10', 'USD');
+        saveCombo($pdo, [
+            'name' => 'Bulto de doce unidades',
+            'sale_price_usd' => '40',
+            'fiado_price_usd' => '40',
+            'items' => [['product_name' => 'Producto comprado solo en combo', 'quantity' => '12']],
+        ]);
+        $recordPurchase('COMBO-ONLY-COST', 'J-MIN-COST-3', '2026-10-03', '08:00', 200, 'Bulto de doce unidades', '1', '33', 'USD');
 
         $catalogProducts = dashboardData($pdo)['products'];
         $productByName = static function (string $name) use ($catalogProducts): ?array {
@@ -130,7 +138,18 @@ register_shutdown_function(static function (): void {
         $assertWinner('Producto empate por identificador', 2, 'Proveedor mínimo B', 'USD', 100);
         $assertWinner('Producto empate por hora', 2, 'Proveedor mínimo B', 'USD', 100);
         $assertWinner('Producto empate por fecha', 2, 'Proveedor mínimo A', 'USD', 100);
-        $assertWinner('Producto con compra directa y combo', 5, 'Proveedor mínimo A', 'USD', 100);
+        $comboWinner = $assertWinner('Producto con compra directa y combo', 0.1, 'Proveedor mínimo B', 'USD', 100);
+        if (($comboWinner['lowest_purchase_combo_name'] ?? null) !== 'Combo excluido del costo mínimo') {
+            throw new RuntimeException('El costo mínimo derivado de un combo debe identificar el combo de origen.');
+        }
+        $comboOnlyWinner = $assertWinner('Producto comprado solo en combo', 2.75, 'Proveedor mínimo C', 'USD', 200);
+        if (($comboOnlyWinner['lowest_purchase_combo_name'] ?? null) !== 'Bulto de doce unidades') {
+            throw new RuntimeException('El producto comprado solo en combo debe indicar el combo que originó su costo mínimo.');
+        }
+        $directWinner = $assertWinner('Producto mismo proveedor', 3, 'Proveedor mínimo A', 'USD', 100);
+        if (($directWinner['lowest_purchase_combo_name'] ?? null) !== null) {
+            throw new RuntimeException('Una compra directa no debe atribuirse a un combo.');
+        }
 
         $openingStockProduct = $productByName('Producto solo inventario inicial');
         if (!$openingStockProduct

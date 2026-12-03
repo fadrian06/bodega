@@ -2074,6 +2074,7 @@ function dashboardData(PDO $pdo): array
                lps.name AS lowest_purchase_supplier_name,
                lpi.currency AS lowest_purchase_currency,
                lpp.exchange_rate AS lowest_purchase_exchange_rate,
+               lpc.combo_name AS lowest_purchase_combo_name,
                CASE WHEN pt.product_name IS NULL
                           AND prt.product_name IS NULL AND ft.product_name IS NULL AND wth.product_name IS NULL AND pin.product_name IS NULL AND pri.product_name IS NULL
                           AND NOT EXISTS (SELECT 1 FROM combo_products WHERE product_name = p.name)
@@ -2106,7 +2107,6 @@ function dashboardData(PDO $pdo): array
             FROM purchase_items candidate
             JOIN purchases candidate_purchase ON candidate_purchase.id = candidate.purchase_id
             WHERE candidate.product_name = p.name
-              AND candidate.combo_item_id IS NULL
               AND candidate.quantity > 0
               AND (candidate.currency <> 'BS' OR candidate_purchase.exchange_rate > 0)
             ORDER BY (CASE WHEN candidate.currency = 'BS' THEN candidate.subtotal / NULLIF(candidate_purchase.exchange_rate, 0) ELSE candidate.subtotal END) / NULLIF(candidate.quantity, 0),
@@ -2117,6 +2117,7 @@ function dashboardData(PDO $pdo): array
         )
         LEFT JOIN purchases lpp ON lpp.id = lpi.purchase_id
         LEFT JOIN suppliers lps ON lps.rif = lpp.supplier_rif
+        LEFT JOIN purchase_combo_items lpc ON lpc.id = lpi.combo_item_id
         LEFT JOIN (
             SELECT product_name, SUM(quantity) AS quantity FROM fiado_items GROUP BY product_name
         ) ft ON ft.product_name = p.name

@@ -1019,9 +1019,12 @@
             const stock = Number(item.stock);
             const stockClass = stock < 1 ? 'stock-empty' : stock < 5 ? 'stock-low' : 'stock-ok';
             const deleteAction = Number(item.can_delete) === 1 ? `<button class="row-action row-action-delete" data-action="delete" data-entity="product" data-id="${escapeHtml(item.id)}" aria-label="Eliminar producto ${escapeHtml(item.name)}" title="Eliminar producto">${icon('trash', 16)}</button>` : '';
+            const purchaseCombo = item.lowest_purchase_combo_name
+                ? `<small>Por combo: ${escapeHtml(item.lowest_purchase_combo_name)}</small>`
+                : '';
             const purchaseCost = item.lowest_purchase_cost_usd == null
                 ? '<strong class="price-cell">—</strong>'
-                : `<strong class="price-cell">${money(item.lowest_purchase_cost_usd)}</strong><small>${escapeHtml(item.lowest_purchase_supplier_name || 'Proveedor no registrado')}</small><small>Tasa Bs ${number(item.lowest_purchase_exchange_rate, 2)} / $</small>`;
+                : `<strong class="price-cell">${money(item.lowest_purchase_cost_usd)}</strong>${purchaseCombo}<small>${escapeHtml(item.lowest_purchase_supplier_name || 'Proveedor no registrado')}</small><small>Tasa Bs ${number(item.lowest_purchase_exchange_rate, 2)} / $</small>`;
             const availableUnit = quantityUnitLabel(stock, item.id);
             const brandLine = item.brand ? `<small class="product-brand">${escapeHtml(item.brand)}</small>` : '';
             const presentationLine = item.presentation ? `<small class="product-presentation">${escapeHtml(item.presentation)}</small>` : '';
