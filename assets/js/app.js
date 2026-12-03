@@ -991,9 +991,12 @@
     }
 
     function comboTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>COMBO</th><th>LO QUE INCLUYE</th><th>COSTO MÁS ALTO DE COMPRA</th><th>DISPONIBLES</th><th>PRECIO DE VENTA</th><th>PRECIO DE FIADO</th><th></th></tr></thead><tbody>${items.map((item) => {
+        return `<div class="table-scroll"><table><thead><tr><th>COMBO</th><th>LO QUE INCLUYE</th><th>COSTO MÁS BARATO</th><th>DISPONIBLES</th><th>PRECIO DE VENTA</th><th>PRECIO DE FIADO</th><th></th></tr></thead><tbody>${items.map((item) => {
             const includedProducts = item.items.map((product) => `${escapeHtml(product.product_display || product.product_name)} × ${quantityText(product.quantity, product.product_key || product.product_name)}`).join('<br>');
-            return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>${Number(item.available_to_customers) === 1 ? 'Disponible para clientes' : 'Solo en compras'}</small><small>${countText(item.items.length, 'producto incluido', 'productos incluidos')}</small></span></td><td>${includedProducts}</td><td><strong class="price-cell">${money(item.highest_purchase_cost_usd)}</strong></td><td><span class="count-chip">${countText(item.available, 'combo', 'combos')}</span></td><td><strong class="price-cell">${money(item.sale_price_usd)}</strong></td><td><strong class="price-cell">${money(item.fiado_price_usd)}</strong></td><td>${rowActions('combo', item.id)}</td></tr>`;
+            const purchaseCost = item.lowest_purchase_cost_usd == null
+                ? '<strong class="price-cell">—</strong>'
+                : `<strong class="price-cell">${money(item.lowest_purchase_cost_usd)}</strong><small>${escapeHtml(item.lowest_purchase_supplier_name || 'Proveedor no registrado')}</small><small>Tasa Bs ${number(item.lowest_purchase_exchange_rate, 2)} / $</small>`;
+            return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>${Number(item.available_to_customers) === 1 ? 'Disponible para clientes' : 'Solo en compras'}</small><small>${countText(item.items.length, 'producto incluido', 'productos incluidos')}</small></span></td><td>${includedProducts}</td><td><span class="entity-primary">${purchaseCost}</span></td><td><span class="count-chip">${countText(item.available, 'combo', 'combos')}</span></td><td><strong class="price-cell">${money(item.sale_price_usd)}</strong></td><td><strong class="price-cell">${money(item.fiado_price_usd)}</strong></td><td>${rowActions('combo', item.id)}</td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 

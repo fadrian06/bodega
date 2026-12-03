@@ -2165,8 +2165,39 @@ function dashboardData(PDO $pdo): array
     }
     unset($product);
     $combos = $pdo->query('SELECT name AS id, name, sale_price_usd, fiado_price_usd, available_to_customers FROM combos ORDER BY name')->fetchAll();
+    $comboPurchaseCosts = $pdo->query(<<<'SQL'
+        SELECT pci.combo_name,
+               (CASE WHEN pci.currency = 'BS' THEN pci.subtotal / NULLIF(p.exchange_rate, 0) ELSE pci.subtotal END) / NULLIF(pci.quantity, 0) AS unit_cost_usd,
+               s.name AS supplier_name, pci.currency, p.exchange_rate,
+               p.date, p.time, p.id
+        FROM purchase_combo_items pci
+        JOIN purchases p ON p.id = pci.purchase_id
+        LEFT JOIN suppliers s ON s.rif = p.supplier_rif
+        WHERE pci.quantity > 0 AND (pci.currency <> 'BS' OR p.exchange_rate > 0)
+        ORDER BY pci.combo_name,
+                 (CASE WHEN pci.currency = 'BS' THEN pci.subtotal / NULLIF(p.exchange_rate, 0) ELSE pci.subtotal END) / NULLIF(pci.quantity, 0),
+                 p.date DESC, p.time DESC, p.id DESC
+        SQL)->fetchAll();
+    $lowestComboPurchaseByName = [];
+    foreach ($comboPurchaseCosts as $purchaseCost) {
+        $comboKey = mb_strtolower((string)$purchaseCost['combo_name']);
+        if (isset($lowestComboPurchaseByName[$comboKey])) {
+            continue;
+        }
+        $lowestComboPurchaseByName[$comboKey] = [
+            'cost_usd' => (float)$purchaseCost['unit_cost_usd'],
+            'supplier_name' => $purchaseCost['supplier_name'],
+            'currency' => (string)$purchaseCost['currency'],
+            'exchange_rate' => (float)$purchaseCost['exchange_rate'],
+        ];
+    }
     foreach ($combos as &$combo) {
         $combo['available_to_customers'] = (int)$combo['available_to_customers'];
+        $lowestComboPurchase = $lowestComboPurchaseByName[mb_strtolower((string)$combo['name'])] ?? null;
+        $combo['lowest_purchase_cost_usd'] = $lowestComboPurchase['cost_usd'] ?? null;
+        $combo['lowest_purchase_supplier_name'] = $lowestComboPurchase['supplier_name'] ?? null;
+        $combo['lowest_purchase_currency'] = $lowestComboPurchase['currency'] ?? null;
+        $combo['lowest_purchase_exchange_rate'] = $lowestComboPurchase['exchange_rate'] ?? null;
     }
     unset($combo);
     $comboItemsQuery = $pdo->prepare(<<<'SQL'
