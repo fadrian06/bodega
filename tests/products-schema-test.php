@@ -20,7 +20,7 @@ register_shutdown_function(static function (): void {
             || isset($newColumns['price_usd']) || !isset($newColumns['fiado_price_usd'])
             || !isset($newColumns['sale_price_usd']) || isset($newColumns['category']) || !isset($newColumns['category_name'])
             || !isset($newColumns['brand']) || !isset($newColumns['presentation']) || !isset($newColumns['aliases'])
-            || !isset($newColumns['purchase_name']) || !isset($newColumns['official_name'])
+            || isset($newColumns['purchase_name']) || !isset($newColumns['official_name'])
             || (int)($newColumns['code']['pk'] ?? 0) !== 1 || (int)($newColumns['name']['pk'] ?? 0) !== 0) {
             throw new RuntimeException('El esquema debe separar precios, categorías y datos descriptivos sin id, stock ni created_at.');
         }
@@ -46,15 +46,37 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('La actualización debe conservar los precios y convertir la categoría en una referencia activa.');
         }
         $legacyProductColumns = testTableColumns($legacyPdo, 'products');
-        $legacyMetadata = $legacyPdo->query("SELECT brand, presentation, aliases, code, official_name, purchase_name FROM products WHERE name = 'Producto anterior'")->fetch();
+        $legacyMetadata = $legacyPdo->query("SELECT brand, presentation, aliases, code, official_name FROM products WHERE name = 'Producto anterior'")->fetch();
         $legacyFiadoItemColumns = testTableColumns($legacyPdo, 'fiado_items');
         $legacyFiadoPrice = (float)$legacyPdo->query('SELECT product_fiado_price_usd FROM fiado_items WHERE id = 1')->fetchColumn();
         if (isset($legacyProductColumns['price_usd']) || isset($legacyProductColumns['category'])
             || $legacyMetadata['brand'] !== '' || $legacyMetadata['presentation'] !== '' || $legacyMetadata['aliases'] !== '[]'
-            || $legacyMetadata['code'] !== 'LEGACY-000001' || $legacyMetadata['official_name'] !== 'Producto anterior' || $legacyMetadata['purchase_name'] !== ''
+            || isset($legacyProductColumns['purchase_name'])
+            || $legacyMetadata['code'] !== 'LEGACY-000001' || $legacyMetadata['official_name'] !== 'Producto anterior'
             || isset($legacyFiadoItemColumns['product_price_usd'])
             || abs($legacyFiadoPrice - 3.25) > 0.0001) {
             throw new RuntimeException('La migración debe renombrar los campos anteriores sin perder sus valores.');
+        }
+
+        $metadataPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $metadataPdo->exec(<<<'SQL'
+            CREATE TABLE products (
+                code TEXT PRIMARY KEY,
+                name TEXT NOT NULL UNIQUE,
+                official_name TEXT NOT NULL,
+                purchase_name TEXT NOT NULL DEFAULT '',
+                aliases TEXT NOT NULL DEFAULT '[]',
+                brand TEXT NOT NULL DEFAULT '',
+                presentation TEXT NOT NULL DEFAULT ''
+            )
+            SQL);
+        $metadataPdo->exec("INSERT INTO products(code, name, official_name, purchase_name, aliases) VALUES ('PAN-001', 'Pan interno', 'Pan', 'Pan de avena', '[\"Pan integral\"]')");
+        ensureProductMetadataColumns($metadataPdo);
+        ensureProductMetadataColumns($metadataPdo);
+        $metadataColumns = testTableColumns($metadataPdo, 'products');
+        $metadataAliases = json_decode((string)$metadataPdo->query("SELECT aliases FROM products WHERE code = 'PAN-001'")->fetchColumn(), true);
+        if (isset($metadataColumns['purchase_name']) || $metadataAliases !== ['Pan de avena', 'Pan integral']) {
+            throw new RuntimeException('La migración debe mover el nombre de compra a aliases y eliminar su columna obsoleta.');
         }
 
         $partialPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);

@@ -332,12 +332,13 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .product-form-grid > :nth-child(1) { order: 2; }
 .product-form-grid > :nth-child(2) { order: 1; }
 .product-form-grid > :nth-child(3) { order: 3; }
+.product-form-grid .product-description-field, .product-form-grid .product-initial-stock-field { grid-column: 1 / -1; }
 .form-grid-three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .form-grid-three > .field { align-self: start; }
 .recipe-product-grid { grid-template-columns: minmax(0, 1fr); }
 .production-meta-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .category-form-grid { align-items: end; }
-.product-decimals-toggle { align-self: center; min-height: 39px; margin: 0; }
+.product-decimals-toggle { align-self: start; min-height: 39px; margin: 18px 0 0; }
 .category-active-toggle { min-height: 39px; flex-direction: row; align-items: center; gap: 9px; margin: 0 0 7px; }
 .category-active-toggle input { margin: 0; }
 .production-recipe-select { margin-bottom: 15px; }
@@ -349,7 +350,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .checkbox-field input:checked::after { width: 8px; height: 4px; border: solid #fff; border-width: 0 0 2px 2px; content: ''; transform: translateY(-1px) rotate(-45deg); }
 .checkbox-field input:focus-visible { outline: 3px solid rgba(77,139,92,.2); outline-offset: 2px; }
 .checkbox-field input:disabled { opacity: .55; cursor: not-allowed; }
-.checkbox-field.product-decimals-toggle { align-self: center; justify-self: start; margin: 0; }
+.checkbox-field.product-decimals-toggle { align-self: start; justify-self: start; margin: 18px 0 0; }
 .checkbox-field.product-decimals-toggle input { margin: 0; }
 .field-hint { color: #9ba69f; font-size: 9px; line-height: 1.4; }
 .button-bcv { width: 100%; margin-top: 10px; }

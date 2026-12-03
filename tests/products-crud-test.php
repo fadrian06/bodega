@@ -19,7 +19,7 @@ register_shutdown_function(static function (): void {
             'name' => 'Producto editable de prueba',
             'brand' => 'Marca de prueba',
             'presentation' => '140 GR',
-            'aliases' => 'Nombre alternativo, Otro nombre',
+            'aliases' => 'Nombre de compra, Nombre alternativo, Otro nombre',
             'category_name' => 'Abarrotes',
             'sale_price_usd' => '1,25',
             'fiado_price_usd' => '1,10',
@@ -27,6 +27,10 @@ register_shutdown_function(static function (): void {
         ]);
         if ($productName !== 'Producto editable de prueba' || abs(availableProductStock($pdo, $productName) - 5.5) > 0.0001) {
             throw new RuntimeException('El producto nuevo debe guardar sus existencias iniciales.');
+        }
+        $generatedCode = $pdo->query("SELECT code FROM products WHERE name = 'Producto editable de prueba'")->fetchColumn();
+        if ($generatedCode !== 'PRODUCTO-EDITABLE-DE-PRUEBA') {
+            throw new RuntimeException('El código opcional debe generarse a partir del nombre del producto.');
         }
         $categorizedProduct = array_values(array_filter(
             dashboardData($pdo)['products'],
@@ -37,11 +41,10 @@ register_shutdown_function(static function (): void {
         }
         if (($categorizedProduct['brand'] ?? null) !== 'Marca de prueba'
             || ($categorizedProduct['presentation'] ?? null) !== '140 GR'
-            || ($categorizedProduct['aliases'] ?? null) !== ['Nombre alternativo', 'Otro nombre']) {
+            || ($categorizedProduct['aliases'] ?? null) !== ['Nombre de compra', 'Nombre alternativo', 'Otro nombre']) {
             throw new RuntimeException('La marca, presentación y alias deben guardarse y aparecer en los datos del listado.');
         }
         $variantKey = saveEntity($pdo, 'product', [
-            'code' => 'PRODUCT-VARIANT-001',
             'name' => 'Producto editable de prueba',
             'brand' => 'Marca variante',
             'presentation' => '1 KG',
@@ -49,7 +52,10 @@ register_shutdown_function(static function (): void {
             'fiado_price_usd' => '1,10',
         ]);
         $sameOfficialName = array_values(array_filter(dashboardData($pdo)['products'], static fn(array $item): bool => $item['name'] === 'Producto editable de prueba'));
-        if (count($sameOfficialName) !== 2 || $variantKey === $productName || $sameOfficialName[0]['code'] === $sameOfficialName[1]['code']) {
+        $variantCodes = array_column($sameOfficialName, 'code');
+        if (count($sameOfficialName) !== 2 || $variantKey === $productName
+            || !in_array('PRODUCTO-EDITABLE-DE-PRUEBA-2', $variantCodes, true)
+            || !in_array('PRODUCTO-EDITABLE-DE-PRUEBA', $variantCodes, true)) {
             throw new RuntimeException('El nombre oficial puede repetirse en variantes y cada producto mantiene su propio código.');
         }
         $unitProductName = saveEntity($pdo, 'product', [
@@ -201,6 +207,30 @@ register_shutdown_function(static function (): void {
         $aliasPurchaseProduct = $pdo->query("SELECT product_name FROM purchase_items WHERE purchase_id = 'PRODUCT-ALIAS-PURCHASE'")->fetchColumn();
         if ($aliasPurchaseProduct !== $unitProductName) {
             throw new RuntimeException('Registrar una compra usando un alias debe asociarla al producto original.');
+        }
+        savePurchase($pdo, [
+            'id' => 'PRODUCT-GENERATED-CODE-PURCHASE',
+            'supplier_id' => 'J-12345678-9',
+            'purchase_date' => '2026-11-27',
+            'items' => [[
+                'description' => 'Descripción exacta de factura',
+                'official_name' => 'Producto creado desde compra',
+                'sale_price_usd' => '1,25',
+                'fiado_price_usd' => '1,10',
+                'quantity' => '1',
+                'subtotal' => '1',
+                'currency' => 'USD',
+            ]],
+        ]);
+        $purchaseCreatedProduct = array_values(array_filter(
+            dashboardData($pdo)['products'],
+            static fn(array $item): bool => $item['name'] === 'Producto creado desde compra'
+        ))[0] ?? null;
+        $invoiceDescription = $pdo->query("SELECT purchase_name FROM purchase_items WHERE purchase_id = 'PRODUCT-GENERATED-CODE-PURCHASE'")->fetchColumn();
+        if (($purchaseCreatedProduct['code'] ?? null) !== 'PRODUCTO-CREADO-DESDE-COMPRA'
+            || !in_array('Descripción exacta de factura', $purchaseCreatedProduct['aliases'] ?? [], true)
+            || $invoiceDescription !== 'Descripción exacta de factura') {
+            throw new RuntimeException('Una compra debe generar el código del producto, añadir la descripción como alias y conservarla en la factura.');
         }
         $stockEditName = saveEntity($pdo, 'product', [
             'name' => 'Producto para editar stock inicial',
