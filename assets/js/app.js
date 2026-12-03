@@ -1691,7 +1691,7 @@
     function normalizeDecimalInputs(container) {
         container.querySelectorAll('input').forEach((input) => {
             if (!decimalFieldNames.has(input.name) || input.type === 'hidden') return;
-            if (input.name === 'exchange_rate') return;
+            if (['exchange_rate', 'subtotal'].includes(input.name)) return;
             const value = input.value.trim().replace(',', '.');
             input.type = 'number';
             input.min = decimalFieldMinimums[input.name];
