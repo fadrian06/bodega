@@ -405,9 +405,13 @@
         form.querySelectorAll('.payment-input-purchase').forEach((row, index) => {
             if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
         });
-        const paymentRows = form.querySelector('[data-repeat="purchase-payments"]');
-        const paymentNotice = form.querySelector('.info-callout');
-        if (paymentRows && paymentNotice) paymentRows.previousElementSibling?.before(paymentNotice);
+        const totalGroup = form.querySelector('[data-total-usd]')?.closest('.purchase-form-total > div');
+        if (totalGroup && !totalGroup.querySelector('.purchase-vat-note')) {
+            const vatNote = document.createElement('small');
+            vatNote.className = 'purchase-vat-note';
+            vatNote.textContent = 'El total de la compra incluye el I.V.A.';
+            totalGroup.append(vatNote);
+        }
     }
 
     function prepareSaleForm(form) {
@@ -1299,7 +1303,7 @@
                 .filter(Boolean).map((description) => ({ description, label: productDisplayName(product) }))),
             ...(state.data.combos || []).map((combo) => ({ description: combo.name, label: 'Combo' })),
         ].map((option) => `<option value="${escapeHtml(option.description)}" label="${escapeHtml(option.label)}"></option>`).join('');
-        const paymentSection = `<div class="section-divider"><span>Registrar pagos</span><small>Opcional</small></div><div class="repeat-rows" data-repeat="purchase-payments">${paymentInputRow('purchase')}</div>${batchAddControl('add-purchase-payment', 'pagos')}<div class="info-callout">${icon('money', 17)}<span>El total estimado ya incluye el I.V.A. Los pagos en bolívares usan la tasa de compra.</span></div>`;
+        const paymentSection = `<div class="section-divider"><span>Registrar pagos</span><small class="purchase-payment-rate">Los pagos en bolívares usan la tasa de compra.</small></div><div class="repeat-rows" data-repeat="purchase-payments">${paymentInputRow('purchase')}</div>${batchAddControl('add-purchase-payment', 'pagos')}`;
         return `<input type="hidden" name="original_id" value="${escapeHtml(item?.id || '')}"><div class="form-grid form-grid-three">${field('id', 'ID de compra', item?.id || '', 'text', { placeholder: 'Ej. CMP-0001', required: false, hint: 'Déjalo vacío al registrar para generar un ID automáticamente.' })}${selectField('supplier_id', 'Proveedor asociado', supplierOptions, item?.supplier_id)}${field('customer_name', 'Nombre del cliente', item?.customer_name || '', 'text', { placeholder: 'Quién realizó la compra', list: 'purchase-customer-suggestions', required: false })}${field('purchase_date', 'Fecha', date, 'date')}${field('purchase_time', 'Hora', time, 'time', { required: false })}${field('exchange_rate', 'Tasa $ → Bs', item?.exchange_rate || '', 'number', { min: 0.000001, step: '0.000001', placeholder: 'Ej. 36.50', required: false, hint: 'Necesaria si registras subtotales o pagos en bolívares.' })}</div><datalist id="purchase-customer-suggestions">${userSuggestions}</datalist><datalist id="purchase-product-suggestions">${productSuggestions}</datalist><div class="purchase-items-section"><div class="section-divider"><span>Productos comprados</span><small>El precio de venta se sugiere desde el costo unitario</small></div><div class="repeat-rows" data-repeat="purchase-items">${items.map((row, index) => purchaseItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-purchase-item', 'productos')}</div>${field('vat_bs', 'I.V.A. (Bs)', vatBs, 'number', { min: 0, step: 'any', placeholder: '0,00', required: false, hint: 'Se desglosa del total estimado usando la tasa de compra.' })}<div class="form-total purchase-form-total" data-purchase-total><div data-total-net-group><span>Total neto</span><strong><span data-total-net-usd>$0.00</span> · <span data-total-net-bs>Bs 0,00</span></strong></div><div data-total-vat-group><span>I.V.A.</span><strong><span data-total-vat-usd>$0.00</span> · <span data-total-vat-bs>Bs 0,00</span></strong></div><div><span>Total de compra</span><strong><span data-total-usd>$0.00</span> · <span data-total-bs>Bs 0,00</span></strong></div></div>${paymentSection}`;
     }
 

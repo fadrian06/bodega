@@ -360,11 +360,13 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .permissions-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px 15px; }
 .checkbox-field.permission-option { min-width: 0; gap: 7px; margin: 5px 0 8px; }
 .permission-option span { overflow-wrap: anywhere; }
-.info-callout { display: flex; align-items: flex-start; gap: 9px; margin-top: 16px; padding: 10px 11px; border: 1px solid #e7f0e5; border-radius: 8px; color: #6f8373; background: #f6faf4; font-size: 9px; line-height: 1.5; }
+.info-callout { display: flex; align-items: center; gap: 9px; margin-top: 16px; padding: 10px 11px; border: 1px solid #e7f0e5; border-radius: 8px; color: #6f8373; background: #f6faf4; font-size: 9px; line-height: 1.5; }
 .info-callout svg { flex: 0 0 auto; color: #63926b; }
 .section-divider { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin: 18px 0 10px; padding-bottom: 9px; border-bottom: 1px solid #edf0ec; }
 .section-divider > span { color: #46564c; font-size: 11px; font-weight: 700; }
 .section-divider > small { color: #9aa49d; font-size: 9px; }
+.purchase-payment-rate { flex: 1; min-width: 0; text-align: right; line-height: 1.4; }
+.purchase-vat-note { color: #9aa49d; font-size: 9px; font-weight: 400; line-height: 1.4; }
 .fiado-stock-note { min-width: 0; max-width: 70%; text-align: right; line-height: 1.4; }
 .repeat-rows { display: flex; flex-direction: column; gap: 9px; }
 .repeat-rows[data-repeat="purchase-items"] { gap: 0; overflow: hidden; border: 1px solid #eef1ed; border-radius: 9px; background: #fcfdfb; }
@@ -736,7 +738,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     .welcome-row p, .collection-heading p, .panel-heading p, .table-toolbar p,
     .stat-label, .activity-copy small, .activity-date, .activity-amount small,
     .quick-action small, .summary-intro small, .summary-count, .entity-primary small,
-    .under-cell, .email-cell, .date-cell, .field-hint, .section-divider > small,
+    .under-cell, .email-cell, .date-cell, .field-hint, .section-divider > small, .purchase-vat-note,
     .detail-meta span, .payments-list .payment-copy small, .no-payments,
     .app-footer, .loading-screen p, .fatal-screen > p, .fatal-screen .muted,
     .auth-subtitle, .auth-note { color: #9aa99f; }
