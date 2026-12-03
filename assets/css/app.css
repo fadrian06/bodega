@@ -126,7 +126,9 @@ button:disabled { cursor: wait; opacity: .7; }
 .dashboard-grid { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(270px, .92fr); gap: 16px; margin-bottom: 16px; }
 .panel { border: 1px solid #e8ede7; border-radius: 12px; background: #fff; box-shadow: 0 3px 12px rgba(41,58,46,.025); }
 .recent-panel, .quick-panel { min-height: 286px; padding: 20px; }
+.recent-panel { padding-right: 0; padding-left: 0; }
 .panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.recent-panel .panel-heading { padding-right: 20px; padding-left: 20px; }
 .panel-heading h2, .table-toolbar h2 { margin: 0; font-family: 'Manrope', sans-serif; font-size: 14px; font-weight: 700; letter-spacing: -.25px; }
 .panel-heading p, .table-toolbar p { margin: 5px 0 0; color: #97a199; font-size: 10px; }
 .text-link { display: inline-flex; align-items: center; gap: 3px; padding: 2px; border: 0; color: #43835f; background: none; cursor: pointer; font-size: 10px; font-weight: 600; white-space: nowrap; }
@@ -147,8 +149,8 @@ button:disabled { cursor: wait; opacity: .7; }
 .activity-amount { min-width: 72px; font-size: 11px; font-weight: 700; text-align: right; }
 .activity-amount small { display: block; margin-top: 3px; color: #9ba69f; font-size: 9px; font-weight: 400; }
 .recent-activity, .movement-history { display: grid; gap: 0; }
-.movement-history { margin: 0; padding: 0 19px 19px; }
-.movement-history .activity-row, .recent-activity .activity-row { display: grid; grid-template-columns: 38px minmax(0, 1fr) minmax(70px, auto) minmax(90px, auto); gap: 10px; min-height: 68px; padding: 11px 2px; border: 0; border-top: 1px solid #f0f2ef; border-radius: 0; background: #fff; text-align: left; transition: background .13s; }
+.movement-history { margin: 0; padding: 0 0 19px; }
+.movement-history .activity-row, .recent-activity .activity-row { display: grid; grid-template-columns: 38px minmax(0, 1fr) minmax(70px, auto) minmax(90px, auto); gap: 10px; min-height: 68px; padding: 12px 20px; border: 0; border-top: 1px solid #f0f2ef; border-radius: 0; background: #fff; text-align: left; transition: background .13s; }
 .movement-history .activity-row:hover, .recent-activity .activity-row:hover { background: #fbfcfa; }
 .movement-history .activity-icon, .recent-activity .activity-icon { width: 35px; height: 35px; border-radius: 10px; }
 .movement-history .activity-copy, .recent-activity .activity-copy { gap: 4px; }
@@ -604,6 +606,8 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     .stat-note { max-width: 120px; font-size: 8px; }
     .dashboard-grid { gap: 11px; margin-bottom: 11px; }
     .recent-panel, .quick-panel { padding: 15px 13px; }
+    .recent-panel { padding-right: 0; padding-left: 0; }
+    .recent-panel .panel-heading { padding-right: 13px; padding-left: 13px; }
     .panel-heading h2 { font-size: 13px; }
     .panel-heading p { font-size: 9px; }
     .activity-row { gap: 7px; }
@@ -613,8 +617,8 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     .activity-date { min-width: 40px; }
     .activity-amount { min-width: 58px; font-size: 9px; }
     .activity-amount small { font-size: 8px; }
-    .movement-history { padding: 0 12px 13px; }
-    .movement-history .activity-row, .recent-activity .activity-row { grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: "icon copy date" "icon copy amount"; gap: 6px 9px; min-height: 70px; padding: 10px 0; }
+    .movement-history { padding: 0 0 13px; }
+    .movement-history .activity-row, .recent-activity .activity-row { grid-template-columns: 38px minmax(0, 1fr) auto; grid-template-areas: "icon copy date" "icon copy amount"; gap: 6px 9px; min-height: 70px; padding: 10px 13px; }
     .movement-history .activity-icon, .recent-activity .activity-icon { grid-area: icon; width: 36px; height: 36px; }
     .movement-history .activity-copy, .recent-activity .activity-copy { grid-area: copy; }
     .movement-history .activity-copy strong, .recent-activity .activity-copy strong { font-size: 10px; }
