@@ -19,10 +19,14 @@ register_shutdown_function(static function (): void {
         }
 
         $columns = array_column($pdo->query('PRAGMA table_info(stock_withdrawals)')->fetchAll(), 'name');
-        foreach (['id', 'product_name', 'date', 'quantity', 'reason', 'user_email'] as $column) {
+        foreach (['id', 'product_name', 'date', 'quantity', 'reason', 'user_email', 'sale_price_usd'] as $column) {
             if (!in_array($column, $columns, true)) {
                 throw new RuntimeException("Falta la columna {$column} en el historial de retiros.");
             }
+        }
+        $comboColumns = array_column($pdo->query('PRAGMA table_info(stock_combo_withdrawals)')->fetchAll(), 'name');
+        if (!in_array('sale_price_usd', $comboColumns, true)) {
+            throw new RuntimeException('Falta el precio de venta histórico en el historial de retiros de combos.');
         }
         $userForeignKey = array_filter(
             $pdo->query('PRAGMA foreign_key_list(stock_withdrawals)')->fetchAll(),
@@ -58,6 +62,20 @@ register_shutdown_function(static function (): void {
             || !array_filter($legacyForeignKeys, static fn(array $foreignKey): bool => $foreignKey['table'] === 'users'
                 && $foreignKey['from'] === 'user_email' && $foreignKey['to'] === 'email')) {
             throw new RuntimeException('La migración debe preservar los retiros existentes y añadir la FK de forma idempotente.');
+        }
+
+        $legacyPricesPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $legacyPricesPdo->exec(<<<'SQL'
+            CREATE TABLE stock_withdrawals (id INTEGER PRIMARY KEY, product_name TEXT NOT NULL, date TEXT NOT NULL, quantity REAL NOT NULL, reason TEXT NOT NULL);
+            CREATE TABLE stock_combo_withdrawals (id INTEGER PRIMARY KEY, combo_name TEXT NOT NULL, date TEXT NOT NULL, quantity REAL NOT NULL, reason TEXT NOT NULL, user_email TEXT NOT NULL);
+            INSERT INTO stock_withdrawals VALUES (1, 'Producto antiguo', '2026-11-29', 1, 'personal');
+            INSERT INTO stock_combo_withdrawals VALUES (1, 'Combo antiguo', '2026-11-29', 1, 'gift', 'retirador@gmail.com');
+            SQL);
+        ensureWithdrawalSalePriceColumns($legacyPricesPdo);
+        ensureWithdrawalSalePriceColumns($legacyPricesPdo);
+        if ($legacyPricesPdo->query('SELECT sale_price_usd FROM stock_withdrawals WHERE id = 1')->fetchColumn() !== null
+            || $legacyPricesPdo->query('SELECT sale_price_usd FROM stock_combo_withdrawals WHERE id = 1')->fetchColumn() !== null) {
+            throw new RuntimeException('La migración debe preservar los retiros históricos sin inventar sus precios de venta.');
         }
 
         $pdo->prepare('INSERT INTO users(email) VALUES (?)')->execute(['retirador@gmail.com']);
@@ -169,6 +187,98 @@ register_shutdown_function(static function (): void {
         if (abs(availableProductStock($pdo, $renamedProduct) - 10) > 0.0001
             || dashboardData($pdo)['withdrawals'] !== []) {
             throw new RuntimeException('Al borrar todos los retiros, se debe restaurar el inventario y vaciar el historial.');
+        }
+
+        $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor de retiros', 'J-WITHDRAWAL-COST']);
+        $comboProductName = saveEntity($pdo, 'product', [
+            'name' => 'Producto componente retirado',
+            'sale_price_usd' => '3',
+            'fiado_price_usd' => '3',
+        ]);
+        savePurchase($pdo, [
+            'id' => 'WITHDRAWAL-COST-PURCHASE',
+            'supplier_id' => 'J-WITHDRAWAL-COST',
+            'purchase_date' => '2026-11-30',
+            'purchase_time' => '08:00',
+            'exchange_rate' => '100',
+            'items' => [
+                ['description' => 'Arroz retirado', 'sale_price_usd' => '2', 'fiado_price_usd' => '1.75', 'quantity' => '4', 'subtotal' => '20', 'currency' => 'USD'],
+                ['description' => 'Producto componente retirado', 'sale_price_usd' => '3', 'fiado_price_usd' => '3', 'quantity' => '4', 'subtotal' => '12', 'currency' => 'USD'],
+            ],
+        ]);
+        saveEntity($pdo, 'combo', [
+            'name' => 'Combo retirado con costo',
+            'sale_price_usd' => '10',
+            'fiado_price_usd' => '10',
+            'items' => [
+                ['product_name' => $renamedProduct, 'quantity' => '2'],
+                ['product_name' => $comboProductName, 'quantity' => '1'],
+            ],
+        ]);
+        saveEntity($pdo, 'withdrawal', [
+            'product_name' => $renamedProduct,
+            'withdrawal_date' => '2026-11-30',
+            'quantity' => '1',
+            'reason' => 'personal',
+        ]);
+        saveEntity($pdo, 'withdrawal', [
+            'item_type' => 'combo',
+            'combo_name' => 'Combo retirado con costo',
+            'withdrawal_date' => '2026-11-30',
+            'quantity' => '1',
+            'reason' => 'gift',
+        ]);
+        $openingOnlyProduct = saveEntity($pdo, 'product', [
+            'name' => 'Producto retirado sin costo conocido',
+            'sale_price_usd' => '3',
+            'fiado_price_usd' => '3',
+            'initial_stock' => '2',
+        ]);
+        saveEntity($pdo, 'withdrawal', [
+            'product_name' => $openingOnlyProduct,
+            'withdrawal_date' => '2026-11-30',
+            'quantity' => '1',
+            'reason' => 'personal',
+        ]);
+
+        $costedWithdrawals = dashboardData($pdo)['withdrawals'];
+        $directCost = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['item_type'] === 'product' && $item['product_name'] === $renamedProduct))[0] ?? null;
+        $comboCost = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['item_type'] === 'combo' && $item['product_name'] === 'Combo retirado con costo'))[0] ?? null;
+        $unknownCost = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['product_name'] === $openingOnlyProduct))[0] ?? null;
+        if (!$directCost || abs((float)($directCost['withdrawal_value_usd'] ?? 0) - 2) > 0.0001 || (int)($directCost['value_complete'] ?? 0) !== 1
+            || abs((float)$pdo->query('SELECT sale_price_usd FROM stock_withdrawals WHERE id = ' . (int)$directCost['id'])->fetchColumn() - 2) > 0.0001) {
+            throw new RuntimeException('El valor de un retiro de producto debe usar y guardar el precio de venta vigente al anotarlo.');
+        }
+        if (!$comboCost || abs((float)($comboCost['withdrawal_value_usd'] ?? 0) - 10) > 0.0001 || (int)($comboCost['value_complete'] ?? 0) !== 1
+            || abs((float)$pdo->query('SELECT sale_price_usd FROM stock_combo_withdrawals WHERE id = ' . (int)$comboCost['id'])->fetchColumn() - 10) > 0.0001) {
+            throw new RuntimeException('El valor de un retiro de combo debe usar y guardar el precio histórico del combo, no los costos de sus componentes.');
+        }
+        if (!$unknownCost || abs((float)($unknownCost['withdrawal_value_usd'] ?? 0) - 3) > 0.0001 || (int)($unknownCost['value_complete'] ?? 0) !== 1) {
+            throw new RuntimeException('Un retiro de inventario inicial debe valorarse con el precio de venta histórico, aunque no existan compras.');
+        }
+        $pdo->exec('UPDATE products SET sale_price_usd = 99 WHERE name = ' . $pdo->quote($renamedProduct));
+        $pdo->exec("UPDATE combos SET sale_price_usd = 99 WHERE name = 'Combo retirado con costo'");
+        saveEntity($pdo, 'withdrawal', [
+            'id' => $directCost['id'],
+            'product_name' => $renamedProduct,
+            'withdrawal_date' => '2026-11-30',
+            'quantity' => '1',
+            'reason' => 'personal',
+        ]);
+        saveEntity($pdo, 'withdrawal', [
+            'id' => $comboCost['id'],
+            'item_type' => 'combo',
+            'combo_name' => 'Combo retirado con costo',
+            'withdrawal_date' => '2026-11-30',
+            'quantity' => '1',
+            'reason' => 'gift',
+        ]);
+        $updatedWithdrawals = dashboardData($pdo)['withdrawals'];
+        $updatedDirectCost = array_values(array_filter($updatedWithdrawals, static fn(array $item): bool => $item['id'] === $directCost['id'] && $item['item_type'] === 'product'))[0] ?? null;
+        $updatedComboCost = array_values(array_filter($updatedWithdrawals, static fn(array $item): bool => $item['id'] === $comboCost['id'] && $item['item_type'] === 'combo'))[0] ?? null;
+        if (!$updatedDirectCost || abs((float)$updatedDirectCost['withdrawal_value_usd'] - 2) > 0.0001
+            || !$updatedComboCost || abs((float)$updatedComboCost['withdrawal_value_usd'] - 10) > 0.0001) {
+            throw new RuntimeException('Cambiar los precios actuales del catálogo no debe alterar el valor histórico de retiros guardado.');
         }
 
         fwrite(STDOUT, "withdrawals-test-passed\n");

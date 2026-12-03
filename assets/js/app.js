@@ -840,6 +840,15 @@
 
     function renderDashboard() {
         const overview = state.data?.dashboard || {};
+        const salesIncome = Number(overview.sales_total_usd) || 0;
+        const fiadosIncome = Number(overview.fiados_paid_usd) || 0;
+        const combinedIncome = salesIncome + fiadosIncome;
+        const incomeNote = `Ventas: ${money(salesIncome)} · Fiados: ${money(fiadosIncome)}`;
+        const withdrawals = state.data?.withdrawals || [];
+        const withdrawalValue = withdrawals.reduce((total, item) => total + (Number(item.withdrawal_value_usd) || 0), 0);
+        const withdrawalsWithoutPrice = withdrawals.filter((item) => Number(item.value_complete) !== 1).length;
+        const withdrawalValueLabel = withdrawalsWithoutPrice ? 'Valor parcial de retiros' : 'Valor de retiros';
+        const withdrawalsNote = countText(withdrawals.length, 'retiro', 'retiros');
         const latest = movementItems().slice(0, 5);
         const hour = new Date().getHours();
         const greeting = hour < 12 ? 'Buenos días' : hour < 19 ? 'Buenas tardes' : 'Buenas noches';
@@ -852,15 +861,15 @@
             ['withdrawals', 'new-withdrawal', 'gift', 'Anotar retiro', 'Consumo o regalo', 'quick-icon-orange'],
         ].filter(([permission]) => hasPermission(permission));
         const miniPanels = [
-            hasPermission('suppliers') ? `<div class="panel mini-panel"><div class="mini-icon mint-icon">${icon('store', 20)}</div><div><span class="mini-label">PROVEEDORES</span><strong>${number(overview.suppliers_count || 0, 0)}</strong></div><button data-view="suppliers" aria-label="Ver proveedores">${icon('arrow', 17)}</button></div>` : '',
-            hasPermission('clients') ? `<div class="panel mini-panel"><div class="mini-icon blue-icon">${icon('users', 20)}</div><div><span class="mini-label">CLIENTES</span><strong>${number(overview.clients_count || 0, 0)}</strong></div><button data-view="clients" aria-label="Ver clientes">${icon('arrow', 17)}</button></div>` : '',
-            hasPermission('products') ? `<div class="panel mini-panel mini-alert"><div class="mini-icon peach-icon">${icon('alert', 20)}</div><div><span class="mini-label">PRODUCTOS POR REPONER</span><strong>${number(overview.low_stock_count || 0, 0)}</strong></div><button data-view="products" aria-label="Ver inventario">${icon('arrow', 17)}</button></div>` : '',
+            hasPermission('suppliers') ? `<div class="panel mini-panel"><div class="mini-icon mint-icon">${icon('store', 20)}</div><div><span class="mini-label">PROVEEDORES</span><strong>${number(overview.suppliers_count || 0, 0)}</strong><small>${overview.most_frequent_supplier_name ? `Más frecuente: ${escapeHtml(overview.most_frequent_supplier_name)} · ${countText(overview.most_frequent_supplier_purchase_count || 0, 'compra', 'compras')}` : 'Sin compras registradas'}</small></div><button data-view="suppliers" aria-label="Ver proveedores">${icon('arrow', 17)}</button></div>` : '',
+            hasPermission('clients') ? `<div class="panel mini-panel"><div class="mini-icon blue-icon">${icon('users', 20)}</div><div><span class="mini-label">CLIENTES</span><strong>${number(overview.clients_count || 0, 0)}</strong><small>${countText(overview.clients_with_fiados_count || 0, 'cliente con fiados pendientes', 'clientes con fiados pendientes')}</small></div><button data-view="clients" aria-label="Ver clientes">${icon('arrow', 17)}</button></div>` : '',
+            hasPermission('products') ? `<div class="panel mini-panel"><div class="mini-icon blue-icon">${icon('box', 20)}</div><div><span class="mini-label">PRODUCTOS EN INVENTARIO</span><strong>${number(overview.products_stock || 0, 0)}</strong><small>${countText(overview.products_count || 0, 'producto', 'productos')} · ${countText(overview.low_stock_count || 0, 'por reponer', 'por reponer')}</small></div><button data-view="products" aria-label="Ver inventario">${icon('arrow', 17)}</button></div>` : '',
         ].filter(Boolean).join('');
         return `<section class="welcome-row"><div><h1>${greeting}, ${escapeHtml(greetingName)} <span class="wave">✳</span></h1><p>Esto es lo que está pasando en tu bodega.</p></div></section>
             <section class="stats-grid">
-                ${statCard('Ingresos por fiados', money(overview.fiados_paid_usd || 0), countText(overview.fiados_count || 0, 'fiado anotado', 'fiados anotados'), 'money', 'mint')}
+                ${statCard('Ingresos totales', money(combinedIncome), incomeNote, 'money', 'mint')}
                 ${statCard('Fiados por cobrar', money(overview.fiados_balance_usd || 0), countText(overview.fiados_open_count || 0, 'fiado pendiente', 'fiados pendientes'), 'credit', 'peach')}
-                ${statCard('Productos en inventario', number(overview.products_stock || 0, 0), countText(overview.products_count || 0, 'producto diferente', 'productos diferentes'), 'box', 'blue')}
+                ${hasPermission('withdrawals') ? statCard(withdrawalValueLabel, money(withdrawalValue), withdrawalsNote, 'gift', 'peach') : ''}
                 ${statCard('Compras registradas', money(overview.purchases_total_usd || 0), countText(overview.purchases_count || 0, 'compra en total', 'compras en total'), 'cart', 'lilac')}
             </section>
             <section class="dashboard-grid"><div class="panel recent-panel"><div class="panel-heading"><div><h2>Actividad reciente</h2><p>Los últimos movimientos de tu bodega.</p></div>${hasMovementPermission() ? `<button class="text-link" data-view="movements">Ver movimientos ${icon('chevron', 14)}</button>` : ''}</div>${latest.length ? `<div class="activity-list recent-activity">${latest.map((item) => renderActivity(item)).join('')}</div>` : emptyState('receipt', 'Tu actividad aparecerá aquí', 'Cuando registres compras, ventas, producción, fiados o retiros, verás tus movimientos más recientes.')}</div>
