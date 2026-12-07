@@ -1,17 +1,6 @@
 <?php
 declare(strict_types=1);
 
-if (PHP_VERSION_ID < 80428) {
-    http_response_code(503);
-    header('Content-Type: application/json; charset=utf-8');
-    header('Cache-Control: no-store');
-    echo json_encode([
-        'error' => 'La API requiere PHP 8.4.28 o superior.',
-        'php_version' => PHP_VERSION,
-    ], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-    exit;
-}
-
 $cookiePath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/') ?: '/';
 session_name('bodega_session');
 session_set_cookie_params([
