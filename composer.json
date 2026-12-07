@@ -1,5 +1,8 @@
 {
     "require": {
         "php": ">=8.4.28"
+    },
+    "scripts": {
+        "test": "@php tests/run.php"
     }
 }
