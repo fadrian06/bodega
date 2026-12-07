@@ -148,6 +148,7 @@
         { id: 'clients', label: 'Clientes', icon: 'users', group: 'Administración' },
         { id: 'users', label: 'Usuarios', icon: 'shield', group: 'Administración' },
         { id: 'roles', label: 'Roles', icon: 'shield', group: 'Administración' },
+        { id: 'settings', label: 'Respaldos', icon: 'download', group: 'Administración' },
     ];
     const meta = {
         purchases: { entity: 'purchase', title: 'Compras', singular: 'compra', icon: 'cart', description: 'Registra compras, costos y pagos a proveedores.' },
@@ -280,6 +281,8 @@
         alert: '<path d="m10.3 3.9-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
         chevrondown: '<path d="m6 9 6 6 6-6"/>',
         receipt: '<path d="M4 3h16v18l-3-2-3 2-3-2-3 2-4-2V3Z"/><path d="M8 8h8M8 12h8M8 16h3"/>',
+        download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
+        upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M12 16V4m-5 5 5-5 5 5"/>',
     };
 
     function icon(name, size = 20) {
@@ -734,6 +737,68 @@
         return payload;
     }
 
+    async function downloadBackup(button) {
+        button.disabled = true;
+        try {
+            const response = await fetch(`${API}?action=backup`, { credentials: 'same-origin' });
+            if (!response.ok) {
+                let payload = {};
+                try { payload = await response.json(); } catch {}
+                throw new Error(payload.error || 'No se pudo descargar el respaldo.');
+            }
+            const blob = await response.blob();
+            const filename = response.headers.get('Content-Disposition')?.match(/filename="?([^";]+)"?/i)?.[1] || `bodega-respaldo-${new Date().toISOString().slice(0, 10)}.json`;
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            document.body.append(link);
+            link.click();
+            link.remove();
+            window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+            toast('El respaldo se descargó. Guárdalo en un lugar seguro.');
+        } catch (error) {
+            toast(error.message, 'error');
+        } finally {
+            button.disabled = false;
+        }
+    }
+
+    async function restoreBackup(form) {
+        const file = form.elements.backup_file.files?.[0];
+        if (!file) {
+            toast('Selecciona un archivo de respaldo.', 'error');
+            return;
+        }
+        if (!await askConfirmation(
+            'Restaurar respaldo',
+            'Esta acción reemplazará toda la información actual de la bodega y no se puede deshacer. ¿Quieres continuar?',
+            { confirmLabel: 'Restaurar', iconName: 'alert' }
+        )) return;
+
+        const submit = form.querySelector('[type="submit"]');
+        submit.disabled = true;
+        try {
+            const payload = new FormData();
+            payload.append('backup', file);
+            const response = await fetch(`${API}?action=restore_backup`, {
+                method: 'POST',
+                credentials: 'same-origin',
+                headers: { 'X-CSRF-Token': state.csrf },
+                body: payload,
+            });
+            let result = {};
+            try { result = await response.json(); } catch {}
+            if (!response.ok) throw new Error(result.error || 'No se pudo restaurar el respaldo.');
+            form.reset();
+            await boot();
+            toast('El respaldo se restauró correctamente.');
+        } catch (error) {
+            toast(error.message, 'error');
+            submit.disabled = false;
+        }
+    }
+
     async function boot() {
         saveScrollPositions();
         root.innerHTML = '<div class="loading-screen"><img class="loading-mark" src="assets/img/favicon.svg" alt=""><span class="spinner"></span><p>Preparando tu bodega…</p></div>';
@@ -859,7 +924,7 @@
                 <div class="sidebar-bottom"><div class="sidebar-tip"><span class="tip-icon">${icon('spark', 17)}</span><div><strong>Un buen día empieza aquí</strong><p>Registra tus movimientos al momento y mantén todo al día.</p></div></div><button class="sidebar-user" data-action="profile">${avatarMarkup(state.user, 'avatar')}<span class="sidebar-user-copy"><strong>${escapeHtml(state.user?.name || 'Usuario')}</strong><small>${escapeHtml(state.user?.email || '')}</small></span><span class="user-menu-icon">${icon('dots', 18)}</span></button></div>
             </aside>
             <div class="main-area"><header class="topbar"><button class="mobile-menu" data-action="toggle-menu" aria-label="Abrir menú">${icon('menu', 21)}</button><div class="breadcrumb"><span>${escapeHtml(state.brandName)}</span>${icon('chevron', 14)}<strong>${current.label}</strong></div><div class="topbar-actions"><div class="today-pill">${icon('calendar', 16)}<span>${new Intl.DateTimeFormat('es-VE', { weekday: 'short', day: 'numeric', month: 'short' }).format(new Date())}</span></div><button class="topbar-icon" data-action="logout" title="Cerrar sesión" aria-label="Cerrar sesión">${icon('logout', 18)}</button></div></header>
-                <main class="page-content">${state.view === 'no-access' ? emptyState('shield', 'Sin permisos asignados', 'Pide a un administrador que asigne un rol con acceso a una o más secciones.') : state.view === 'dashboard' ? renderDashboard() : state.view === 'movements' ? renderMovements() : renderCollection(state.view)}</main>
+                <main class="page-content">${state.view === 'no-access' ? emptyState('shield', 'Sin permisos asignados', 'Pide a un administrador que asigne un rol con acceso a una o más secciones.') : state.view === 'dashboard' ? renderDashboard() : state.view === 'movements' ? renderMovements() : state.view === 'settings' ? renderBackups() : renderCollection(state.view)}</main>
                 <footer class="app-footer"><span>Hecho para el día a día de tu bodega</span><span>${escapeHtml(state.brandName.toLocaleUpperCase('es'))} <i>✳</i></span></footer>
             </div><div class="sidebar-scrim" data-action="close-menu"></div><div id="overlay-root"></div><div class="toast" id="toast" role="status"></div>
         </div>`;
@@ -967,6 +1032,14 @@
             <section class="collection-summary"><div class="summary-intro"><span class="summary-icon">${icon('receipt', 20)}</span><span><strong>${number(items.length, 0)} ${items.length === 1 ? 'movimiento' : 'movimientos'}</strong><small>Ordenados por fecha, del más reciente al más antiguo.</small></span></div><div class="summary-count"><span class="summary-dot"></span>Información actualizada</div></section>
             <section class="panel table-panel"><div class="table-toolbar"><div><h2>Historial de movimientos</h2><p>${filtered.length} ${filtered.length === 1 ? 'movimiento' : 'movimientos'}</p></div><label class="table-search">${icon('search', 17)}<input type="search" placeholder="Buscar movimientos..." value="${escapeHtml(state.query)}" data-search aria-label="Buscar movimientos"></label></div>
                 ${filtered.length ? `<div class="activity-list movement-history">${filtered.map((item) => renderActivity(item)).join('')}</div>` : emptyState(query ? 'search' : 'receipt', query ? 'No encontramos resultados' : 'Todavía no hay movimientos', query ? 'Prueba con otro término de búsqueda.' : 'Cuando registres una compra, venta, fiado, producción o retiro, aparecerá aquí.')}
+            </section>`;
+    }
+
+    function renderBackups() {
+        return `<section class="collection-heading"><div><div class="heading-kicker"><span>${icon('shield', 15)}</span> SEGURIDAD</div><h1>Respaldos</h1><p>Guarda una copia de la información de tu bodega y restáurala cuando lo necesites.</p></div></section>
+            <section class="backup-grid">
+                <article class="panel backup-panel"><span class="backup-icon">${icon('download', 21)}</span><h2>Descargar respaldo</h2><p>Descarga un archivo JSON con los registros y la configuración guardada en la base de datos.</p><div class="info-callout">${icon('shield', 17)}<span>Guarda el archivo en un lugar seguro. No incluye credenciales de conexión ni secretos del servidor.</span></div><button class="button button-primary" type="button" data-action="download-backup">${icon('download', 17)} Descargar respaldo</button></article>
+                <article class="panel backup-panel"><span class="backup-icon backup-icon-restore">${icon('upload', 21)}</span><h2>Restaurar respaldo</h2><p>Elige un respaldo JSON creado por esta aplicación y compatible con la base de datos actual.</p><form class="backup-form" data-backup-form><label class="field backup-file-field"><span>Archivo de respaldo</span><input type="file" name="backup_file" accept=".json,application/json" required></label><div class="backup-warning">${icon('alert', 17)}<span>La restauración reemplazará toda la información actual. Descarga un respaldo antes de continuar.</span></div><button class="button button-outline" type="submit">${icon('upload', 17)} Restaurar respaldo</button></form></article>
             </section>`;
     }
 
@@ -2297,6 +2370,7 @@
         if (action === 'confirm-cancel') return resolveConfirmation(false);
         if (action === 'confirm-accept') return resolveConfirmation(true);
         if (action === 'confirm-backdrop-close' && shouldCloseBackdrop(event, button)) return resolveConfirmation(false);
+        if (action === 'download-backup') return downloadBackup(button);
         if (action === 'create') return editEntity(entity);
         if (action === 'edit') {
             return editEntity(entity, id);
@@ -2454,6 +2528,10 @@
         if (form.matches('[data-fiado-report-form]')) {
             event.preventDefault();
             return generateFiadoReport(form);
+        }
+        if (form.matches('[data-backup-form]')) {
+            event.preventDefault();
+            return restoreBackup(form);
         }
         if (form.matches('[data-entity-form]')) {
             event.preventDefault();

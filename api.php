@@ -1779,6 +1779,197 @@ function db(): PDO
     return $pdo;
 }
 
+function quoteDatabaseIdentifier(PDO $pdo, string $identifier): string
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        return '`' . str_replace('`', '``', $identifier) . '`';
+    }
+    return '"' . str_replace('"', '""', $identifier) . '"';
+}
+
+function databaseBackupTables(PDO $pdo): array
+{
+    $applicationTables = [
+        'roles', 'role_permissions', 'users', 'app_settings', 'categories', 'suppliers', 'clients', 'products',
+        'product_opening_stocks', 'purchases', 'purchase_items', 'purchase_payments', 'fiados', 'fiado_items',
+        'fiado_payments', 'productions', 'production_inputs', 'production_recipes', 'production_recipe_inputs',
+        'stock_withdrawals', 'combos', 'combo_products', 'fiado_combo_items', 'fiado_combo_item_products',
+        'stock_combo_withdrawals', 'stock_combo_withdrawal_products', 'purchase_combo_items', 'sales',
+        'sale_payments', 'sale_items', 'sale_combo_item_products', 'brands',
+    ];
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $rows = $pdo->query('SHOW FULL TABLES')->fetchAll(PDO::FETCH_NUM);
+        $existingTables = array_values(array_map(
+            static fn(array $row): string => (string)$row[0],
+            array_filter($rows, static fn(array $row): bool => ($row[1] ?? '') === 'BASE TABLE')
+        ));
+    } else {
+        $existingTables = array_map('strval', $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")->fetchAll(PDO::FETCH_COLUMN));
+    }
+    if (array_diff($applicationTables, $existingTables)) {
+        throw new RuntimeException('No están disponibles todas las tablas de la aplicación para respaldar la base de datos.');
+    }
+    $tables = $applicationTables;
+    sort($tables, SORT_STRING);
+    return $tables;
+}
+
+function databaseBackupColumns(PDO $pdo, string $table): array
+{
+    $quotedTable = quoteDatabaseIdentifier($pdo, $table);
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        return array_map('strval', array_column($pdo->query("SHOW COLUMNS FROM {$quotedTable}")->fetchAll(), 'Field'));
+    }
+    return array_map('strval', array_column($pdo->query("PRAGMA table_info({$quotedTable})")->fetchAll(), 'name'));
+}
+
+function databaseBackupOrder(PDO $pdo, array $tables): array
+{
+    $available = array_fill_keys($tables, true);
+    $dependencies = array_fill_keys($tables, []);
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $references = $pdo->query(<<<'SQL'
+            SELECT TABLE_NAME, REFERENCED_TABLE_NAME
+            FROM information_schema.KEY_COLUMN_USAGE
+            WHERE CONSTRAINT_SCHEMA = DATABASE() AND REFERENCED_TABLE_NAME IS NOT NULL
+            SQL)->fetchAll();
+        foreach ($references as $reference) {
+            $table = (string)$reference['TABLE_NAME'];
+            $parent = (string)$reference['REFERENCED_TABLE_NAME'];
+            if (isset($available[$table], $available[$parent]) && $table !== $parent) {
+                $dependencies[$table][$parent] = true;
+            }
+        }
+    } else {
+        foreach ($tables as $table) {
+            $quotedTable = quoteDatabaseIdentifier($pdo, $table);
+            foreach ($pdo->query("PRAGMA foreign_key_list({$quotedTable})")->fetchAll() as $reference) {
+                $parent = (string)$reference['table'];
+                if (isset($available[$parent]) && $table !== $parent) {
+                    $dependencies[$table][$parent] = true;
+                }
+            }
+        }
+    }
+
+    $ordered = [];
+    $visited = [];
+    $visiting = [];
+    $visit = function (string $table) use (&$visit, &$ordered, &$visited, &$visiting, $dependencies): void {
+        if (isset($visited[$table])) {
+            return;
+        }
+        if (isset($visiting[$table])) {
+            throw new ApiException('El esquema contiene una relación circular que no se puede restaurar.');
+        }
+        $visiting[$table] = true;
+        foreach (array_keys($dependencies[$table]) as $parent) {
+            $visit($parent);
+        }
+        unset($visiting[$table]);
+        $visited[$table] = true;
+        $ordered[] = $table;
+    };
+    foreach ($tables as $table) {
+        $visit($table);
+    }
+    return $ordered;
+}
+
+function createDatabaseBackup(PDO $pdo): array
+{
+    $tables = [];
+    foreach (databaseBackupTables($pdo) as $table) {
+        $columns = databaseBackupColumns($pdo, $table);
+        $quotedTable = quoteDatabaseIdentifier($pdo, $table);
+        $tables[$table] = [
+            'columns' => $columns,
+            'rows' => $pdo->query("SELECT * FROM {$quotedTable}")->fetchAll(PDO::FETCH_NUM),
+        ];
+    }
+    return [
+        'format' => 'bodega-backup',
+        'version' => 1,
+        'driver' => (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME),
+        'created_at' => gmdate(DATE_ATOM),
+        'tables' => $tables,
+    ];
+}
+
+function restoreDatabaseBackup(PDO $pdo, array $backup): void
+{
+    $driver = (string)$pdo->getAttribute(PDO::ATTR_DRIVER_NAME);
+    if (($backup['format'] ?? null) !== 'bodega-backup' || ($backup['version'] ?? null) !== 1
+        || ($backup['driver'] ?? null) !== $driver || !is_array($backup['tables'] ?? null)) {
+        throw new ApiException('El archivo no es un respaldo compatible con esta base de datos.');
+    }
+
+    $currentTables = databaseBackupTables($pdo);
+    $backupTables = array_keys($backup['tables']);
+    sort($backupTables, SORT_STRING);
+    if ($backupTables !== $currentTables) {
+        throw new ApiException('El respaldo no contiene todas las tablas de esta versión de la aplicación.');
+    }
+
+    foreach ($currentTables as $table) {
+        $storedTable = $backup['tables'][$table];
+        if (!is_array($storedTable) || !is_array($storedTable['columns'] ?? null)
+            || !array_is_list($storedTable['columns']) || $storedTable['columns'] !== databaseBackupColumns($pdo, $table)
+            || !is_array($storedTable['rows'] ?? null) || !array_is_list($storedTable['rows'])) {
+            throw new ApiException('La estructura del respaldo no coincide con la base de datos actual.');
+        }
+        foreach ($storedTable['rows'] as $row) {
+            if (!is_array($row) || !array_is_list($row) || count($row) !== count($storedTable['columns'])) {
+                throw new ApiException('El respaldo contiene filas con una estructura inválida.');
+            }
+            foreach ($row as $value) {
+                if (!is_scalar($value) && $value !== null) {
+                    throw new ApiException('El respaldo contiene valores que no son válidos.');
+                }
+            }
+        }
+    }
+
+    $orderedTables = databaseBackupOrder($pdo, $currentTables);
+    try {
+        $pdo->beginTransaction();
+        foreach (array_reverse($orderedTables) as $table) {
+            $quotedTable = quoteDatabaseIdentifier($pdo, $table);
+            $pdo->exec("DELETE FROM {$quotedTable}");
+        }
+        if ($driver === 'sqlite' && $pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'")->fetchColumn()) {
+            $pdo->exec('DELETE FROM sqlite_sequence');
+        }
+
+        foreach ($orderedTables as $table) {
+            $columns = $backup['tables'][$table]['columns'];
+            $rows = $backup['tables'][$table]['rows'];
+            if (!$rows) {
+                continue;
+            }
+            $quotedTable = quoteDatabaseIdentifier($pdo, $table);
+            $quotedColumns = implode(', ', array_map(static fn(string $column): string => quoteDatabaseIdentifier($pdo, $column), $columns));
+            $placeholders = implode(', ', array_fill(0, count($columns), '?'));
+            $insert = $pdo->prepare("INSERT INTO {$quotedTable} ({$quotedColumns}) VALUES ({$placeholders})");
+            foreach ($rows as $row) {
+                $insert->execute($row);
+            }
+        }
+        if ($driver === 'sqlite' && $pdo->query('PRAGMA foreign_key_check')->fetch()) {
+            throw new ApiException('El respaldo contiene relaciones inválidas. No se aplicaron cambios.');
+        }
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        if ($error instanceof ApiException) {
+            throw $error;
+        }
+        throw new ApiException('El respaldo contiene datos incompatibles. No se aplicaron cambios.');
+    }
+}
+
 function getBrandName(PDO $pdo): string
 {
     $stmt = $pdo->prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'brand_name'");
@@ -5208,6 +5399,15 @@ try {
     }
 
     requireActiveUser($pdo);
+    if ($action === 'backup' && $method === 'GET') {
+        requirePermission($pdo, 'settings');
+        $contents = json_encode(createDatabaseBackup($pdo), JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
+        header('Content-Type: application/json; charset=utf-8');
+        header('Content-Disposition: attachment; filename="bodega-respaldo-' . gmdate('Ymd-His') . '.json"');
+        header('Content-Length: ' . strlen($contents));
+        echo $contents;
+        exit;
+    }
     if ($action === 'data' && $method === 'GET') {
         $permissions = userPermissions($pdo, (string)$_SESSION['user_email']);
         $data = filterDashboardData(dashboardData($pdo), $permissions);
@@ -5230,6 +5430,35 @@ try {
         throw new ApiException('La acción solicitada no existe.', 404);
     }
     verifyCsrf();
+    if ($action === 'restore_backup') {
+        requirePermission($pdo, 'settings');
+        $file = $_FILES['backup'] ?? null;
+        if (!is_array($file) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE) {
+            throw new ApiException('Selecciona un archivo de respaldo.');
+        }
+        if (($file['error'] ?? UPLOAD_ERR_OK) !== UPLOAD_ERR_OK || !is_string($file['tmp_name'] ?? null)
+            || !is_uploaded_file($file['tmp_name'])) {
+            throw new ApiException('No se pudo leer el archivo de respaldo.');
+        }
+        $fileSize = filesize($file['tmp_name']);
+        if ($fileSize === false || $fileSize < 2 || $fileSize > 50 * 1024 * 1024) {
+            throw new ApiException('El archivo debe tener contenido y pesar como máximo 50 MB.');
+        }
+        $contents = file_get_contents($file['tmp_name']);
+        if (!is_string($contents)) {
+            throw new ApiException('No se pudo leer el archivo de respaldo.');
+        }
+        try {
+            $backup = json_decode($contents, true, 512, JSON_THROW_ON_ERROR);
+        } catch (JsonException) {
+            throw new ApiException('El archivo de respaldo no contiene un JSON válido.');
+        }
+        if (!is_array($backup)) {
+            throw new ApiException('El archivo de respaldo no tiene un formato válido.');
+        }
+        restoreDatabaseBackup($pdo, $backup);
+        respond(['ok' => true]);
+    }
     $data = input();
     if ($action === 'user_status') {
         requirePermission($pdo, 'users');
