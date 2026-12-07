@@ -78,6 +78,63 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('La migración debe preservar los retiros históricos sin inventar sus precios de venta.');
         }
 
+        $legacyReasonsPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $legacyReasonsPdo->exec(<<<'SQL'
+            PRAGMA foreign_keys = ON;
+            CREATE TABLE users (email TEXT PRIMARY KEY);
+            CREATE TABLE products (name TEXT PRIMARY KEY);
+            CREATE TABLE combos (name TEXT PRIMARY KEY);
+            CREATE TABLE stock_withdrawals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                product_name TEXT NOT NULL REFERENCES products(name),
+                date TEXT NOT NULL,
+                quantity REAL NOT NULL,
+                sale_price_usd REAL NULL,
+                reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost')),
+                user_email TEXT REFERENCES users(email)
+            );
+            CREATE TABLE stock_combo_withdrawals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                combo_name TEXT NOT NULL REFERENCES combos(name),
+                date TEXT NOT NULL,
+                quantity REAL NOT NULL,
+                sale_price_usd REAL NULL,
+                reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost')),
+                user_email TEXT NOT NULL REFERENCES users(email)
+            );
+            CREATE TABLE stock_combo_withdrawal_products (
+                withdrawal_id INTEGER NOT NULL REFERENCES stock_combo_withdrawals(id) ON DELETE CASCADE,
+                product_name TEXT NOT NULL REFERENCES products(name),
+                quantity REAL NOT NULL,
+                PRIMARY KEY (withdrawal_id, product_name)
+            );
+            INSERT INTO users VALUES ('legacy@example.com');
+            INSERT INTO products VALUES ('Producto histórico');
+            INSERT INTO products VALUES ('Producto del combo histórico');
+            INSERT INTO combos VALUES ('Combo histórico');
+            INSERT INTO stock_withdrawals(product_name, date, quantity, reason, user_email)
+            VALUES ('Producto histórico', '2026-11-29', 1, 'personal', 'legacy@example.com');
+            INSERT INTO stock_combo_withdrawals(combo_name, date, quantity, reason, user_email)
+            VALUES ('Combo histórico', '2026-11-29', 1, 'gift', 'legacy@example.com');
+            INSERT INTO stock_combo_withdrawal_products(withdrawal_id, product_name, quantity)
+            VALUES (1, 'Producto del combo histórico', 2);
+            SQL);
+        ensureWithdrawalReasonSchema($legacyReasonsPdo);
+        ensureWithdrawalReasonSchema($legacyReasonsPdo);
+        $legacyProductWithdrawal = $legacyReasonsPdo->query('SELECT product_name, reason FROM stock_withdrawals WHERE id = 1')->fetch();
+        $legacyComboWithdrawal = $legacyReasonsPdo->query('SELECT combo_name, reason FROM stock_combo_withdrawals WHERE id = 1')->fetch();
+        $legacyComboProduct = $legacyReasonsPdo->query('SELECT product_name, quantity FROM stock_combo_withdrawal_products WHERE withdrawal_id = 1')->fetch();
+        if (!$legacyProductWithdrawal || $legacyProductWithdrawal['product_name'] !== 'Producto histórico' || $legacyProductWithdrawal['reason'] !== 'personal'
+            || !$legacyComboWithdrawal || $legacyComboWithdrawal['combo_name'] !== 'Combo histórico' || $legacyComboWithdrawal['reason'] !== 'gift'
+            || !$legacyComboProduct || $legacyComboProduct['product_name'] !== 'Producto del combo histórico' || (float)$legacyComboProduct['quantity'] !== 2.0
+            || $legacyReasonsPdo->query('PRAGMA foreign_key_check')->fetchAll() !== []) {
+            throw new RuntimeException('La migración debe conservar los retiros históricos y los productos asociados a combos.');
+        }
+        $legacyReasonsPdo->exec("INSERT INTO stock_withdrawals(product_name, date, quantity, reason, user_email) VALUES ('Producto histórico', '2026-11-30', 1, 'lost', 'legacy@example.com')");
+        $legacyReasonsPdo->exec("INSERT INTO stock_combo_withdrawals(combo_name, date, quantity, reason, user_email) VALUES ('Combo histórico', '2026-11-30', 1, 'lost', 'legacy@example.com')");
+        $legacyReasonsPdo->exec("INSERT INTO stock_withdrawals(product_name, date, quantity, reason, user_email) VALUES ('Producto histórico', '2026-12-01', 1, 'damaged', 'legacy@example.com')");
+        $legacyReasonsPdo->exec("INSERT INTO stock_combo_withdrawals(combo_name, date, quantity, reason, user_email) VALUES ('Combo histórico', '2026-12-01', 1, 'damaged', 'legacy@example.com')");
+
         $pdo->prepare('INSERT INTO users(email) VALUES (?)')->execute(['retirador@gmail.com']);
         $pdo->prepare('INSERT INTO users(email) VALUES (?)')->execute(['editor@gmail.com']);
         $_SESSION['user_email'] = 'retirador@gmail.com';
@@ -188,6 +245,30 @@ register_shutdown_function(static function (): void {
             || dashboardData($pdo)['withdrawals'] !== []) {
             throw new RuntimeException('Al borrar todos los retiros, se debe restaurar el inventario y vaciar el historial.');
         }
+        $lossWithdrawalId = saveEntity($pdo, 'withdrawal', [
+            'product_name' => $renamedProduct,
+            'withdrawal_date' => '2026-11-29',
+            'quantity' => '1',
+            'reason' => 'lost',
+        ]);
+        $lossWithdrawal = dashboardData($pdo)['withdrawals'][0] ?? null;
+        if (!$lossWithdrawal || $lossWithdrawal['id'] !== $lossWithdrawalId || $lossWithdrawal['reason'] !== 'lost'
+            || abs(availableProductStock($pdo, $renamedProduct) - 9) > 0.0001) {
+            throw new RuntimeException('El motivo Extravío debe guardarse y descontar el producto del inventario.');
+        }
+        deleteEntity($pdo, 'withdrawal', $lossWithdrawalId);
+        $damagedWithdrawalId = saveEntity($pdo, 'withdrawal', [
+            'product_name' => $renamedProduct,
+            'withdrawal_date' => '2026-11-29',
+            'quantity' => '1',
+            'reason' => 'damaged',
+        ]);
+        $damagedWithdrawal = dashboardData($pdo)['withdrawals'][0] ?? null;
+        if (!$damagedWithdrawal || $damagedWithdrawal['id'] !== $damagedWithdrawalId || $damagedWithdrawal['reason'] !== 'damaged'
+            || abs(availableProductStock($pdo, $renamedProduct) - 9) > 0.0001) {
+            throw new RuntimeException('El motivo Dañado debe guardarse y descontar el producto del inventario.');
+        }
+        deleteEntity($pdo, 'withdrawal', $damagedWithdrawalId);
 
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor de retiros', 'J-WITHDRAWAL-COST']);
         $comboProductName = saveEntity($pdo, 'product', [
@@ -226,7 +307,14 @@ register_shutdown_function(static function (): void {
             'combo_name' => 'Combo retirado con costo',
             'withdrawal_date' => '2026-11-30',
             'quantity' => '1',
-            'reason' => 'gift',
+            'reason' => 'lost',
+        ]);
+        $damagedComboWithdrawalId = saveEntity($pdo, 'withdrawal', [
+            'item_type' => 'combo',
+            'combo_name' => 'Combo retirado con costo',
+            'withdrawal_date' => '2026-11-30',
+            'quantity' => '1',
+            'reason' => 'damaged',
         ]);
         $openingOnlyProduct = saveEntity($pdo, 'product', [
             'name' => 'Producto retirado sin costo conocido',
@@ -243,15 +331,19 @@ register_shutdown_function(static function (): void {
 
         $costedWithdrawals = dashboardData($pdo)['withdrawals'];
         $directCost = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['item_type'] === 'product' && $item['product_name'] === $renamedProduct))[0] ?? null;
-        $comboCost = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['item_type'] === 'combo' && $item['product_name'] === 'Combo retirado con costo'))[0] ?? null;
+        $comboCost = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['item_type'] === 'combo' && $item['product_name'] === 'Combo retirado con costo' && $item['reason'] === 'lost'))[0] ?? null;
         $unknownCost = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['product_name'] === $openingOnlyProduct))[0] ?? null;
         if (!$directCost || abs((float)($directCost['withdrawal_value_usd'] ?? 0) - 2) > 0.0001 || (int)($directCost['value_complete'] ?? 0) !== 1
             || abs((float)$pdo->query('SELECT sale_price_usd FROM stock_withdrawals WHERE id = ' . (int)$directCost['id'])->fetchColumn() - 2) > 0.0001) {
             throw new RuntimeException('El valor de un retiro de producto debe usar y guardar el precio de venta vigente al anotarlo.');
         }
-        if (!$comboCost || abs((float)($comboCost['withdrawal_value_usd'] ?? 0) - 10) > 0.0001 || (int)($comboCost['value_complete'] ?? 0) !== 1
+        if (!$comboCost || $comboCost['reason'] !== 'lost' || abs((float)($comboCost['withdrawal_value_usd'] ?? 0) - 10) > 0.0001 || (int)($comboCost['value_complete'] ?? 0) !== 1
             || abs((float)$pdo->query('SELECT sale_price_usd FROM stock_combo_withdrawals WHERE id = ' . (int)$comboCost['id'])->fetchColumn() - 10) > 0.0001) {
             throw new RuntimeException('El valor de un retiro de combo debe usar y guardar el precio histórico del combo, no los costos de sus componentes.');
+        }
+        $damagedComboWithdrawal = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['id'] === $damagedComboWithdrawalId && $item['item_type'] === 'combo'))[0] ?? null;
+        if (!$damagedComboWithdrawal || $damagedComboWithdrawal['reason'] !== 'damaged') {
+            throw new RuntimeException('El motivo Dañado debe guardarse en los retiros de combos.');
         }
         if (!$unknownCost || abs((float)($unknownCost['withdrawal_value_usd'] ?? 0) - 3) > 0.0001 || (int)($unknownCost['value_complete'] ?? 0) !== 1) {
             throw new RuntimeException('Un retiro de inventario inicial debe valorarse con el precio de venta histórico, aunque no existan compras.');

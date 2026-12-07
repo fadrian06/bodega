@@ -355,7 +355,7 @@ function ensureComboSchema(PDO $pdo): void
             date TEXT NOT NULL,
             quantity REAL NOT NULL CHECK(quantity > 0),
             sale_price_usd REAL NULL,
-            reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift')),
+            reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost', 'damaged')),
             user_email TEXT NOT NULL REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
         );
         CREATE INDEX IF NOT EXISTS idx_stock_combo_withdrawals_date ON stock_combo_withdrawals(date);
@@ -646,6 +646,108 @@ function ensureWithdrawalSalePriceColumns(PDO $pdo): void
         $columns = array_column($pdo->query("PRAGMA table_info({$table})")->fetchAll(), 'name');
         if (!in_array('sale_price_usd', $columns, true)) {
             $pdo->exec("ALTER TABLE {$table} ADD COLUMN sale_price_usd REAL NULL");
+        }
+    }
+}
+
+function ensureWithdrawalReasonSchema(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
+        return;
+    }
+
+    $schemas = [
+        'stock_withdrawals' => [
+            'create' => <<<'SQL'
+                CREATE TABLE stock_withdrawals_reason_migration (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+                    date TEXT NOT NULL,
+                    quantity REAL NOT NULL CHECK(quantity > 0),
+                    sale_price_usd REAL NULL,
+                    reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost', 'damaged')),
+                    user_email TEXT REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
+                )
+                SQL,
+            'columns' => 'id, product_name, date, quantity, sale_price_usd, reason, user_email',
+            'indexes' => [
+                'CREATE INDEX IF NOT EXISTS idx_stock_withdrawals_date ON stock_withdrawals(date)',
+                'CREATE INDEX IF NOT EXISTS idx_stock_withdrawals_product ON stock_withdrawals(product_name)',
+                'CREATE INDEX IF NOT EXISTS idx_stock_withdrawals_user_email ON stock_withdrawals(user_email)',
+            ],
+        ],
+        'stock_combo_withdrawals' => [
+            'create' => <<<'SQL'
+                CREATE TABLE stock_combo_withdrawals_reason_migration (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    combo_name TEXT NOT NULL REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+                    date TEXT NOT NULL,
+                    quantity REAL NOT NULL CHECK(quantity > 0),
+                    sale_price_usd REAL NULL,
+                    reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost', 'damaged')),
+                    user_email TEXT NOT NULL REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
+                )
+                SQL,
+            'columns' => 'id, combo_name, date, quantity, sale_price_usd, reason, user_email',
+            'indexes' => [
+                'CREATE INDEX IF NOT EXISTS idx_stock_combo_withdrawals_date ON stock_combo_withdrawals(date)',
+                'CREATE INDEX IF NOT EXISTS idx_stock_combo_withdrawals_combo ON stock_combo_withdrawals(combo_name)',
+            ],
+        ],
+    ];
+    $migrations = [];
+    $findSchema = $pdo->prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?");
+    foreach ($schemas as $table => $schema) {
+        $findSchema->execute([$table]);
+        $sql = $findSchema->fetchColumn();
+        $findSchema->closeCursor();
+        if (is_string($sql) && !str_contains($sql, "'damaged'")) {
+            $migrations[$table] = $schema;
+        }
+    }
+    if ($migrations === []) {
+        return;
+    }
+
+    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
+    if ($foreignKeysEnabled) {
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+    }
+
+    try {
+        $pdo->beginTransaction();
+        foreach ($migrations as $table => $schema) {
+            $sequence = $pdo->prepare('SELECT seq FROM sqlite_sequence WHERE name = ?');
+            $sequence->execute([$table]);
+            $previousSequence = $sequence->fetchColumn();
+            $sequence->closeCursor();
+            $temporaryTable = $table . '_reason_migration';
+            $pdo->exec($schema['create']);
+            $pdo->exec("INSERT INTO {$temporaryTable}({$schema['columns']}) SELECT {$schema['columns']} FROM {$table}");
+            $pdo->exec("DROP TABLE {$table}");
+            $pdo->exec("ALTER TABLE {$temporaryTable} RENAME TO {$table}");
+            foreach ($schema['indexes'] as $index) {
+                $pdo->exec($index);
+            }
+            if (is_numeric($previousSequence)) {
+                $currentSequence = $pdo->prepare('SELECT seq FROM sqlite_sequence WHERE name = ?');
+                $currentSequence->execute([$table]);
+                $currentSequenceValue = $currentSequence->fetchColumn();
+                $currentSequence->closeCursor();
+                $sequenceValue = max((int)$previousSequence, (int)($currentSequenceValue ?: 0));
+                $pdo->prepare('DELETE FROM sqlite_sequence WHERE name = ?')->execute([$table]);
+                $pdo->prepare('INSERT INTO sqlite_sequence(name, seq) VALUES (?, ?)')->execute([$table, $sequenceValue]);
+            }
+        }
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    } finally {
+        if ($foreignKeysEnabled) {
+            $pdo->exec('PRAGMA foreign_keys = ON');
         }
     }
 }
@@ -1360,7 +1462,7 @@ function initializeSqliteSchema(PDO $pdo): void
             date TEXT NOT NULL,
             quantity REAL NOT NULL CHECK(quantity > 0),
             sale_price_usd REAL NULL,
-            reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift')),
+            reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost', 'damaged')),
             user_email TEXT REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
         );
         SQL);
@@ -1378,6 +1480,7 @@ function initializeSqliteSchema(PDO $pdo): void
     ensureSalesSchema($pdo);
     ensureStockWithdrawalUserEmailColumn($pdo);
     ensureWithdrawalSalePriceColumns($pdo);
+    ensureWithdrawalReasonSchema($pdo);
     ensureRoleSchema($pdo);
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_fiados_date ON fiados(date)');
@@ -1959,6 +2062,80 @@ function validDate(array $data, string $key, bool $required = true): string
         throw new ApiException('La fecha indicada no es válida.');
     }
     return $value;
+}
+
+function fiadoReceivablesReport(PDO $pdo, array $filters): array
+{
+    if (!is_string($filters['from_date'] ?? null) || !is_string($filters['to_date'] ?? null)) {
+        throw new ApiException('Indica las fechas inicial y final del informe.');
+    }
+    $fromDate = validDate($filters, 'from_date');
+    $toDate = validDate($filters, 'to_date');
+    if ($fromDate > $toDate) {
+        throw new ApiException('La fecha inicial no puede ser posterior a la fecha final.');
+    }
+
+    $stmt = $pdo->prepare(<<<'SQL'
+        SELECT f.id, f.client_nickname AS client_id, c.nickname AS client_name, f.date AS fiado_date,
+               COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd)
+                         FROM fiado_items i WHERE i.fiado_id = f.id), 0) +
+               COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd)
+                         FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
+               COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
+                         FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
+        FROM fiados f
+        JOIN clients c ON c.nickname = f.client_nickname
+        WHERE f.date >= ? AND f.date <= ?
+        ORDER BY c.nickname, f.date, f.id
+        SQL);
+    $stmt->execute([$fromDate, $toDate]);
+
+    $clients = [];
+    $fiadoCount = 0;
+    $totalBalance = 0.0;
+    foreach ($stmt->fetchAll() as $row) {
+        $total = round((float)$row['total_usd'], 2);
+        $paid = round((float)$row['paid_usd'], 2);
+        $balance = round($total - $paid, 2);
+        if ($balance <= 0.005) {
+            continue;
+        }
+
+        $clientId = (string)$row['client_id'];
+        $clientKey = mb_strtolower($clientId);
+        if (!isset($clients[$clientKey])) {
+            $clients[$clientKey] = [
+                'client_id' => $clientId,
+                'client_name' => (string)$row['client_name'],
+                'fiado_count' => 0,
+                'balance_usd' => 0.0,
+                'fiados' => [],
+            ];
+        }
+        $clients[$clientKey]['fiados'][] = [
+            'id' => (int)$row['id'],
+            'fiado_date' => (string)$row['fiado_date'],
+            'balance_usd' => $balance,
+        ];
+        $clients[$clientKey]['fiado_count']++;
+        $clients[$clientKey]['balance_usd'] += $balance;
+        $fiadoCount++;
+        $totalBalance += $balance;
+    }
+
+    foreach ($clients as &$client) {
+        $client['balance_usd'] = round($client['balance_usd'], 2);
+    }
+    unset($client);
+
+    return [
+        'from_date' => $fromDate,
+        'to_date' => $toDate,
+        'client_count' => count($clients),
+        'fiado_count' => $fiadoCount,
+        'balance_usd' => round($totalBalance, 2),
+        'clients' => array_values($clients),
+    ];
 }
 
 function requireAuth(): void
@@ -2629,6 +2806,146 @@ function dashboardData(PDO $pdo): array
     $data = compact('suppliers', 'clients', 'categories', 'brands', 'products', 'combos', 'users', 'roles', 'purchases', 'sales', 'fiados', 'productions', 'productionRecipes', 'withdrawals');
     $data['dashboard'] = dashboardOverview($data);
     return $data;
+}
+
+function productStockMovements(PDO $pdo, string $productName): array
+{
+    $productQuery = $pdo->prepare(<<<'SQL'
+        SELECT p.name, p.official_name, p.brand, p.presentation, p.unit,
+               COALESCE(opening.quantity, 0) AS initial_stock
+        FROM products p
+        LEFT JOIN product_opening_stocks opening ON opening.product_name = p.name
+        WHERE p.name = ?
+        SQL);
+    $productQuery->execute([$productName]);
+    $product = $productQuery->fetch();
+    if (!$product) {
+        throw new ApiException('El producto seleccionado ya no existe.', 404);
+    }
+
+    $stmt = $pdo->prepare(<<<'SQL'
+        SELECT movement_date AS date, movement_time AS time, movement_type AS type,
+               record_reference, context, reason, counterparty, quantity, sort_id
+        FROM (
+            SELECT purchase.date AS movement_date, purchase.time AS movement_time,
+                   'purchase' AS movement_type, purchase.id AS record_reference, NULL AS context,
+                   NULL AS reason, COALESCE(NULLIF(supplier.name, ''), 'Proveedor no disponible') AS counterparty,
+                   item.quantity, item.id AS sort_id
+            FROM purchase_items item
+            JOIN purchases purchase ON purchase.id = item.purchase_id
+            LEFT JOIN suppliers supplier ON supplier.rif = purchase.supplier_rif
+            WHERE item.product_name = ?
+            UNION ALL
+            SELECT production.date, '', 'production', production.id, NULL, NULL, NULL,
+                   production.quantity, production.id
+            FROM productions production
+            WHERE production.product_name = ?
+            UNION ALL
+            SELECT production.date, '', 'production_input', production.id, NULL, NULL, NULL,
+                   input.quantity, input.production_id
+            FROM production_inputs input
+            JOIN productions production ON production.id = input.production_id
+            WHERE input.product_name = ?
+            UNION ALL
+            SELECT fiado.date, '', 'fiado', fiado.id, NULL, NULL,
+                   COALESCE(NULLIF(client.nickname, ''), 'Cliente no disponible'), item.quantity, item.id
+            FROM fiado_items item
+            JOIN fiados fiado ON fiado.id = item.fiado_id
+            LEFT JOIN clients client ON client.nickname = fiado.client_nickname
+            WHERE item.product_name = ?
+            UNION ALL
+            SELECT fiado.date, '', 'fiado_combo', fiado.id, item.combo_name, NULL,
+                   COALESCE(NULLIF(client.nickname, ''), 'Cliente no disponible'),
+                   snapshot.quantity * item.quantity, item.id
+            FROM fiado_combo_item_products snapshot
+            JOIN fiado_combo_items item ON item.id = snapshot.fiado_combo_item_id
+            JOIN fiados fiado ON fiado.id = item.fiado_id
+            LEFT JOIN clients client ON client.nickname = fiado.client_nickname
+            WHERE snapshot.product_name = ?
+            UNION ALL
+            SELECT withdrawal.date, '', 'withdrawal', withdrawal.id, NULL, withdrawal.reason, NULL,
+                   withdrawal.quantity, withdrawal.id
+            FROM stock_withdrawals withdrawal
+            WHERE withdrawal.product_name = ?
+            UNION ALL
+            SELECT withdrawal.date, '', 'withdrawal_combo', withdrawal.id, withdrawal.combo_name,
+                   withdrawal.reason, NULL, snapshot.quantity * withdrawal.quantity, withdrawal.id
+            FROM stock_combo_withdrawal_products snapshot
+            JOIN stock_combo_withdrawals withdrawal ON withdrawal.id = snapshot.withdrawal_id
+            WHERE snapshot.product_name = ?
+            UNION ALL
+            SELECT sale.date, '', 'sale', sale.id, NULL, NULL, NULL,
+                   item.quantity, item.id
+            FROM sale_items item
+            JOIN sales sale ON sale.id = item.sale_id
+            WHERE item.item_type = 'product' AND item.product_name = ?
+            UNION ALL
+            SELECT sale.date, '', 'sale_combo', sale.id, item.combo_name, NULL, NULL,
+                   snapshot.quantity * item.quantity, item.id
+            FROM sale_combo_item_products snapshot
+            JOIN sale_items item ON item.id = snapshot.sale_item_id
+            JOIN sales sale ON sale.id = item.sale_id
+            WHERE snapshot.product_name = ?
+        ) movements
+        ORDER BY movement_date, movement_time, sort_id, movement_type
+        SQL);
+    $stmt->execute(array_fill(0, 9, $productName));
+
+    $initialStock = (float)$product['initial_stock'];
+    $balance = $initialStock;
+    $movements = [[
+        'type' => 'opening',
+        'date' => null,
+        'label' => 'Cantidad inicial registrada',
+        'quantity' => $initialStock,
+        'balance_after' => $balance,
+    ]];
+    $reasonLabels = ['personal' => 'Consumo', 'gift' => 'Regalo', 'lost' => 'Extravío', 'damaged' => 'Dañado'];
+
+    foreach ($stmt->fetchAll() as $row) {
+        $type = (string)$row['type'];
+        $reference = (string)$row['record_reference'];
+        $context = (string)($row['context'] ?? '');
+        $counterparty = (string)($row['counterparty'] ?? '');
+        $isDecrease = in_array($type, ['production_input', 'fiado', 'fiado_combo', 'withdrawal', 'withdrawal_combo', 'sale', 'sale_combo'], true);
+        $quantity = abs((float)$row['quantity']) * ($isDecrease ? -1 : 1);
+        $reason = $reasonLabels[(string)($row['reason'] ?? '')] ?? 'Retiro';
+        $label = match ($type) {
+            'purchase' => "Compra a {$counterparty}",
+            'production' => "Producción #{$reference}",
+            'production_input' => "Insumo de producción #{$reference}",
+            'fiado' => "Fiado de {$counterparty}",
+            'fiado_combo' => "Fiado de combo «{$context}» para {$counterparty}",
+            'withdrawal' => "Retiro por {$reason} #{$reference}",
+            'withdrawal_combo' => "Retiro de combo «{$context}» por {$reason} #{$reference}",
+            'sale' => "Venta #{$reference}",
+            'sale_combo' => "Venta de combo «{$context}» #{$reference}",
+            default => 'Movimiento de inventario',
+        };
+        $balance += $quantity;
+        $movements[] = [
+            'type' => $type,
+            'date' => (string)$row['date'],
+            'label' => $label,
+            'quantity' => $quantity,
+            'balance_after' => $balance,
+        ];
+    }
+
+    $displayName = implode(' → ', array_values(array_filter(
+        [(string)$product['brand'], (string)($product['official_name'] ?: $product['name']), (string)$product['presentation']],
+        static fn(string $part): bool => $part !== ''
+    )));
+
+    return [
+        'product' => [
+            'name' => $displayName,
+            'unit' => (string)$product['unit'],
+        ],
+        'initial_stock' => $initialStock,
+        'stock' => availableProductStock($pdo, $productName),
+        'movements' => $movements,
+    ];
 }
 
 function availableProductStock(PDO $pdo, string $productName): float
@@ -3396,6 +3713,72 @@ function savePaymentRows(PDO $pdo, string $entity, int|string $parentId, array $
     }
 }
 
+function savePurchasePaymentRows(PDO $pdo, string $purchaseId, array $payments, ?float $fixedRate = null): void
+{
+    if (count($payments) > 100) {
+        throw new ApiException('Registra un máximo de 100 pagos por operación.');
+    }
+    $existingQuery = $pdo->prepare('SELECT id FROM purchase_payments WHERE purchase_id = ?');
+    $existingQuery->execute([$purchaseId]);
+    $existingIds = array_fill_keys(array_map('strval', $existingQuery->fetchAll(PDO::FETCH_COLUMN)), true);
+    $seenIds = [];
+    $retainedIds = [];
+    $update = $pdo->prepare('UPDATE purchase_payments SET amount = ?, currency = ?, exchange_rate = ? WHERE id = ? AND purchase_id = ?');
+
+    foreach ($payments as $payment) {
+        if (!is_array($payment)) {
+            throw new ApiException('Hay un pago inválido.');
+        }
+        $paymentIdValue = trim((string)($payment['id'] ?? ''));
+        if ($paymentIdValue !== '' && (!ctype_digit($paymentIdValue) || (int)$paymentIdValue < 1)) {
+            throw new ApiException('El identificador de un pago no es válido.');
+        }
+        $paymentId = $paymentIdValue === '' ? 0 : (int)$paymentIdValue;
+        if ($paymentId > 0) {
+            $key = (string)$paymentId;
+            if (!isset($existingIds[$key])) {
+                throw new ApiException('Uno de los pagos no pertenece a esta compra.', 403);
+            }
+            if (isset($seenIds[$key])) {
+                throw new ApiException('Un pago no puede aparecer más de una vez.');
+            }
+            $seenIds[$key] = true;
+        }
+        if (trim((string)($payment['amount'] ?? '')) === '') {
+            continue;
+        }
+
+        if ($paymentId === 0) {
+            savePayment($pdo, 'purchase', [
+                'purchase_id' => $purchaseId,
+                'amount' => $payment['amount'],
+                'currency' => $payment['currency'] ?? '',
+                'exchange_rate' => $fixedRate ?? ($payment['exchange_rate'] ?? ''),
+            ], false);
+            continue;
+        }
+
+        $amount = numberValue(['amount' => decimalInput($payment['amount'])], 'amount', 0.000001);
+        $currency = currency($payment);
+        $rate = $fixedRate ?? optionalNumberValue(['exchange_rate' => decimalInput($payment['exchange_rate'] ?? null)], 'exchange_rate', 0.000001);
+        if ($rate === null) {
+            if ($currency === 'BS') {
+                throw new ApiException('Indica la tasa del pago para convertir bolívares a dólares.');
+            }
+            $rate = 1;
+        }
+        $update->execute([$amount, $currency, $rate, $paymentId, $purchaseId]);
+        $retainedIds[(string)$paymentId] = true;
+    }
+
+    $delete = $pdo->prepare('DELETE FROM purchase_payments WHERE id = ? AND purchase_id = ?');
+    foreach (array_keys($existingIds) as $paymentId) {
+        if (!isset($retainedIds[$paymentId])) {
+            $delete->execute([(int)$paymentId, $purchaseId]);
+        }
+    }
+}
+
 function savePurchase(PDO $pdo, array $data): string
 {
     $originalId = text($data, 'original_id', 60, false);
@@ -3589,7 +3972,13 @@ function savePurchase(PDO $pdo, array $data): string
         foreach (array_unique($previousProductNames) as $productName) {
             $deleteOrphanedProduct->execute([$productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName]);
         }
-        savePaymentRows($pdo, 'purchase', $id, $payments, $rate > 0 ? $rate : null);
+        if (array_key_exists('payments', $data)) {
+            if ($isNew) {
+                savePaymentRows($pdo, 'purchase', $id, $payments, $rate > 0 ? $rate : null);
+            } else {
+                savePurchasePaymentRows($pdo, $id, $payments, $rate > 0 ? $rate : null);
+            }
+        }
         if ($isNew && !$payments && trim((string)($data['initial_payment_amount'] ?? '')) !== '') {
             savePayment($pdo, 'purchase', [
                 'purchase_id' => $id,
@@ -3738,6 +4127,53 @@ function saveFiado(PDO $pdo, array $data): int
         }
         $pdo->commit();
         return $id;
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
+}
+
+function combineFiados(PDO $pdo, array $data): int
+{
+    $fiadoId = (int)($data['id'] ?? 0);
+    if ($fiadoId < 1) {
+        throw new ApiException('Selecciona un fiado válido.');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $fiado = $pdo->prepare('SELECT client_nickname, date FROM fiados WHERE id = ?');
+        $fiado->execute([$fiadoId]);
+        $record = $fiado->fetch();
+        if (!$record) {
+            throw new ApiException('El fiado ya no existe.', 404);
+        }
+
+        $matchingFiados = $pdo->prepare('SELECT id FROM fiados WHERE client_nickname = ? AND date = ? ORDER BY id');
+        $matchingFiados->execute([$record['client_nickname'], $record['date']]);
+        $fiadoIds = array_map('intval', $matchingFiados->fetchAll(PDO::FETCH_COLUMN));
+        if (count($fiadoIds) < 2) {
+            throw new ApiException('No hay otros fiados de este cliente en la misma fecha para combinar.', 409);
+        }
+
+        $moveItems = $pdo->prepare('UPDATE fiado_items SET fiado_id = ? WHERE fiado_id = ?');
+        $moveComboItems = $pdo->prepare('UPDATE fiado_combo_items SET fiado_id = ? WHERE fiado_id = ?');
+        $movePayments = $pdo->prepare('UPDATE fiado_payments SET fiado_id = ? WHERE fiado_id = ?');
+        $deleteFiado = $pdo->prepare('DELETE FROM fiados WHERE id = ?');
+        foreach ($fiadoIds as $sourceId) {
+            if ($sourceId === $fiadoId) {
+                continue;
+            }
+            $moveItems->execute([$fiadoId, $sourceId]);
+            $moveComboItems->execute([$fiadoId, $sourceId]);
+            $movePayments->execute([$fiadoId, $sourceId]);
+            $deleteFiado->execute([$sourceId]);
+        }
+
+        $pdo->commit();
+        return $fiadoId;
     } catch (Throwable $error) {
         if ($pdo->inTransaction()) {
             $pdo->rollBack();
@@ -3911,8 +4347,8 @@ function saveComboWithdrawal(PDO $pdo, array $data): int
     $date = validDate($data, 'withdrawal_date');
     $quantity = numberValue(['quantity' => decimalInput($data['quantity'] ?? null)], 'quantity', 0.000001);
     $reason = text($data, 'reason', 16);
-    if (!in_array($reason, ['personal', 'gift'], true)) {
-        throw new ApiException('Selecciona si el retiro es por consumo o para regalar.');
+    if (!in_array($reason, ['personal', 'gift', 'lost', 'damaged'], true)) {
+        throw new ApiException('Selecciona un motivo válido: consumo, regalo, extravío o daño.');
     }
     $combo = $pdo->prepare('SELECT name, sale_price_usd FROM combos WHERE name = ?');
     $combo->execute([$comboName]);
@@ -4007,8 +4443,8 @@ function saveWithdrawal(PDO $pdo, array $data): int
     $date = validDate($data, 'withdrawal_date');
     $quantity = numberValue(['quantity' => decimalInput($data['quantity'] ?? null)], 'quantity', 0.000001);
     $reason = text($data, 'reason', 16);
-    if (!in_array($reason, ['personal', 'gift'], true)) {
-        throw new ApiException('Selecciona si el retiro es por consumo o para regalar.');
+    if (!in_array($reason, ['personal', 'gift', 'lost', 'damaged'], true)) {
+        throw new ApiException('Selecciona un motivo válido: consumo, regalo, extravío o daño.');
     }
 
     $pdo->beginTransaction();
@@ -4120,6 +4556,113 @@ function savePayment(PDO $pdo, string $entity, array $data, bool $allowPartialSa
     $stmt = $pdo->prepare("INSERT INTO {$paymentTable}({$entity}_id, amount, currency, exchange_rate) VALUES (?, ?, ?, ?)");
     $stmt->execute([$parentId, $amount, $currency, $rate]);
     return (int)$pdo->lastInsertId();
+}
+
+function saveClientFiadoPayment(PDO $pdo, array $data): int
+{
+    $clientId = text($data, 'client_id', 80);
+    $payments = $data['payments'] ?? (array_key_exists('amount', $data) ? [$data] : null);
+    if (!is_array($payments) || !array_is_list($payments) || !$payments || count($payments) > 100) {
+        throw new ApiException('Agrega entre 1 y 100 pagos.');
+    }
+    $normalizedPayments = [];
+    $totalAmountUsd = 0.0;
+    foreach ($payments as $payment) {
+        if (!is_array($payment)) {
+            throw new ApiException('La lista de pagos no es válida.');
+        }
+        $rawAmount = $payment['amount'] ?? '';
+        if (!is_string($rawAmount) && !is_numeric($rawAmount)) {
+            throw new ApiException('Revisa los valores numéricos ingresados.');
+        }
+        if (trim((string)$rawAmount) === '') {
+            continue;
+        }
+        $amount = numberValue(['amount' => decimalInput($rawAmount)], 'amount', 0.000001);
+        $paymentCurrency = currency($payment);
+        $rate = optionalNumberValue(['exchange_rate' => decimalInput($payment['exchange_rate'] ?? null)], 'exchange_rate', 0.000001);
+        if ($rate === null) {
+            if ($paymentCurrency === 'BS') {
+                throw new ApiException('Indica la tasa del pago para convertir bolívares a dólares.');
+            }
+            $rate = 1;
+        }
+        $amountUsd = $paymentCurrency === 'BS' ? $amount / $rate : $amount;
+        $normalizedPayments[] = ['amount_usd' => $amountUsd, 'currency' => $paymentCurrency, 'exchange_rate' => $rate];
+        $totalAmountUsd += $amountUsd;
+    }
+    if (!$normalizedPayments) {
+        throw new ApiException('Agrega al menos un pago.');
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $lockClause = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql' ? ' FOR UPDATE' : '';
+        $client = $pdo->prepare('SELECT nickname FROM clients WHERE nickname = ?' . $lockClause);
+        $client->execute([$clientId]);
+        if ($client->fetchColumn() === false) {
+            throw new ApiException('El cliente ya no existe.', 404);
+        }
+
+        $stmt = $pdo->prepare(<<<'SQL'
+            SELECT f.id,
+                   COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd)
+                             FROM fiado_items i WHERE i.fiado_id = f.id), 0) +
+                   COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd)
+                             FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
+                   COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
+                             FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
+            FROM fiados f
+            WHERE f.client_nickname = ?
+            ORDER BY f.date, f.id
+            SQL);
+        $stmt->execute([$clientId]);
+        $openFiados = [];
+        $totalBalance = 0.0;
+        foreach ($stmt->fetchAll() as $fiado) {
+            $balance = round((float)$fiado['total_usd'] - (float)$fiado['paid_usd'], 2);
+            if ($balance <= 0.005) {
+                continue;
+            }
+            $openFiados[] = ['id' => (int)$fiado['id'], 'balance' => $balance];
+            $totalBalance += $balance;
+        }
+        if (!$openFiados) {
+            throw new ApiException('Este cliente no tiene fiados pendientes.');
+        }
+        if ($totalAmountUsd > $totalBalance + 0.0000001) {
+            throw new ApiException('El pago no puede superar el total pendiente de los fiados del cliente.');
+        }
+
+        $affectedFiados = [];
+        $insert = $pdo->prepare('INSERT INTO fiado_payments(fiado_id, amount, currency, exchange_rate) VALUES (?, ?, ?, ?)');
+        foreach ($normalizedPayments as $payment) {
+            $remainingUsd = $payment['amount_usd'];
+            foreach ($openFiados as &$fiado) {
+                if ($remainingUsd <= 0.0000001) {
+                    break;
+                }
+                if ($fiado['balance'] <= 0.0000001) {
+                    continue;
+                }
+                $allocatedUsd = min($remainingUsd, $fiado['balance']);
+                $allocatedAmount = $payment['currency'] === 'BS' ? $allocatedUsd * $payment['exchange_rate'] : $allocatedUsd;
+                $insert->execute([$fiado['id'], $allocatedAmount, $payment['currency'], $payment['exchange_rate']]);
+                $fiado['balance'] -= $allocatedUsd;
+                $remainingUsd -= $allocatedUsd;
+                $affectedFiados[$fiado['id']] = true;
+            }
+            unset($fiado);
+        }
+
+        $pdo->commit();
+        return count($affectedFiados);
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
 }
 
 function savePaymentBatch(PDO $pdo, string $entity, array $data): void
@@ -4670,6 +5213,18 @@ try {
         $data = filterDashboardData(dashboardData($pdo), $permissions);
         respond(['data' => $data, 'user' => publicUser($pdo, (string)$_SESSION['user_email'], $_SESSION['google_profile'] ?? []), 'brand_name' => getBrandName($pdo), 'exchange_rate' => getExchangeRate($pdo), 'csrf' => makeCsrf()]);
     }
+    if ($action === 'product_movements' && $method === 'GET') {
+        requirePermission($pdo, 'products');
+        $productName = text(['product_id' => $_GET['product_id'] ?? ''], 'product_id', 180);
+        respond(['history' => productStockMovements($pdo, $productName)]);
+    }
+    if ($action === 'fiado_report' && $method === 'GET') {
+        requirePermission($pdo, 'fiados');
+        respond(['report' => fiadoReceivablesReport($pdo, [
+            'from_date' => $_GET['from_date'] ?? null,
+            'to_date' => $_GET['to_date'] ?? null,
+        ])]);
+    }
 
     if ($method !== 'POST') {
         throw new ApiException('La acción solicitada no existe.', 404);
@@ -4683,6 +5238,16 @@ try {
         }
         setUserActive($pdo, (string)($data['email'] ?? ''), in_array($data['is_active'], [1, '1', true], true));
         respond(['ok' => true]);
+    }
+    if ($action === 'combine_fiados') {
+        requirePermission($pdo, 'fiados');
+        $fiadoId = combineFiados($pdo, $data);
+        respond(['ok' => true, 'id' => $fiadoId]);
+    }
+    if ($action === 'client_fiado_payment') {
+        requirePermission($pdo, 'fiados');
+        $paymentsAdded = saveClientFiadoPayment($pdo, $data);
+        respond(['ok' => true, 'payments' => $paymentsAdded], 201);
     }
     if ($action === 'refresh_bcv_rate') {
         requirePermission($pdo, 'settings');

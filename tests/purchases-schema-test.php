@@ -60,6 +60,9 @@ register_shutdown_function(static function (): void {
                 ['amount' => '1', 'currency' => 'USD'],
             ],
         ]);
+        $purchasePaymentsQuery = $pdo->prepare('SELECT id, paid_at FROM purchase_payments WHERE purchase_id = ? ORDER BY id');
+        $purchasePaymentsQuery->execute([$purchaseId]);
+        $originalPayments = $purchasePaymentsQuery->fetchAll(PDO::FETCH_ASSOC);
         savePurchase($pdo, [
             'original_id' => $purchaseId,
             'id' => 'FACT-101',
@@ -67,7 +70,7 @@ register_shutdown_function(static function (): void {
             'purchase_date' => '2026-11-27',
             'exchange_rate' => '',
             'payments' => [
-                ['amount' => '0,50', 'currency' => 'USD'],
+                ['id' => $originalPayments[0]['id'], 'amount' => '0,50', 'currency' => 'USD'],
                 ['amount' => '0,50', 'currency' => 'USD'],
             ],
             'items' => [[
@@ -79,17 +82,39 @@ register_shutdown_function(static function (): void {
                 'currency' => 'USD',
             ]],
         ]);
+        $purchasePaymentsQuery->execute(['FACT-101']);
+        $updatedPayments = $purchasePaymentsQuery->fetchAll(PDO::FETCH_ASSOC);
         if ((string)$pdo->query('SELECT purchase_id FROM purchase_items')->fetchColumn() !== 'FACT-101'
-            || (string)$pdo->query('SELECT purchase_id FROM purchase_payments')->fetchColumn() !== 'FACT-101'
-            || (int)$pdo->query("SELECT COUNT(*) FROM purchase_payments WHERE purchase_id = 'FACT-101'")->fetchColumn() !== 4
-            || abs((float)$pdo->query("SELECT SUM(amount) FROM purchase_payments WHERE purchase_id = 'FACT-101'")->fetchColumn() - 3) > 0.0001) {
-            throw new RuntimeException('El guardado debe mantener artículos y pagos vinculados al ID editado.');
+            || count($updatedPayments) !== 2
+            || (int)$updatedPayments[0]['id'] !== (int)$originalPayments[0]['id']
+            || $updatedPayments[0]['paid_at'] !== $originalPayments[0]['paid_at']
+            || abs((float)$pdo->query("SELECT SUM(amount) FROM purchase_payments WHERE purchase_id = 'FACT-101'")->fetchColumn() - 1) > 0.0001) {
+            throw new RuntimeException('Editar los pagos debe actualizar los existentes, eliminar los omitidos y preservar su fecha.');
+        }
+        savePurchase($pdo, [
+            'original_id' => 'FACT-101',
+            'id' => 'FACT-101',
+            'supplier_id' => $supplierRif,
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '',
+            'payments' => [],
+            'items' => [[
+                'description' => 'Artículo de prueba',
+                'sale_price_usd' => '4',
+                'fiado_price_usd' => '3.50',
+                'quantity' => '3',
+                'subtotal' => '6',
+                'currency' => 'USD',
+            ]],
+        ]);
+        if ((int)$pdo->query("SELECT COUNT(*) FROM purchase_payments WHERE purchase_id = 'FACT-101'")->fetchColumn() !== 0) {
+            throw new RuntimeException('Editar una compra sin pagos debe permitir quitar todos los pagos registrados.');
         }
 
         $generatedId = savePurchase($pdo, [
             'supplier_id' => $supplierRif,
             'purchase_date' => '2026-11-27',
-            'exchange_rate' => '',
+            'exchange_rate' => '36.5',
             'items' => [[
                 'description' => 'Artículo de prueba',
                 'sale_price_usd' => '4',
@@ -101,6 +126,68 @@ register_shutdown_function(static function (): void {
         ]);
         if (!preg_match('/^\d{6}(?:-\d+)?$/', $generatedId)) {
             throw new RuntimeException('Las compras sin ID deben recibir un identificador automático.');
+        }
+        savePaymentBatch($pdo, 'purchase', [
+            'purchase_id' => $generatedId,
+            'exchange_rate' => '36.5',
+            'payments' => [['amount' => '0.25', 'currency' => 'USD']],
+        ]);
+        $generatedPaymentQuery = $pdo->prepare('SELECT id FROM purchase_payments WHERE purchase_id = ? ORDER BY id');
+        $generatedPaymentQuery->execute([$generatedId]);
+        $generatedPaymentId = $generatedPaymentQuery->fetchColumn();
+        savePurchase($pdo, [
+            'original_id' => $generatedId,
+            'id' => $generatedId,
+            'supplier_id' => $supplierRif,
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '36.5',
+            'payments' => [
+                ['id' => $generatedPaymentId, 'amount' => '0.25', 'currency' => 'USD'],
+                ['amount' => '36.5', 'currency' => 'BS'],
+            ],
+            'items' => [[
+                'description' => 'Artículo de prueba',
+                'sale_price_usd' => '4',
+                'fiado_price_usd' => '3.50',
+                'quantity' => '1',
+                'subtotal' => '2',
+                'currency' => 'USD',
+            ]],
+        ]);
+        $foreignPaymentQuery = $pdo->prepare('SELECT id, exchange_rate FROM purchase_payments WHERE purchase_id = ? AND currency = ? ORDER BY id DESC LIMIT 1');
+        $foreignPaymentQuery->execute([$generatedId, 'BS']);
+        $foreignPayment = $foreignPaymentQuery->fetch(PDO::FETCH_ASSOC);
+        if (!$foreignPayment || abs((float)$foreignPayment['exchange_rate'] - 36.5) > 0.000001) {
+            throw new RuntimeException('Los pagos nuevos en bolívares deben usar la tasa de la compra.');
+        }
+        $foreignPaymentId = $foreignPayment['id'];
+        try {
+            savePurchase($pdo, [
+                'original_id' => 'FACT-101',
+                'id' => 'FACT-101',
+                'supplier_id' => $supplierRif,
+                'purchase_date' => '2026-11-27',
+                'exchange_rate' => '',
+                'payments' => [['id' => $foreignPaymentId, 'amount' => '9', 'currency' => 'USD']],
+                'items' => [[
+                    'description' => 'Artículo de prueba',
+                    'sale_price_usd' => '4',
+                    'fiado_price_usd' => '3.50',
+                    'quantity' => '3',
+                    'subtotal' => '6',
+                    'currency' => 'USD',
+                ]],
+            ]);
+            throw new RuntimeException('Una compra no debe poder editar el pago de otra compra.');
+        } catch (ApiException $error) {
+            if (!str_contains($error->getMessage(), 'no pertenece')) {
+                throw $error;
+            }
+        }
+        $foreignPaymentPurchase = $pdo->prepare('SELECT purchase_id FROM purchase_payments WHERE id = ?');
+        $foreignPaymentPurchase->execute([$foreignPaymentId]);
+        if ((string)$foreignPaymentPurchase->fetchColumn() !== $generatedId) {
+            throw new RuntimeException('Rechazar un pago ajeno no debe modificarlo.');
         }
 
         $comboName = 'Combo solo compras de prueba';
