@@ -1,4 +1,4 @@
-![La bodeguita](readme-title.svg)
+![La bodeguita](assets/img/banner.svg)
 
 [![PHP 8.4.28+](https://img.shields.io/badge/PHP-8.4.28%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
 [![SQLite](https://img.shields.io/badge/SQLite-local-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)

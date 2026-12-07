@@ -42,7 +42,7 @@ jobs:
             **/tests/**
             **/.gitignore
             **/README.md
-            **/readme-title.svg
+            **/assets/img/banner.svg
             **/storage/config.local.php
             **/storage/*.sqlite
             **/storage/*.sqlite-*

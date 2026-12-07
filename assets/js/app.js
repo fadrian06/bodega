@@ -736,7 +736,7 @@
 
     async function boot() {
         saveScrollPositions();
-        root.innerHTML = '<div class="loading-screen"><img class="loading-mark" src="favicon.svg" alt=""><span class="spinner"></span><p>Preparando tu bodega…</p></div>';
+        root.innerHTML = '<div class="loading-screen"><img class="loading-mark" src="assets/img/favicon.svg" alt=""><span class="spinner"></span><p>Preparando tu bodega…</p></div>';
         try {
             const status = await request(`${API}?action=status`);
             state.brandName = status.brand_name || 'la bodeguita';
@@ -775,12 +775,12 @@
         document.title = `${state.brandName} — Gestión de bodega`;
         root.innerHTML = `<main class="auth-layout">
             <section class="auth-aside">
-                <a class="brand brand-light" href="#"><img class="brand-mark" src="favicon.svg" alt=""><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>CONTROL DIARIO, SIN COMPLICACIONES</small></span></a>
+                <a class="brand brand-light" href="#"><img class="brand-mark" src="assets/img/favicon.svg" alt=""><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>CONTROL DIARIO, SIN COMPLICACIONES</small></span></a>
                 <div class="auth-pitch"><span class="eyebrow eyebrow-light">TU BODEGA, EN ORDEN</span><h1>Más tiempo para<br>lo que <em>sí importa.</em></h1><p>Compras, inventario y cuentas fiadas, en un solo lugar y a tu ritmo.</p><div class="auth-preview"><span class="preview-icon">${icon('spark', 19)}</span><div><strong>Todo bajo control</strong><small>Tus números claros, cada día.</small></div><span class="preview-live"><i></i> ACTIVO</span></div></div>
                 <div class="auth-decoration auth-decoration-one"></div><div class="auth-decoration auth-decoration-two"></div>
                 <p class="auth-footer">HECHO PARA EL DÍA A DÍA DE TU BODEGA <span>✳</span></p>
             </section>
-            <section class="auth-main"><div class="auth-form-wrap"><div class="auth-mobile-brand"><img class="brand-mark" src="favicon.svg" alt=""> ${escapeHtml(state.brandName)}</div>
+            <section class="auth-main"><div class="auth-form-wrap"><div class="auth-mobile-brand"><img class="brand-mark" src="assets/img/favicon.svg" alt=""> ${escapeHtml(state.brandName)}</div>
                 <span class="eyebrow">${setup ? 'PRIMEROS PASOS' : 'QUÉ BUENO VERTE'}</span>
                 <h2>${setup ? 'Crea tu acceso' : 'Inicia sesión'}</h2>
                 <p class="auth-subtitle">${setup ? 'Crea el acceso administrador usando tu cuenta de Google.' : 'Continúa de forma segura usando tu cuenta de Google.'}</p>
@@ -853,7 +853,7 @@
         const groups = [...new Set(availableMenu.map((item) => item.group))];
         root.innerHTML = `<div class="app-shell">
             <aside class="sidebar" id="sidebar">
-                <div class="brand-sidebar-row"><div class="brand brand-sidebar"><img class="brand-mark" src="favicon.svg" alt=""><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>GESTIÓN DE BODEGA</small></span></div>${hasPermission('settings') ? `<button class="brand-edit" type="button" data-action="edit-brand-name" title="Cambiar nombre de la bodega" aria-label="Cambiar nombre de la bodega">${icon('edit', 15)}</button><button class="brand-edit exchange-rate-edit" type="button" data-action="edit-exchange-rate" title="Actualizar tasa $ → Bs" aria-label="Actualizar tasa $ a Bs"><span>${number(state.exchangeRate, 2)}</span>${icon('money', 15)}</button>` : ''}</div>
+                <div class="brand-sidebar-row"><div class="brand brand-sidebar"><img class="brand-mark" src="assets/img/favicon.svg" alt=""><span class="brand-copy"><strong>${escapeHtml(state.brandName)}</strong><small>GESTIÓN DE BODEGA</small></span></div>${hasPermission('settings') ? `<button class="brand-edit" type="button" data-action="edit-brand-name" title="Cambiar nombre de la bodega" aria-label="Cambiar nombre de la bodega">${icon('edit', 15)}</button><button class="brand-edit exchange-rate-edit" type="button" data-action="edit-exchange-rate" title="Actualizar tasa $ → Bs" aria-label="Actualizar tasa $ a Bs"><span>${number(state.exchangeRate, 2)}</span>${icon('money', 15)}</button>` : ''}</div>
                 <div class="sidebar-divider"></div>
                 <nav class="main-nav" aria-label="Navegación principal">${groups.map((group) => `<div class="nav-group"><span class="nav-label">${escapeHtml(group)}</span>${availableMenu.filter((item) => item.group === group).map((item) => `<button class="nav-link ${state.view === item.id ? 'active' : ''}" data-view="${item.id}">${icon(item.icon, 19)}<span>${item.label}</span>${item.id === 'fiados' && dueBalance() > 0 ? '<i class="nav-dot"></i>' : ''}</button>`).join('')}</div>`).join('')}</nav>
                 <div class="sidebar-bottom"><div class="sidebar-tip"><span class="tip-icon">${icon('spark', 17)}</span><div><strong>Un buen día empieza aquí</strong><p>Registra tus movimientos al momento y mantén todo al día.</p></div></div><button class="sidebar-user" data-action="profile">${avatarMarkup(state.user, 'avatar')}<span class="sidebar-user-copy"><strong>${escapeHtml(state.user?.name || 'Usuario')}</strong><small>${escapeHtml(state.user?.email || '')}</small></span><span class="user-menu-icon">${icon('dots', 18)}</span></button></div>
