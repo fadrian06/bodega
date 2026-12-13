@@ -22,7 +22,8 @@ register_shutdown_function(static function (): void {
             'fiado_products' => ['product_name', 'product_fiado_price_usd'],
             'fiado_combos' => ['combo_fiado_price_usd'],
             'fiado_combo_products' => ['fiado_combo_item_id', 'product_name', 'quantity'],
-            'productions' => ['product_name', 'date', 'cost'],
+            'productions' => ['product_name', 'date'],
+            'production_inputs' => ['unit_cost_usd'],
         ];
         $removedColumns = [
             'purchases' => ['supplier_id', 'purchases_supplier_rif', 'purchase_date', 'purchase_time'],
@@ -31,7 +32,8 @@ register_shutdown_function(static function (): void {
             'fiado_products' => ['product_id', 'unit_price_usd', 'product_price_usd'],
             'fiado_combos' => ['product_fiado_price_usd'],
             'fiado_combo_products' => [],
-            'productions' => ['product_id', 'production_date', 'cost_amount', 'note', 'created_at'],
+            'productions' => ['product_id', 'production_date', 'cost', 'currency', 'exchange_rate', 'cost_amount', 'note', 'created_at'],
+            'production_inputs' => [],
         ];
         $tableNames = array_map('strval', $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN));
         if (in_array('fiado_items', $tableNames, true) || !in_array('fiado_products', $tableNames, true)

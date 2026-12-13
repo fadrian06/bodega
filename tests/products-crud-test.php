@@ -295,8 +295,8 @@ register_shutdown_function(static function (): void {
                 'currency' => 'USD',
             ]],
         ]);
-        $pdo->prepare('INSERT INTO productions(product_name, date, quantity, cost, currency, exchange_rate) VALUES (?, ?, ?, ?, ?, ?)')
-            ->execute([$productName, '2026-11-27', 2, 4, 'USD', 0]);
+        $pdo->prepare('INSERT INTO productions(product_name, date, quantity) VALUES (?, ?, ?)')
+            ->execute([$productName, '2026-11-27', 2]);
         $productionId = (int)$pdo->lastInsertId();
         $fiadoId = saveFiado($pdo, [
             'client_id' => 'Cliente de prueba',

@@ -46,10 +46,10 @@ register_shutdown_function(static function (): void {
         $purchaseItem->execute(['FAC-MOV-1', $productName, 'Producto historial', 5, 5, 'USD', null]);
         $purchaseItem->execute(['FAC-MOV-1', $productName, 'Producto del combo', 2, 4, 'USD', $purchaseComboId]);
 
-        $pdo->prepare('INSERT INTO productions(product_name, date, quantity, cost, currency) VALUES (?, ?, 4, 2, ?)')
-            ->execute([$productName, '2026-01-03', 'USD']);
-        $pdo->prepare('INSERT INTO productions(product_name, date, quantity, cost, currency) VALUES (?, ?, 1, 1, ?)')
-            ->execute(['Producto elaborado', '2026-01-04', 'USD']);
+        $pdo->prepare('INSERT INTO productions(product_name, date, quantity) VALUES (?, ?, ?)')
+            ->execute([$productName, '2026-01-03', 4]);
+        $pdo->prepare('INSERT INTO productions(product_name, date, quantity) VALUES (?, ?, ?)')
+            ->execute(['Producto elaborado', '2026-01-04', 1]);
         $inputProductionId = (int)$pdo->lastInsertId();
         $pdo->prepare('INSERT INTO production_inputs(production_id, product_name, quantity) VALUES (?, ?, 1)')
             ->execute([$inputProductionId, $productName]);

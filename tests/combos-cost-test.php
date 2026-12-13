@@ -28,14 +28,14 @@ register_shutdown_function(static function (): void {
         }
 
         foreach ([
-            ['COMBO-COST-A-LOW', 'Materia prima A', '10', '20'],
-            ['COMBO-COST-A-HIGH', 'Materia prima A', '5', '20'],
-            ['COMBO-COST-B', 'Materia prima B', '10', '15'],
-        ] as [$id, $product, $quantity, $subtotal]) {
+            ['COMBO-COST-A-LOW', 'Materia prima A', '10', '20', '2026-11-30'],
+            ['COMBO-COST-A-HIGH', 'Materia prima A', '5', '20', '2026-11-28'],
+            ['COMBO-COST-B', 'Materia prima B', '10', '15', '2026-11-29'],
+        ] as [$id, $product, $quantity, $subtotal, $purchaseDate]) {
             savePurchase($pdo, [
                 'id' => $id,
                 'supplier_id' => 'J-COMBO-COST-1',
-                'purchase_date' => '2026-11-30',
+                'purchase_date' => $purchaseDate,
                 'items' => [[
                     'description' => $product,
                     'sale_price_usd' => '5',
@@ -69,8 +69,8 @@ register_shutdown_function(static function (): void {
         if (!$costedCombo || !$unpricedCombo) {
             throw new RuntimeException('Los combos deben incluirse en los datos de la aplicación.');
         }
-        $assertNear((float)($costedCombo['highest_purchase_cost_usd'] ?? 0), 12.5, 'Costo de componentes usando el mayor costo unitario de compra');
-        $assertNear((float)($unpricedCombo['highest_purchase_cost_usd'] ?? 0), 0, 'Costo del combo sin compras');
+        $assertNear((float)($costedCombo['estimated_cost_usd'] ?? 0), 8.5, 'Costo de componentes usando la compra más reciente');
+        $assertNear((float)($unpricedCombo['estimated_cost_usd'] ?? 0), 5, 'Costo del componente sin compras basado en su precio de venta');
         if (($costedCombo['lowest_purchase_cost_usd'] ?? null) !== null
             || ($costedCombo['lowest_purchase_supplier_name'] ?? null) !== null
             || ($unpricedCombo['lowest_purchase_cost_usd'] ?? null) !== null) {
@@ -78,8 +78,8 @@ register_shutdown_function(static function (): void {
         }
 
         foreach ([
-            ['COMBO-DIRECT-USD', 'J-COMBO-COST-1', '2026-11-29', '08:00', '100', '2', '20', 'USD'],
-            ['COMBO-DIRECT-BS', 'J-COMBO-COST-2', '2026-11-30', '08:00', '200', '2', '200', 'BS'],
+            ['COMBO-DIRECT-USD', 'J-COMBO-COST-1', '2026-11-27', '08:00', '100', '2', '20', 'USD'],
+            ['COMBO-DIRECT-BS', 'J-COMBO-COST-2', '2026-11-28', '08:00', '200', '2', '200', 'BS'],
         ] as [$id, $supplier, $date, $time, $rate, $quantity, $subtotal, $currency]) {
             savePurchase($pdo, [
                 'id' => $id,
@@ -97,6 +97,12 @@ register_shutdown_function(static function (): void {
                 ]],
             ]);
         }
+
+        $allocatedCosts = $pdo->prepare('SELECT product_name, subtotal FROM purchase_items WHERE purchase_id = ? AND combo_item_id IS NOT NULL');
+        $allocatedCosts->execute(['COMBO-DIRECT-USD']);
+        $allocations = array_column($allocatedCosts->fetchAll(PDO::FETCH_ASSOC), 'subtotal', 'product_name');
+        $assertNear((float)($allocations['Materia prima A'] ?? 0), 20 * 8 / 17, 'Distribución del costo de compra ponderada por la compra más reciente del componente A');
+        $assertNear((float)($allocations['Materia prima B'] ?? 0), 20 * 9 / 17, 'Distribución del costo de compra ponderada por la compra más reciente del componente B');
 
         $purchasedCombo = array_values(array_filter(dashboardData($pdo)['combos'], static fn(array $combo): bool => $combo['name'] === 'Combo con costo'))[0] ?? null;
         if (!$purchasedCombo) {

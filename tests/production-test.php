@@ -44,13 +44,13 @@ register_shutdown_function(static function (): void {
             ]],
         ]);
         savePurchase($pdo, [
-            'id' => 'PRODUCTION-TEST-HIGH-COST-PURCHASE',
+            'id' => 'PRODUCTION-TEST-RECENT-COST-PURCHASE',
             'supplier_id' => 'J-12345678-9',
             'purchase_date' => '2026-11-28',
             'exchange_rate' => '50',
             'items' => [[
                 'description' => 'Leche', 'sale_price_usd' => '3', 'fiado_price_usd' => '2,75',
-                'quantity' => '10', 'subtotal' => '1500', 'currency' => 'BS',
+                'quantity' => '10', 'subtotal' => '750', 'currency' => 'BS',
             ]],
         ]);
 
@@ -74,14 +74,108 @@ register_shutdown_function(static function (): void {
         if (!$production || !$product || count($production['inputs']) !== 2 || count($data['productionRecipes']) !== 1) {
             throw new RuntimeException('La producción debe guardar el producto, sus insumos y su configuración reutilizable.');
         }
-        $assertNear((float)$production['total_cost_usd'], 22, 'Costo estimado con el mayor costo de compra de cada insumo');
-        $assertNear((float)$production['unit_cost_usd'], 5.5, 'Costo estimado por unidad producida');
+        $assertNear((float)$production['total_cost_usd'], 13, 'Costo estimado usando la compra más reciente de cada insumo');
+        $assertNear((float)$production['unit_cost_usd'], 3.25, 'Costo estimado por unidad producida');
+        $storedInputCosts = $pdo->prepare('SELECT product_name, unit_cost_usd FROM production_inputs WHERE production_id = ?');
+        $storedInputCosts->execute([$productionId]);
+        $storedInputCosts = array_column($storedInputCosts->fetchAll(PDO::FETCH_ASSOC), 'unit_cost_usd', 'product_name');
+        $assertNear((float)($storedInputCosts['Leche'] ?? 0), 1.5, 'Costo unitario reciente de Leche guardado en el insumo');
+        $assertNear((float)($storedInputCosts['Harina'] ?? 0), 2, 'Costo unitario reciente de Harina guardado en el insumo');
         $assertNear((float)$product['sale_price_usd'], 5.25, 'Precio de venta aplicado al producto producido');
         $assertNear((float)$product['fiado_price_usd'], 4.75, 'Precio de fiado aplicado al producto producido');
         $assertNear((float)$product['stock'], 4, 'Existencias de producto producido');
-        $assertNear((float)$milk['highest_purchase_cost_usd'], 3, 'Mayor costo por unidad de Leche convertido desde Bs');
+        $assertNear((float)$milk['highest_purchase_cost_usd'], 2, 'Mayor costo por unidad de Leche convertido desde Bs');
         $assertNear((float)$milk['stock'], 14, 'Stock de Leche tras consumo');
         $assertNear(availableProductStock($pdo, 'Harina'), 8, 'Stock de Harina tras consumo');
+
+        savePurchase($pdo, [
+            'id' => 'PRODUCTION-TEST-NEWER-COST-PURCHASE',
+            'supplier_id' => 'J-12345678-9',
+            'purchase_date' => '2026-11-29',
+            'purchase_time' => '08:00',
+            'exchange_rate' => '50',
+            'items' => [[
+                'description' => 'Leche', 'sale_price_usd' => '3', 'fiado_price_usd' => '2,75',
+                'quantity' => '10', 'subtotal' => '1500', 'currency' => 'BS',
+            ]],
+        ]);
+        $productionAfterNewPurchase = array_values(array_filter(
+            dashboardData($pdo)['productions'],
+            static fn(array $item): bool => (int)$item['id'] === $productionId
+        ))[0] ?? null;
+        $assertNear((float)($productionAfterNewPurchase['total_cost_usd'] ?? 0), 13, 'Una compra nueva no revaloriza producciones anteriores');
+
+        savePurchase($pdo, [
+            'id' => 'PRODUCTION-TEST-NEWER-COST-PURCHASE',
+            'original_id' => 'PRODUCTION-TEST-NEWER-COST-PURCHASE',
+            'supplier_id' => 'J-12345678-9',
+            'purchase_date' => '2026-11-29',
+            'purchase_time' => '08:00',
+            'exchange_rate' => '50',
+            'items' => [[
+                'description' => 'Leche', 'sale_price_usd' => '3', 'fiado_price_usd' => '2,75',
+                'quantity' => '10', 'subtotal' => '1000', 'currency' => 'BS',
+            ]],
+        ]);
+        $correctedProduction = array_values(array_filter(
+            dashboardData($pdo)['productions'],
+            static fn(array $item): bool => (int)$item['id'] === $productionId
+        ))[0] ?? null;
+        $assertNear((float)($correctedProduction['total_cost_usd'] ?? 0), 16, 'Corregir la compra más reciente actualiza el costo de producciones anteriores');
+        $correctedMilkCost = $pdo->prepare('SELECT unit_cost_usd FROM production_inputs WHERE production_id = ? AND product_name = ?');
+        $correctedMilkCost->execute([$productionId, 'Leche']);
+        $assertNear((float)$correctedMilkCost->fetchColumn(), 2, 'La corrección de compra actualiza el costo unitario histórico del insumo');
+
+        $pdo->prepare('UPDATE purchase_items SET subtotal = 1500 WHERE purchase_id = ? AND product_name = ?')
+            ->execute(['PRODUCTION-TEST-NEWER-COST-PURCHASE', 'Leche']);
+        saveProduction($pdo, [
+            'id' => $productionId,
+            'production_description' => 'Queso',
+            'production_date' => '2026-11-27',
+            'quantity' => '4',
+            'inputs' => [
+                ['product_name' => 'Leche', 'quantity' => '6'],
+                ['product_name' => 'Harina', 'quantity' => '2'],
+            ],
+            'sale_price_usd' => '5,25',
+            'fiado_price_usd' => '4,75',
+        ]);
+        $editedProduction = array_values(array_filter(
+            dashboardData($pdo)['productions'],
+            static fn(array $item): bool => (int)$item['id'] === $productionId
+        ))[0] ?? null;
+        $assertNear((float)($editedProduction['total_cost_usd'] ?? 0), 16, 'Editar una producción no vuelve a cotizar sus insumos existentes');
+        savePurchase($pdo, [
+            'id' => 'PRODUCTION-TEST-NEWER-COST-PURCHASE',
+            'original_id' => 'PRODUCTION-TEST-NEWER-COST-PURCHASE',
+            'supplier_id' => 'J-12345678-9',
+            'purchase_date' => '2026-11-29',
+            'purchase_time' => '08:00',
+            'exchange_rate' => '50',
+            'items' => [[
+                'description' => 'Leche', 'sale_price_usd' => '3', 'fiado_price_usd' => '2,75',
+                'quantity' => '10', 'subtotal' => '1000', 'currency' => 'BS',
+            ]],
+        ]);
+
+        $pdo->prepare('INSERT INTO products(code, name, official_name, sale_price_usd) VALUES (?, ?, ?, ?)')
+            ->execute(['TEST-PROD-SIN-COMPRA', 'Insumo sin compras', 'Insumo sin compras', 7.5]);
+        $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?)')
+            ->execute(['Insumo sin compras', 1]);
+        $fallbackProductionId = saveProduction($pdo, [
+            'production_description' => 'Queso',
+            'production_date' => '2026-11-27',
+            'quantity' => '1',
+            'inputs' => [['product_name' => 'Insumo sin compras', 'quantity' => '1']],
+            'sale_price_usd' => '5,25',
+            'fiado_price_usd' => '4,75',
+        ]);
+        $fallbackCost = $pdo->prepare('SELECT unit_cost_usd FROM production_inputs WHERE production_id = ?');
+        $fallbackCost->execute([$fallbackProductionId]);
+        $assertNear((float)$fallbackCost->fetchColumn(), 7.5, 'Costo del insumo sin compras basado en su precio de venta');
+        $assertNear(availableProductStock($pdo, 'Insumo sin compras'), 0, 'Consumo del insumo con existencia inicial');
+        deleteEntity($pdo, 'production', $fallbackProductionId);
+        $assertNear(availableProductStock($pdo, 'Insumo sin compras'), 1, 'Restauración de existencia inicial al eliminar la producción');
 
         $recipe = $data['productionRecipes'][0];
         $assertNear((float)$recipe['inputs'][0]['quantity'], 2, 'Cantidad guardada en la receta');
@@ -93,7 +187,7 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '5,25',
             'fiado_price_usd' => '4,75',
         ]);
-        $assertNear(availableProductStock($pdo, 'Leche'), 8, 'La segunda producción consume los insumos de la receta guardada');
+        $assertNear(availableProductStock($pdo, 'Leche'), 18, 'La segunda producción consume los insumos de la receta guardada');
         $assertNear(availableProductStock($pdo, 'Harina'), 6, 'El segundo lote consume harina según su receta');
 
         saveEntity($pdo, 'recipe', [
@@ -137,7 +231,7 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('No debe consumirse más inventario del disponible.');
         } catch (ApiException) {
         }
-        $assertNear(availableProductStock($pdo, 'Leche'), 14, 'El rechazo por insuficiencia no debe alterar el stock');
+        $assertNear(availableProductStock($pdo, 'Leche'), 24, 'El rechazo por insuficiencia no debe alterar el stock');
 
         $fiadoId = saveFiado($pdo, [
             'client_id' => 'Cliente de producción',
@@ -145,7 +239,7 @@ register_shutdown_function(static function (): void {
             'items' => [['product_id' => 'Queso', 'quantity' => '4', 'unit_price_usd' => '4,75']],
         ]);
         if ((int)$pdo->query("SELECT COUNT(*) FROM clients WHERE nickname = 'Cliente de producción'")->fetchColumn() !== 1) {
-            throw new RuntimeException('Guardar un fiao con un cliente nuevo debe registrar también al cliente.');
+            throw new RuntimeException('Guardar un fiado con un cliente nuevo debe registrar también al cliente.');
         }
         foreach ([
             static fn() => saveProduction($pdo, [
@@ -169,7 +263,7 @@ register_shutdown_function(static function (): void {
         deleteEntity($pdo, 'production', $productionId);
         deleteEntity($pdo, 'production', $secondProductionId);
         $assertNear(availableProductStock($pdo, 'Queso'), 0, 'Eliminar lotes restaura el stock producido');
-        $assertNear(availableProductStock($pdo, 'Leche'), 20, 'Eliminar lote restaura los insumos');
+        $assertNear(availableProductStock($pdo, 'Leche'), 30, 'Eliminar lote restaura los insumos');
         $assertNear(availableProductStock($pdo, 'Harina'), 10, 'Eliminar todos los lotes restaura los insumos');
 
         $legacy = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
@@ -179,13 +273,34 @@ register_shutdown_function(static function (): void {
         $legacy->exec("INSERT INTO products(name) VALUES ('Queso')");
         $legacy->exec("INSERT INTO productions(product_name, date, quantity, cost, currency, exchange_rate, milk_quantity) VALUES ('Queso', '2026-11-27', 2, 4, 'USD', 0, 3)");
         initializeSqliteSchema($legacy);
-        $legacyProduction = $legacy->query('SELECT quantity, cost FROM productions')->fetch();
-        $legacyInputs = $legacy->query("SELECT product_name, quantity FROM production_inputs WHERE production_id = 1")->fetch();
-        if (!$legacyProduction || (float)$legacyProduction['quantity'] !== 2.0 || (float)$legacyProduction['cost'] !== 4.0
+        $legacyProduction = $legacy->query('SELECT quantity FROM productions')->fetch();
+        $legacyInputs = $legacy->query("SELECT product_name, quantity, unit_cost_usd FROM production_inputs WHERE production_id = 1")->fetch();
+        $legacyProductionColumns = testTableColumns($legacy, 'productions');
+        if (!$legacyProduction || (float)$legacyProduction['quantity'] !== 2.0
             || !$legacyInputs || $legacyInputs['product_name'] !== 'Leche' || (float)$legacyInputs['quantity'] !== 3.0
+            || abs((float)$legacyInputs['unit_cost_usd'] - (4 / 3)) > 0.0001
+            || isset($legacyProductionColumns['cost']) || isset($legacyProductionColumns['currency']) || isset($legacyProductionColumns['exchange_rate'])
             || isset(testTableColumns($legacy, 'productions')['milk_quantity'])
             || isset(testTableColumns($legacy, 'products')['category'])) {
-            throw new RuntimeException('La migración debe conservar los lotes y convertir el consumo de leche en insumos genéricos.');
+            throw new RuntimeException('La migración debe conservar los lotes y trasladar su costo histórico al costo unitario del insumo.');
+        }
+
+        $ambiguousLegacy = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $ambiguousLegacy->exec("CREATE TABLE productions (id INTEGER PRIMARY KEY, cost REAL NOT NULL, currency TEXT NOT NULL, exchange_rate REAL NOT NULL DEFAULT 0)");
+        $ambiguousLegacy->exec("CREATE TABLE production_inputs (production_id INTEGER NOT NULL, product_name TEXT NOT NULL, quantity REAL NOT NULL, PRIMARY KEY (production_id, product_name))");
+        $ambiguousLegacy->exec("INSERT INTO productions(id, cost, currency, exchange_rate) VALUES (1, 12, 'USD', 0)");
+        $ambiguousLegacy->exec("INSERT INTO production_inputs(production_id, product_name, quantity) VALUES (1, 'Leche', 2), (1, 'Harina', 3)");
+        try {
+            migrateProductionInputCosts($ambiguousLegacy);
+            throw new RuntimeException('La migración no debe descartar un costo histórico que no puede distribuirse entre varios insumos.');
+        } catch (RuntimeException $error) {
+            if (!str_contains($error->getMessage(), 'varios insumos')) {
+                throw $error;
+            }
+        }
+        if (!isset(testTableColumns($ambiguousLegacy, 'productions')['cost'])
+            || (float)$ambiguousLegacy->query('SELECT cost FROM productions WHERE id = 1')->fetchColumn() !== 12.0) {
+            throw new RuntimeException('Una migración ambigua debe conservar el costo histórico original.');
         }
 
         fwrite(STDOUT, "production-test-passed\n");

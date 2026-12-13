@@ -161,6 +161,75 @@ function ensureUserActiveColumn(PDO $pdo): void
     }
 }
 
+function migrateProductionInputCosts(PDO $pdo): void
+{
+    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    $inputColumns = $mysql
+        ? array_column($pdo->query('SHOW COLUMNS FROM production_inputs')->fetchAll(), 'Field')
+        : array_column($pdo->query('PRAGMA table_info(production_inputs)')->fetchAll(), 'name');
+    if (!in_array('unit_cost_usd', $inputColumns, true)) {
+        $pdo->exec($mysql
+            ? 'ALTER TABLE production_inputs ADD COLUMN unit_cost_usd DOUBLE NOT NULL DEFAULT 0'
+            : 'ALTER TABLE production_inputs ADD COLUMN unit_cost_usd REAL NOT NULL DEFAULT 0');
+    }
+
+    $productionColumns = $mysql
+        ? array_column($pdo->query('SHOW COLUMNS FROM productions')->fetchAll(), 'Field')
+        : array_column($pdo->query('PRAGMA table_info(productions)')->fetchAll(), 'name');
+    if (in_array('cost', $productionColumns, true)) {
+        $currencyColumn = in_array('currency', $productionColumns, true) ? 'pr.currency' : "'USD'";
+        $rateColumn = in_array('exchange_rate', $productionColumns, true) ? 'pr.exchange_rate' : '0';
+        $query = $pdo->query("SELECT pr.id, pr.cost, {$currencyColumn} AS currency, {$rateColumn} AS exchange_rate, pi.product_name, pi.quantity FROM productions pr LEFT JOIN production_inputs pi ON pi.production_id = pr.id ORDER BY pr.id");
+        $productions = [];
+        foreach ($query->fetchAll() as $row) {
+            $productionId = (int)$row['id'];
+            $productions[$productionId]['cost'] = (float)$row['cost'];
+            $productions[$productionId]['currency'] = (string)$row['currency'];
+            $productions[$productionId]['exchange_rate'] = (float)$row['exchange_rate'];
+            if ($row['product_name'] !== null) {
+                $productions[$productionId]['inputs'][] = [
+                    'product_name' => (string)$row['product_name'],
+                    'quantity' => (float)$row['quantity'],
+                ];
+            }
+        }
+
+        $updateInputCost = $pdo->prepare('UPDATE production_inputs SET unit_cost_usd = ? WHERE production_id = ? AND product_name = ?');
+        foreach ($productions as $productionId => $production) {
+            $inputs = $production['inputs'] ?? [];
+            $currency = $production['currency'];
+            $costUsd = match ($currency) {
+                'USD' => $production['cost'],
+                'BS' => $production['exchange_rate'] > 0
+                    ? $production['cost'] / $production['exchange_rate']
+                    : (abs($production['cost']) < 0.0000001
+                        ? 0.0
+                        : throw new RuntimeException('No se puede migrar el costo de una producción en bolívares sin una tasa válida.')),
+                default => throw new RuntimeException('No se puede migrar una producción con una moneda desconocida.'),
+            };
+            if (count($inputs) > 1 && abs($costUsd) > 0.0000001) {
+                throw new RuntimeException('No se puede migrar el costo histórico de una producción con varios insumos; se conservó el campo cost para evitar perder datos.');
+            }
+            if (!$inputs && abs($costUsd) > 0.0000001) {
+                throw new RuntimeException('No se puede migrar el costo histórico de una producción sin insumos; se conservó el campo cost para evitar perder datos.');
+            }
+            foreach ($inputs as $input) {
+                if ($input['quantity'] <= 0) {
+                    throw new RuntimeException('No se puede migrar una producción con una cantidad de insumo inválida.');
+                }
+                $updateInputCost->execute([$costUsd / $input['quantity'], $productionId, $input['product_name']]);
+            }
+        }
+    }
+
+    foreach (['cost', 'currency', 'exchange_rate', 'milk_quantity'] as $obsoleteColumn) {
+        if (!in_array($obsoleteColumn, $productionColumns, true)) {
+            continue;
+        }
+        $pdo->exec('ALTER TABLE productions DROP COLUMN ' . $obsoleteColumn);
+    }
+}
+
 function ensureProductionInputs(PDO $pdo): void
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
@@ -169,6 +238,7 @@ function ensureProductionInputs(PDO $pdo): void
                 production_id BIGINT UNSIGNED NOT NULL,
                 product_name VARCHAR(180) NOT NULL,
                 quantity DOUBLE NOT NULL,
+                unit_cost_usd DOUBLE NOT NULL DEFAULT 0,
                 PRIMARY KEY (production_id, product_name),
                 KEY idx_production_inputs_product (product_name),
                 CONSTRAINT fk_production_inputs_production FOREIGN KEY (production_id) REFERENCES productions(id) ON DELETE CASCADE,
@@ -200,8 +270,8 @@ function ensureProductionInputs(PDO $pdo): void
                 $pdo->exec("INSERT IGNORE INTO products(code, name, official_name, fiado_price_usd, sale_price_usd) VALUES ('LEGACY-MILK', 'Leche', 'Leche', 0, 0)");
                 $pdo->exec("INSERT IGNORE INTO production_inputs(production_id, product_name, quantity) SELECT id, 'Leche', milk_quantity FROM productions WHERE milk_quantity > 0");
             }
-            $pdo->exec('ALTER TABLE productions DROP COLUMN milk_quantity');
         }
+        migrateProductionInputCosts($pdo);
         return;
     }
 
@@ -210,6 +280,7 @@ function ensureProductionInputs(PDO $pdo): void
             production_id INTEGER NOT NULL REFERENCES productions(id) ON DELETE CASCADE,
             product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             quantity REAL NOT NULL CHECK(quantity > 0),
+            unit_cost_usd REAL NOT NULL DEFAULT 0,
             PRIMARY KEY (production_id, product_name)
         );
         CREATE INDEX IF NOT EXISTS idx_production_inputs_product ON production_inputs(product_name);
@@ -231,8 +302,8 @@ function ensureProductionInputs(PDO $pdo): void
             $pdo->exec("INSERT OR IGNORE INTO products(code, name, official_name, fiado_price_usd, sale_price_usd) VALUES ('LEGACY-MILK', 'Leche', 'Leche', 0, 0)");
             $pdo->exec("INSERT OR IGNORE INTO production_inputs(production_id, product_name, quantity) SELECT id, 'Leche', milk_quantity FROM productions WHERE milk_quantity > 0");
         }
-        $pdo->exec('ALTER TABLE productions DROP COLUMN milk_quantity');
     }
+    migrateProductionInputCosts($pdo);
 }
 
 function ensureFiadoComboPriceColumn(PDO $pdo): void
@@ -1547,15 +1618,13 @@ function initializeSqliteSchema(PDO $pdo): void
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             date TEXT NOT NULL,
-            quantity REAL NOT NULL,
-            cost REAL NOT NULL,
-            currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS')),
-            exchange_rate REAL NOT NULL DEFAULT 0
+            quantity REAL NOT NULL
         );
         CREATE TABLE IF NOT EXISTS production_inputs (
             production_id INTEGER NOT NULL REFERENCES productions(id) ON DELETE CASCADE,
             product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             quantity REAL NOT NULL CHECK(quantity > 0),
+            unit_cost_usd REAL NOT NULL DEFAULT 0,
             PRIMARY KEY (production_id, product_name)
         );
         CREATE TABLE IF NOT EXISTS production_recipes (
@@ -1766,9 +1835,6 @@ function initializeMysqlSchema(PDO $pdo): void
                 product_name VARCHAR(180) NOT NULL,
                 date DATE NOT NULL,
                 quantity DOUBLE NOT NULL,
-                cost DOUBLE NOT NULL,
-                currency VARCHAR(3) NOT NULL,
-                exchange_rate DOUBLE NOT NULL DEFAULT 0,
                 PRIMARY KEY (id),
                 KEY idx_productions_date (date),
                 KEY idx_productions_product (product_name),
@@ -1780,6 +1846,7 @@ function initializeMysqlSchema(PDO $pdo): void
                 production_id BIGINT UNSIGNED NOT NULL,
                 product_name VARCHAR(180) NOT NULL,
                 quantity DOUBLE NOT NULL,
+                unit_cost_usd DOUBLE NOT NULL DEFAULT 0,
                 PRIMARY KEY (production_id, product_name),
                 KEY idx_production_inputs_product (product_name),
                 CONSTRAINT fk_production_inputs_production FOREIGN KEY (production_id) REFERENCES productions(id) ON DELETE CASCADE,
@@ -2611,6 +2678,15 @@ function dashboardData(PDO $pdo): array
                COALESCE(pos.quantity, 0) AS initial_stock,
                COALESCE(pos.quantity, 0) + COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) - COALESCE(wth.quantity, 0) - COALESCE(pin.quantity, 0) - COALESCE(fct.quantity, 0) - COALESCE(cwt.quantity, 0) - COALESCE(st.quantity, 0) - COALESCE(sct.quantity, 0) AS stock,
                COALESCE(pht.highest_unit_cost_usd, 0) AS highest_purchase_cost_usd,
+               COALESCE((
+                   SELECT (CASE WHEN recent_item.currency = 'BS' THEN recent_item.subtotal / NULLIF(recent_purchase.exchange_rate, 0) ELSE recent_item.subtotal END) /
+                          NULLIF(recent_item.quantity, 0)
+                   FROM purchase_items recent_item
+                   JOIN purchases recent_purchase ON recent_purchase.id = recent_item.purchase_id
+                   WHERE recent_item.product_name = p.name
+                   ORDER BY recent_purchase.date DESC, recent_purchase.time DESC, recent_purchase.id DESC, recent_item.id DESC
+                   LIMIT 1
+               ), p.sale_price_usd) AS current_unit_cost_usd,
                (CASE WHEN lpi.currency = 'BS' THEN lpi.subtotal / NULLIF(lpp.exchange_rate, 0) ELSE lpi.subtotal END) / NULLIF(lpi.quantity, 0) AS lowest_purchase_cost_usd,
                lps.name AS lowest_purchase_supplier_name,
                lpi.currency AS lowest_purchase_currency,
@@ -2752,7 +2828,7 @@ function dashboardData(PDO $pdo): array
         $comboItemsQuery->execute([$combo['name']]);
         $combo['items'] = [];
         $availability = null;
-        $combo['highest_purchase_cost_usd'] = 0.0;
+        $combo['estimated_cost_usd'] = 0.0;
         foreach ($comboItemsQuery->fetchAll() as $component) {
             $component['product_key'] = (string)$component['product_name'];
             $product = $productStockByName[mb_strtolower($component['product_key'])] ?? null;
@@ -2763,7 +2839,7 @@ function dashboardData(PDO $pdo): array
             $component['sale_price_usd'] = (float)($product['sale_price_usd'] ?? 0);
             $component['fiado_price_usd'] = (float)($product['fiado_price_usd'] ?? 0);
             $component['stock'] = (float)($product['stock'] ?? 0);
-            $combo['highest_purchase_cost_usd'] += $component['quantity'] * (float)($product['highest_purchase_cost_usd'] ?? 0);
+            $combo['estimated_cost_usd'] += $component['quantity'] * (float)($product['current_unit_cost_usd'] ?? $component['sale_price_usd']);
             $combo['items'][] = $component;
             $componentAvailability = (int)floor(max(0, $component['stock']) / $component['quantity'] + 0.0000001);
             $availability = $availability === null ? $componentAvailability : min($availability, $componentAvailability);
@@ -2908,8 +2984,7 @@ function dashboardData(PDO $pdo): array
 
     $productions = $pdo->query(<<<'SQL'
         SELECT pr.id, pr.product_name AS product_id, p.code, p.name AS product_name, p.official_name, p.name AS product_key, p.brand, p.presentation, p.sale_price_usd, p.fiado_price_usd,
-               pr.date AS production_date, pr.quantity,
-               pr.cost AS cost_amount, pr.currency, pr.exchange_rate
+               pr.date AS production_date, pr.quantity
         FROM productions pr JOIN products p ON p.name = pr.product_name
         ORDER BY pr.date DESC, pr.id DESC
         SQL)->fetchAll();
@@ -2924,28 +2999,23 @@ function dashboardData(PDO $pdo): array
     foreach ($products as $product) {
         $productsByName[strtolower((string)$product['product_key'])] = $product;
     }
-    foreach ($pdo->query('SELECT production_id, product_name, quantity FROM production_inputs ORDER BY product_name')->fetchAll() as $input) {
+    foreach ($pdo->query('SELECT production_id, product_name, quantity, unit_cost_usd FROM production_inputs ORDER BY product_name')->fetchAll() as $input) {
         $productionId = (int)$input['production_id'];
         if (!isset($productionIndex[$productionId])) {
             continue;
         }
         $input['quantity'] = (float)$input['quantity'];
+        $input['unit_cost_usd'] = (float)$input['unit_cost_usd'];
         $product = $productsByName[strtolower((string)$input['product_name'])] ?? null;
         $input['product_id'] = (string)$input['product_name'];
         $input['product_name'] = $input['product_id'];
         $input['product_display'] = (string)($product['display_name'] ?? $input['product_id']);
-        $input['highest_purchase_cost_usd'] = (float)($product['highest_purchase_cost_usd'] ?? 0);
-        $input['estimated_cost_usd'] = $input['quantity'] * $input['highest_purchase_cost_usd'];
+        $input['estimated_cost_usd'] = $input['quantity'] * $input['unit_cost_usd'];
         $productions[$productionIndex[$productionId]]['inputs'][] = $input;
     }
     foreach ($productions as &$production) {
-        $rate = (float)$production['exchange_rate'];
-        $production['total_cost_usd'] = $production['currency'] === 'BS'
-            ? (float)$production['cost_amount'] / $rate
-            : (float)$production['cost_amount'];
-        $production['total_cost_bs'] = $production['currency'] === 'BS'
-            ? (float)$production['cost_amount']
-            : ($rate > 0 ? (float)$production['cost_amount'] * $rate : null);
+        $production['total_cost_usd'] = array_sum(array_column($production['inputs'], 'estimated_cost_usd'));
+        $production['total_cost_bs'] = null;
         $production['unit_cost_usd'] = (float)$production['quantity'] > 0
             ? $production['total_cost_usd'] / (float)$production['quantity']
             : 0.0;
@@ -3619,19 +3689,34 @@ function saveCombo(PDO $pdo, array $data): string
     }
 }
 
-function highestPurchaseUnitCostUsd(PDO $pdo, string $productName): float
+function latestProductUnitCostUsd(PDO $pdo, string $productName): float
 {
     $stmt = $pdo->prepare(<<<'SQL'
-        SELECT COALESCE(MAX(
-            (CASE WHEN i.currency = 'BS' THEN i.subtotal / NULLIF(p.exchange_rate, 0) ELSE i.subtotal END) /
-            NULLIF(i.quantity, 0)
-        ), 0)
-        FROM purchase_items i
-        JOIN purchases p ON p.id = i.purchase_id
-        WHERE i.product_name = ?
+        SELECT COALESCE((
+            SELECT (CASE WHEN item.currency = 'BS' THEN item.subtotal / NULLIF(purchase_record.exchange_rate, 0) ELSE item.subtotal END) /
+                   NULLIF(item.quantity, 0)
+            FROM purchase_items item
+            JOIN purchases purchase_record ON purchase_record.id = item.purchase_id
+            WHERE item.product_name = input_product.name
+            ORDER BY purchase_record.date DESC, purchase_record.time DESC, purchase_record.id DESC, item.id DESC
+            LIMIT 1
+        ), input_product.sale_price_usd)
+        FROM products input_product
+        WHERE input_product.name = ?
         SQL);
     $stmt->execute([$productName]);
     return (float)$stmt->fetchColumn();
+}
+
+function updateProductionInputUnitCosts(PDO $pdo, array $productNames): void
+{
+    $update = $pdo->prepare('UPDATE production_inputs SET unit_cost_usd = ? WHERE product_name = ?');
+    foreach (array_unique($productNames) as $productName) {
+        $productName = (string)$productName;
+        if ($productName !== '') {
+            $update->execute([latestProductUnitCostUsd($pdo, $productName), $productName]);
+        }
+    }
 }
 
 function saveCategory(PDO $pdo, array $data): string
@@ -4123,9 +4208,28 @@ function savePurchase(PDO $pdo, array $data): string
     try {
         $stockBefore = [];
         $previousProductNames = [];
+        $previousLatestProductNames = [];
         if (!$isNew) {
             if ($id === '') {
                 $id = $originalId;
+            }
+            $oldItems = $pdo->prepare('SELECT product_name FROM purchase_items WHERE purchase_id = ?');
+            $oldItems->execute([$originalId]);
+            $previousProductNames = array_map('strval', $oldItems->fetchAll(PDO::FETCH_COLUMN));
+            $latestPurchase = $pdo->prepare(<<<'SQL'
+                SELECT purchase_record.id
+                FROM purchase_items item
+                JOIN purchases purchase_record ON purchase_record.id = item.purchase_id
+                WHERE item.product_name = ?
+                ORDER BY purchase_record.date DESC, purchase_record.time DESC, purchase_record.id DESC, item.id DESC
+                LIMIT 1
+                SQL);
+            foreach ($previousProductNames as $productName) {
+                $stockBefore[(string)$productName] = availableProductStock($pdo, (string)$productName);
+                $latestPurchase->execute([$productName]);
+                if ((string)$latestPurchase->fetchColumn() === $originalId) {
+                    $previousLatestProductNames[] = (string)$productName;
+                }
             }
             $stmt = $pdo->prepare('UPDATE purchases SET id = ?, supplier_rif = ?, date = ?, time = ?, exchange_rate = ?, customer_name = ?, vat_usd = ? WHERE id = ?');
             $stmt->execute([$id, $supplierRif, $date, $time, $rate, $customer, $vatUsd, $originalId]);
@@ -4135,12 +4239,6 @@ function savePurchase(PDO $pdo, array $data): string
                 if (!$exists->fetch()) {
                     throw new ApiException('La compra ya no existe.', 404);
                 }
-            }
-            $oldItems = $pdo->prepare('SELECT product_name FROM purchase_items WHERE purchase_id = ?');
-            $oldItems->execute([$id]);
-            $previousProductNames = array_map('strval', $oldItems->fetchAll(PDO::FETCH_COLUMN));
-            foreach ($previousProductNames as $productName) {
-                $stockBefore[(string)$productName] = availableProductStock($pdo, (string)$productName);
             }
             $pdo->prepare('DELETE FROM purchase_items WHERE purchase_id = ?')->execute([$id]);
             $pdo->prepare('DELETE FROM purchase_combo_items WHERE purchase_id = ?')->execute([$id]);
@@ -4196,7 +4294,7 @@ function savePurchase(PDO $pdo, array $data): string
                 $weightTotal = 0.0;
                 foreach ($components as $component) {
                     $componentQuantity = $quantity * (float)$component['quantity'];
-                    $weight = $componentQuantity * highestPurchaseUnitCostUsd($pdo, (string)$component['product_name']);
+                    $weight = $componentQuantity * latestProductUnitCostUsd($pdo, (string)$component['product_name']);
                     $expanded[] = [
                         'product_name' => (string)$component['product_name'],
                         'quantity' => $componentQuantity,
@@ -4297,6 +4395,27 @@ function savePurchase(PDO $pdo, array $data): string
                 'currency' => $data['initial_payment_currency'] ?? '',
                 'exchange_rate' => $rate > 0 ? $rate : '',
             ]);
+        }
+        $updatedProducts = $pdo->prepare('SELECT DISTINCT product_name FROM purchase_items WHERE purchase_id = ?');
+        $updatedProducts->execute([$id]);
+        $updatedProductNames = array_map('strval', $updatedProducts->fetchAll(PDO::FETCH_COLUMN));
+        $productsToRecalculate = $previousLatestProductNames;
+        if (!$isNew) {
+            $latestPurchase = $pdo->prepare(<<<'SQL'
+                SELECT purchase_record.id
+                FROM purchase_items item
+                JOIN purchases purchase_record ON purchase_record.id = item.purchase_id
+                WHERE item.product_name = ?
+                ORDER BY purchase_record.date DESC, purchase_record.time DESC, purchase_record.id DESC, item.id DESC
+                LIMIT 1
+                SQL);
+            foreach ($updatedProductNames as $productName) {
+                $latestPurchase->execute([$productName]);
+                if ((string)$latestPurchase->fetchColumn() === $id) {
+                    $productsToRecalculate[] = $productName;
+                }
+            }
+            updateProductionInputUnitCosts($pdo, $productsToRecalculate);
         }
         $pdo->commit();
         return $id;
@@ -4541,7 +4660,7 @@ function saveProduction(PDO $pdo, array $data): int
     $pdo->beginTransaction();
     try {
         $previousProductName = '';
-        $previousInputs = [];
+        $previousInputCosts = [];
         if ($id > 0) {
             $current = $pdo->prepare('SELECT product_name FROM productions WHERE id = ?');
             $current->execute([$id]);
@@ -4549,9 +4668,9 @@ function saveProduction(PDO $pdo, array $data): int
             if ($previousProductName === '') {
                 throw new ApiException('La producción ya no existe.', 404);
             }
-            $previous = $pdo->prepare('SELECT product_name FROM production_inputs WHERE production_id = ?');
+            $previous = $pdo->prepare('SELECT product_name, unit_cost_usd FROM production_inputs WHERE production_id = ?');
             $previous->execute([$id]);
-            $previousInputs = array_map('strval', $previous->fetchAll(PDO::FETCH_COLUMN));
+            $previousInputCosts = array_column($previous->fetchAll(PDO::FETCH_ASSOC), 'unit_cost_usd', 'product_name');
         }
 
             $productQuery = $pdo->prepare('SELECT name, code, official_name, sale_price_usd, fiado_price_usd FROM products WHERE name = ?');
@@ -4593,7 +4712,7 @@ function saveProduction(PDO $pdo, array $data): int
             $normalizedInputs[$key]['quantity'] += $input['quantity'];
         }
 
-        $affectedNames = array_unique(array_merge([$previousProductName, $productName], $previousInputs, array_column($normalizedInputs, 'product_name')));
+        $affectedNames = array_unique(array_merge([$previousProductName, $productName], array_keys($previousInputCosts), array_column($normalizedInputs, 'product_name')));
         $stockBefore = [];
         foreach (array_filter($affectedNames, static fn(string $name): bool => $name !== '') as $stockProductName) {
             $stockBefore[$stockProductName] = availableProductStock($pdo, (string)$stockProductName);
@@ -4610,24 +4729,26 @@ function saveProduction(PDO $pdo, array $data): int
         $fiadoPrice ??= (float)$product['fiado_price_usd'];
         updateProductPrices($pdo, $productName, $salePrice, $fiadoPrice);
 
-        $cost = 0.0;
-        foreach ($normalizedInputs as $input) {
-            $cost += $input['quantity'] * highestPurchaseUnitCostUsd($pdo, $input['product_name']);
+        foreach ($normalizedInputs as &$input) {
+            $input['unit_cost_usd'] = array_key_exists($input['product_name'], $previousInputCosts)
+                ? (float)$previousInputCosts[$input['product_name']]
+                : latestProductUnitCostUsd($pdo, $input['product_name']);
         }
+        unset($input);
 
         if ($id > 0) {
-            $stmt = $pdo->prepare('UPDATE productions SET product_name = ?, date = ?, quantity = ?, cost = ?, currency = ?, exchange_rate = ? WHERE id = ?');
-            $stmt->execute([$productName, $date, $quantity, $cost, 'USD', 0, $id]);
+            $stmt = $pdo->prepare('UPDATE productions SET product_name = ?, date = ?, quantity = ? WHERE id = ?');
+            $stmt->execute([$productName, $date, $quantity, $id]);
             $pdo->prepare('DELETE FROM production_inputs WHERE production_id = ?')->execute([$id]);
         } else {
-            $stmt = $pdo->prepare('INSERT INTO productions(product_name, date, quantity, cost, currency, exchange_rate) VALUES (?, ?, ?, ?, ?, ?)');
-            $stmt->execute([$productName, $date, $quantity, $cost, 'USD', 0]);
+            $stmt = $pdo->prepare('INSERT INTO productions(product_name, date, quantity) VALUES (?, ?, ?)');
+            $stmt->execute([$productName, $date, $quantity]);
             $id = (int)$pdo->lastInsertId();
         }
 
-        $insertInput = $pdo->prepare('INSERT INTO production_inputs(production_id, product_name, quantity) VALUES (?, ?, ?)');
+        $insertInput = $pdo->prepare('INSERT INTO production_inputs(production_id, product_name, quantity, unit_cost_usd) VALUES (?, ?, ?, ?)');
         foreach ($normalizedInputs as $input) {
-            $insertInput->execute([$id, $input['product_name'], $input['quantity']]);
+            $insertInput->execute([$id, $input['product_name'], $input['quantity'], $input['unit_cost_usd']]);
         }
 
         if ($saveRecipe) {
