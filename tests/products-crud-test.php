@@ -323,7 +323,7 @@ register_shutdown_function(static function (): void {
         foreach ([
             ['SELECT product_name FROM purchase_items WHERE purchase_id = ?', $purchaseId],
             ['SELECT product_name FROM productions WHERE id = ?', $productionId],
-            ['SELECT product_name FROM fiado_items WHERE fiado_id = ?', $fiadoId],
+            ['SELECT product_name FROM fiado_products WHERE fiado_id = ?', $fiadoId],
         ] as [$query, $id]) {
             $reference = $pdo->prepare($query);
             $reference->execute([$id]);

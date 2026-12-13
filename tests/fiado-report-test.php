@@ -22,7 +22,7 @@ register_shutdown_function(static function (): void {
         $insertFiado = static function (string $client, string $date, array $items, array $payments = [], ?array $combo = null) use ($pdo): int {
             $pdo->prepare('INSERT INTO fiados(client_nickname, date) VALUES (?, ?)')->execute([$client, $date]);
             $fiadoId = (int)$pdo->lastInsertId();
-            $insertItem = $pdo->prepare('INSERT INTO fiado_items(fiado_id, product_name, quantity, product_fiado_price_usd) VALUES (?, ?, ?, ?)');
+            $insertItem = $pdo->prepare('INSERT INTO fiado_products(fiado_id, product_name, quantity, product_fiado_price_usd) VALUES (?, ?, ?, ?)');
             foreach ($items as $item) {
                 $insertItem->execute([$fiadoId, 'Producto informe', $item[0], $item[1]]);
             }

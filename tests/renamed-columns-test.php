@@ -19,7 +19,7 @@ register_shutdown_function(static function (): void {
             'purchases' => ['supplier_rif', 'date', 'time'],
             'purchase_items' => ['product_name'],
             'fiados' => ['client_nickname', 'date'],
-            'fiado_items' => ['product_name', 'product_fiado_price_usd'],
+            'fiado_products' => ['product_name', 'product_fiado_price_usd'],
             'fiado_combo_items' => ['combo_fiado_price_usd'],
             'productions' => ['product_name', 'date', 'cost'],
         ];
@@ -27,10 +27,14 @@ register_shutdown_function(static function (): void {
             'purchases' => ['supplier_id', 'purchases_supplier_rif', 'purchase_date', 'purchase_time'],
             'purchase_items' => ['product_id'],
             'fiados' => ['client_id', 'fiado_date', 'note', 'created_at'],
-            'fiado_items' => ['product_id', 'unit_price_usd', 'product_price_usd'],
+            'fiado_products' => ['product_id', 'unit_price_usd', 'product_price_usd'],
             'fiado_combo_items' => ['product_fiado_price_usd'],
             'productions' => ['product_id', 'production_date', 'cost_amount', 'note', 'created_at'],
         ];
+        $tableNames = array_map('strval', $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN));
+        if (in_array('fiado_items', $tableNames, true) || !in_array('fiado_products', $tableNames, true)) {
+            throw new RuntimeException('El esquema debe usar fiado_products y no conservar fiado_items.');
+        }
         foreach ($expectedColumns as $table => $columns) {
             $actual = testTableColumns($pdo, $table);
             foreach ($columns as $column) {
@@ -43,6 +47,23 @@ register_shutdown_function(static function (): void {
                     throw new RuntimeException("La columna {$table}.{$column} debería haberse eliminado o renombrado.");
                 }
             }
+        }
+
+        $legacyPdo = new PDO('sqlite::memory:');
+        initializeSqliteSchema($legacyPdo);
+        $legacyPdo->exec('ALTER TABLE fiado_products RENAME TO fiado_items');
+        $legacyPdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Cliente migración fiado']);
+        $legacyPdo->prepare('INSERT INTO products(code, name, official_name) VALUES (?, ?, ?)')->execute(['MIG-001', 'Producto migración', 'Producto migración']);
+        $legacyPdo->prepare('INSERT INTO fiados(client_nickname, date) VALUES (?, ?)')->execute(['Cliente migración fiado', '2026-12-01']);
+        $fiadoId = (int)$legacyPdo->lastInsertId();
+        $legacyPdo->prepare('INSERT INTO fiado_items(fiado_id, product_name, quantity, product_fiado_price_usd) VALUES (?, ?, ?, ?)')
+            ->execute([$fiadoId, 'Producto migración', 2, 4.25]);
+        initializeSqliteSchema($legacyPdo);
+        if ((int)$legacyPdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'fiado_items'")->fetchColumn() !== 0
+            || (int)$legacyPdo->query('SELECT id FROM fiado_products')->fetchColumn() !== 1
+            || (float)$legacyPdo->query('SELECT product_fiado_price_usd FROM fiado_products')->fetchColumn() !== 4.25
+            || $legacyPdo->query('PRAGMA foreign_key_check')->fetchAll()) {
+            throw new RuntimeException('La migración debe renombrar fiado_items conservando sus filas y relaciones.');
         }
 
         $legacyPdo = new PDO('sqlite::memory:');

@@ -71,11 +71,11 @@ register_shutdown_function(static function (): void {
         if (array_map('intval', $fiadoIds) !== [$firstId, $differentDateId, $differentClientId]) {
             throw new RuntimeException('Solo deben quedar el fiado combinado y los fiados de otro cliente o fecha.');
         }
-        $itemOwners = $pdo->query('SELECT DISTINCT fiado_id FROM fiado_items ORDER BY fiado_id')->fetchAll(PDO::FETCH_COLUMN);
+        $itemOwners = $pdo->query('SELECT DISTINCT fiado_id FROM fiado_products ORDER BY fiado_id')->fetchAll(PDO::FETCH_COLUMN);
         if (array_map('intval', $itemOwners) !== [$firstId, $differentDateId, $differentClientId]) {
             throw new RuntimeException('Los artículos deben moverse a la cuenta combinada sin alterar los otros fiados.');
         }
-        if ((int)$pdo->query('SELECT COUNT(*) FROM fiado_items WHERE fiado_id = ' . $firstId)->fetchColumn() !== 2
+        if ((int)$pdo->query('SELECT COUNT(*) FROM fiado_products WHERE fiado_id = ' . $firstId)->fetchColumn() !== 2
             || (int)$pdo->query('SELECT COUNT(*) FROM fiado_combo_items WHERE fiado_id = ' . $firstId)->fetchColumn() !== 1) {
             throw new RuntimeException('La combinación debe conservar todas las líneas de productos y combos.');
         }

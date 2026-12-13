@@ -14,7 +14,7 @@ register_shutdown_function(static function (): void {
     try {
         $pdo = db();
         $productColumns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-        $fiadoItemColumns = array_column($pdo->query('PRAGMA table_info(fiado_items)')->fetchAll(), 'name');
+        $fiadoItemColumns = array_column($pdo->query('PRAGMA table_info(fiado_products)')->fetchAll(), 'name');
         if (!in_array('fiado_price_usd', $productColumns, true)
             || !in_array('sale_price_usd', $productColumns, true)
             || in_array('price_usd', $productColumns, true)

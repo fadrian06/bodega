@@ -28,8 +28,8 @@ register_shutdown_function(static function (): void {
         $legacyPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $legacyPdo->exec("CREATE TABLE products (name TEXT PRIMARY KEY, price_usd REAL NOT NULL DEFAULT 0, category TEXT NOT NULL DEFAULT '')");
         $legacyPdo->exec("INSERT INTO products(name, price_usd, category) VALUES ('Producto anterior', 2.5, 'Abarrotes')");
-        $legacyPdo->exec('CREATE TABLE fiado_items (id INTEGER PRIMARY KEY, product_price_usd REAL NOT NULL)');
-        $legacyPdo->exec('INSERT INTO fiado_items(id, product_price_usd) VALUES (1, 3.25)');
+        $legacyPdo->exec('CREATE TABLE fiado_products (id INTEGER PRIMARY KEY, product_price_usd REAL NOT NULL)');
+        $legacyPdo->exec('INSERT INTO fiado_products(id, product_price_usd) VALUES (1, 3.25)');
         ensureProductPricingColumns($legacyPdo);
         ensureProductPricingColumns($legacyPdo);
         ensureProductCategoryColumn($legacyPdo);
@@ -47,8 +47,8 @@ register_shutdown_function(static function (): void {
         }
         $legacyProductColumns = testTableColumns($legacyPdo, 'products');
         $legacyMetadata = $legacyPdo->query("SELECT brand, presentation, aliases, code, official_name FROM products WHERE name = 'Producto anterior'")->fetch();
-        $legacyFiadoItemColumns = testTableColumns($legacyPdo, 'fiado_items');
-        $legacyFiadoPrice = (float)$legacyPdo->query('SELECT product_fiado_price_usd FROM fiado_items WHERE id = 1')->fetchColumn();
+        $legacyFiadoItemColumns = testTableColumns($legacyPdo, 'fiado_products');
+        $legacyFiadoPrice = (float)$legacyPdo->query('SELECT product_fiado_price_usd FROM fiado_products WHERE id = 1')->fetchColumn();
         if (isset($legacyProductColumns['price_usd']) || isset($legacyProductColumns['category'])
             || $legacyMetadata['brand'] !== '' || $legacyMetadata['presentation'] !== '' || $legacyMetadata['aliases'] !== '[]'
             || isset($legacyProductColumns['purchase_name'])
@@ -82,16 +82,16 @@ register_shutdown_function(static function (): void {
         $partialPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $partialPdo->exec('CREATE TABLE products (name TEXT PRIMARY KEY, price_usd REAL NOT NULL, fiado_price_usd REAL NOT NULL, sale_price_usd REAL NOT NULL)');
         $partialPdo->exec("INSERT INTO products(name, price_usd, fiado_price_usd, sale_price_usd) VALUES ('Producto parcial', 2.5, 3.25, 0)");
-        $partialPdo->exec('CREATE TABLE fiado_items (id INTEGER PRIMARY KEY, product_price_usd REAL NOT NULL, product_fiado_price_usd REAL NOT NULL)');
-        $partialPdo->exec('INSERT INTO fiado_items(id, product_price_usd, product_fiado_price_usd) VALUES (1, 4.5, 0)');
+        $partialPdo->exec('CREATE TABLE fiado_products (id INTEGER PRIMARY KEY, product_price_usd REAL NOT NULL, product_fiado_price_usd REAL NOT NULL)');
+        $partialPdo->exec('INSERT INTO fiado_products(id, product_price_usd, product_fiado_price_usd) VALUES (1, 4.5, 0)');
         ensureProductPricingColumns($partialPdo);
         $partialPrices = $partialPdo->query("SELECT fiado_price_usd, sale_price_usd FROM products WHERE name = 'Producto parcial'")->fetch();
-        $partialFiadoPrice = (float)$partialPdo->query('SELECT product_fiado_price_usd FROM fiado_items WHERE id = 1')->fetchColumn();
+        $partialFiadoPrice = (float)$partialPdo->query('SELECT product_fiado_price_usd FROM fiado_products WHERE id = 1')->fetchColumn();
         if (abs((float)$partialPrices['fiado_price_usd'] - 3.25) > 0.0001
             || abs((float)$partialPrices['sale_price_usd'] - 2.5) > 0.0001
             || abs($partialFiadoPrice - 4.5) > 0.0001
             || isset(testTableColumns($partialPdo, 'products')['price_usd'])
-            || isset(testTableColumns($partialPdo, 'fiado_items')['product_price_usd'])) {
+            || isset(testTableColumns($partialPdo, 'fiado_products')['product_price_usd'])) {
             throw new RuntimeException('La migración debe completar estados parciales conservando los dos precios.');
         }
 

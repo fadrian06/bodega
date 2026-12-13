@@ -56,7 +56,7 @@ register_shutdown_function(static function (): void {
 
         $pdo->prepare('INSERT INTO fiados(client_nickname, date) VALUES (?, ?)')->execute(['Cliente historial', '2026-01-05']);
         $fiadoId = (int)$pdo->lastInsertId();
-        $pdo->prepare('INSERT INTO fiado_items(fiado_id, product_name, quantity, product_fiado_price_usd) VALUES (?, ?, 2, 1.5)')
+        $pdo->prepare('INSERT INTO fiado_products(fiado_id, product_name, quantity, product_fiado_price_usd) VALUES (?, ?, 2, 1.5)')
             ->execute([$fiadoId, $productName]);
         $pdo->prepare('INSERT INTO fiados(client_nickname, date) VALUES (?, ?)')->execute(['Cliente historial', '2026-01-06']);
         $comboFiadoId = (int)$pdo->lastInsertId();
