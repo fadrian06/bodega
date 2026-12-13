@@ -1413,6 +1413,67 @@ function ensureSqliteProductBrandForeignKey(PDO $pdo): void
     }
 }
 
+function ensureProductInitialStockColumn(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $columns = array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
+        if (!in_array('initial_stock', $columns, true)) {
+            $pdo->exec('ALTER TABLE products ADD COLUMN initial_stock DOUBLE NOT NULL DEFAULT 0');
+        }
+        $legacyTable = $pdo->prepare(<<<'SQL'
+            SELECT COUNT(*)
+            FROM information_schema.TABLES
+            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'product_opening_stocks'
+            SQL);
+        $legacyTable->execute();
+        if ((int)$legacyTable->fetchColumn() > 0) {
+            $pdo->exec(<<<'SQL'
+                UPDATE products product
+                JOIN product_opening_stocks opening ON opening.product_name = product.name
+                SET product.initial_stock = opening.quantity
+                SQL);
+            $pdo->exec('DROP TABLE product_opening_stocks');
+        }
+        return;
+    }
+
+    $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
+    $legacyTableExists = $pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product_opening_stocks'")->fetchColumn() !== false;
+    $ownsTransaction = !$pdo->inTransaction();
+    try {
+        if ($ownsTransaction) {
+            $pdo->beginTransaction();
+        }
+        if (!in_array('initial_stock', $columns, true)) {
+            $pdo->exec('ALTER TABLE products ADD COLUMN initial_stock REAL NOT NULL DEFAULT 0 CHECK(initial_stock >= 0)');
+        }
+        if ($legacyTableExists) {
+            $pdo->exec(<<<'SQL'
+                UPDATE products
+                SET initial_stock = (
+                    SELECT opening.quantity
+                    FROM product_opening_stocks opening
+                    WHERE opening.product_name = products.name
+                )
+                WHERE EXISTS (
+                    SELECT 1
+                    FROM product_opening_stocks opening
+                    WHERE opening.product_name = products.name
+                )
+                SQL);
+            $pdo->exec('DROP TABLE product_opening_stocks');
+        }
+        if ($ownsTransaction) {
+            $pdo->commit();
+        }
+    } catch (Throwable $error) {
+        if ($ownsTransaction && $pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
+}
+
 function localConfig(?string $configPath = null): array
 {
     $configPath ??= __DIR__ . '/storage/config.local.php';
@@ -1782,14 +1843,11 @@ function initializeSqliteSchema(PDO $pdo): void
             name TEXT UNIQUE COLLATE NOCASE NOT NULL,
             fiado_price_usd REAL NOT NULL DEFAULT 0,
             sale_price_usd REAL NOT NULL DEFAULT 0,
+            initial_stock REAL NOT NULL DEFAULT 0 CHECK(initial_stock >= 0),
             category_name TEXT REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
             brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
             presentation TEXT NOT NULL DEFAULT '',
             aliases TEXT NOT NULL DEFAULT '[]'
-        );
-        CREATE TABLE IF NOT EXISTS product_opening_stocks (
-            product_name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE,
-            quantity REAL NOT NULL CHECK(quantity >= 0)
         );
         CREATE TABLE IF NOT EXISTS purchases (
             id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
@@ -1876,6 +1934,7 @@ function initializeSqliteSchema(PDO $pdo): void
     ensureProductMetadataColumns($pdo);
     ensureProductIdentityColumns($pdo);
     ensureBrandSchema($pdo);
+    ensureProductInitialStockColumn($pdo);
     removeUserNameColumn($pdo);
     ensureUserActiveColumn($pdo);
     ensureProductionInputs($pdo);
@@ -1965,6 +2024,7 @@ function initializeMysqlSchema(PDO $pdo): void
                 name VARCHAR(180) NOT NULL,
                 fiado_price_usd DOUBLE NOT NULL DEFAULT 0,
                 sale_price_usd DOUBLE NOT NULL DEFAULT 0,
+                initial_stock DOUBLE NOT NULL DEFAULT 0,
                 category_name VARCHAR(100) NULL,
                 brand_name VARCHAR(100) NULL,
                 presentation VARCHAR(80) NOT NULL DEFAULT '',
@@ -1973,14 +2033,6 @@ function initializeMysqlSchema(PDO $pdo): void
                 UNIQUE KEY uq_products_product_key (name),
                 KEY idx_products_brand_name (brand_name),
                 CONSTRAINT fk_products_brand FOREIGN KEY (brand_name) REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS product_opening_stocks (
-                product_name VARCHAR(180) NOT NULL,
-                quantity DOUBLE NOT NULL,
-                PRIMARY KEY (product_name),
-                CONSTRAINT fk_product_opening_stocks_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
@@ -2132,6 +2184,7 @@ function initializeMysqlSchema(PDO $pdo): void
     ensureProductMetadataColumns($pdo);
     ensureProductIdentityColumns($pdo);
     ensureBrandSchema($pdo);
+    ensureProductInitialStockColumn($pdo);
     removeUserNameColumn($pdo);
     ensureUserActiveColumn($pdo);
     ensureProductionInputs($pdo);
@@ -2211,7 +2264,7 @@ function databaseBackupTables(PDO $pdo): array
 {
     $applicationTables = [
         'roles', 'role_permissions', 'users', 'settings', 'categories', 'suppliers', 'clients', 'products',
-        'product_opening_stocks', 'purchases', 'purchase_items', 'purchase_payments', 'fiados', 'fiado_products',
+        'purchases', 'purchase_items', 'purchase_payments', 'fiados', 'fiado_products',
         'fiado_payments', 'productions', 'production_inputs', 'recipes', 'recipe_inputs',
         'stock_withdrawals', 'combos', 'combo_products', 'fiado_combos', 'fiado_combo_products',
         'stock_combo_withdrawals', 'stock_combo_withdrawal_products', 'purchase_combo_items', 'sales',
@@ -2907,8 +2960,8 @@ function dashboardData(PDO $pdo): array
     $products = $pdo->query(<<<'SQL'
         SELECT p.name AS id, p.name AS product_key, p.code, p.name, p.brand_name, p.presentation, p.aliases, p.fiado_price_usd, p.sale_price_usd, p.unit AS stock_unit, p.allow_decimals,
                c.name AS category, p.category_name AS category_id,
-               COALESCE(pos.quantity, 0) AS initial_stock,
-               COALESCE(pos.quantity, 0) + COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) - COALESCE(wth.quantity, 0) - COALESCE(pin.quantity, 0) - COALESCE(fct.quantity, 0) - COALESCE(cwt.quantity, 0) - COALESCE(st.quantity, 0) - COALESCE(sct.quantity, 0) AS stock,
+               p.initial_stock AS initial_stock,
+               p.initial_stock + COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) - COALESCE(wth.quantity, 0) - COALESCE(pin.quantity, 0) - COALESCE(fct.quantity, 0) - COALESCE(cwt.quantity, 0) - COALESCE(st.quantity, 0) - COALESCE(sct.quantity, 0) AS stock,
                COALESCE(pht.highest_unit_cost_usd, 0) AS highest_purchase_cost_usd,
                COALESCE((
                    SELECT (CASE WHEN recent_item.currency = 'BS' THEN recent_item.subtotal / NULLIF(recent_purchase.exchange_rate, 0) ELSE recent_item.subtotal END) /
@@ -2934,7 +2987,6 @@ function dashboardData(PDO $pdo): array
                     THEN 1 ELSE 0 END AS can_delete
         FROM products p
         LEFT JOIN categories c ON c.name = p.category_name
-        LEFT JOIN product_opening_stocks pos ON pos.product_name = p.name
         LEFT JOIN (
             SELECT i.product_name, SUM(i.quantity) AS quantity
             FROM purchase_items i
@@ -3425,9 +3477,8 @@ function productStockMovements(PDO $pdo, string $productName): array
 {
     $productQuery = $pdo->prepare(<<<'SQL'
         SELECT p.name, p.brand_name, p.presentation, p.unit,
-               COALESCE(opening.quantity, 0) AS initial_stock
+               p.initial_stock AS initial_stock
         FROM products p
-        LEFT JOIN product_opening_stocks opening ON opening.product_name = p.name
         WHERE p.name = ?
         SQL);
     $productQuery->execute([$productName]);
@@ -3564,8 +3615,8 @@ function productStockMovements(PDO $pdo, string $productName): array
 function availableProductStock(PDO $pdo, string $productName): float
 {
     $stmt = $pdo->prepare(<<<'SQL'
-        SELECT COALESCE((SELECT SUM(quantity) FROM purchase_items WHERE product_name = ?), 0) +
-               COALESCE((SELECT quantity FROM product_opening_stocks WHERE product_name = ?), 0) +
+        SELECT COALESCE((SELECT initial_stock FROM products WHERE name = ?), 0) +
+               COALESCE((SELECT SUM(quantity) FROM purchase_items WHERE product_name = ?), 0) +
                COALESCE((SELECT SUM(quantity) FROM productions WHERE product_name = ?), 0) -
                COALESCE((SELECT SUM(quantity) FROM fiado_products WHERE product_name = ?), 0) -
                COALESCE((SELECT SUM(quantity) FROM stock_withdrawals WHERE product_name = ?), 0) -
@@ -4133,19 +4184,7 @@ function saveProduct(PDO $pdo, array $data): string
             $stmt->execute([$code, $categoryName, $unit, $allowDecimals, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $originalName]);
             updateProductPrices($pdo, $originalName, $salePrice, $fiadoPrice);
             if ($initialStock !== null) {
-                if ($initialStock > 0) {
-                    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-                        $openingStock = $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?) ON DUPLICATE KEY UPDATE quantity = VALUES(quantity)');
-                    } else {
-                        $openingStock = $pdo->prepare(<<<'SQL'
-                            INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?)
-                            ON CONFLICT(product_name) DO UPDATE SET quantity = excluded.quantity
-                            SQL);
-                    }
-                    $openingStock->execute([$originalName, $initialStock]);
-                } else {
-                    $pdo->prepare('DELETE FROM product_opening_stocks WHERE product_name = ?')->execute([$originalName]);
-                }
+                $pdo->prepare('UPDATE products SET initial_stock = ? WHERE name = ?')->execute([$initialStock, $originalName]);
                 $stockAfter = availableProductStock($pdo, $originalName);
                 if ($stockAfter < -0.0000001 && $stockAfter < $stockBefore - 0.0000001) {
                     throw new ApiException('No puedes reducir la cantidad disponible inicial por debajo de lo consumido, fiado o retirado.');
@@ -4166,12 +4205,8 @@ function saveProduct(PDO $pdo, array $data): string
     $pdo->beginTransaction();
     try {
         $brandName = registerProductBrand($pdo, $brandName);
-        $stmt = $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd, category_name, unit, allow_decimals, brand_name, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-        $stmt->execute([$code, $productKey, $fiadoPrice, $salePrice, $categoryName, $unit, $allowDecimals, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
-        if ($initialStock > 0) {
-            $openingStock = $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?)');
-            $openingStock->execute([$productKey, $initialStock]);
-        }
+        $stmt = $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd, initial_stock, category_name, unit, allow_decimals, brand_name, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $stmt->execute([$code, $productKey, $fiadoPrice, $salePrice, $initialStock, $categoryName, $unit, $allowDecimals, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
         $pdo->commit();
     } catch (Throwable $error) {
         if ($pdo->inTransaction()) {
@@ -4598,7 +4633,7 @@ function savePurchase(PDO $pdo, array $data): string
         $deleteOrphanedProduct = $pdo->prepare(<<<'SQL'
             DELETE FROM products
             WHERE name = ?
-              AND NOT EXISTS (SELECT 1 FROM product_opening_stocks WHERE product_name = ?)
+              AND initial_stock = 0
               AND NOT EXISTS (SELECT 1 FROM purchase_items WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM productions WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM production_inputs WHERE product_name = ?)
@@ -4609,7 +4644,7 @@ function savePurchase(PDO $pdo, array $data): string
               AND NOT EXISTS (SELECT 1 FROM sale_combo_item_products WHERE product_name = ?)
             SQL);
         foreach (array_unique($previousProductNames) as $productName) {
-            $deleteOrphanedProduct->execute([$productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName]);
+            $deleteOrphanedProduct->execute([$productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName]);
         }
         if (array_key_exists('payments', $data)) {
             if ($isNew) {

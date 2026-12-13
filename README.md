@@ -92,6 +92,8 @@ La aplicación crea las tablas que falten con el esquema SQL vigente; no importa
 
 La descripción del párrafo anterior sobre `official_name` corresponde al esquema anterior. En el esquema vigente, `official_name` se elimina y sus valores se conservan como alias, incluso cuando se repiten; `products.brand_name` es una referencia opcional a `brands.name` y queda en `NULL` al borrar una marca.
 
+La cantidad de existencias iniciales se guarda en `products.initial_stock`. Al iniciar, las bases existentes copian allí las cantidades de `product_opening_stocks` y luego eliminan esa tabla.
+
 La tabla histórica `fiado_items` se renombra automáticamente a `fiado_products` al iniciar la aplicación, conservando sus datos.
 
 Las tablas históricas `production_recipes` y `production_recipe_inputs` se renombran automáticamente a `recipes` y `recipe_inputs`, conservando sus datos y relaciones.

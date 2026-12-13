@@ -40,8 +40,8 @@ register_shutdown_function(static function (): void {
         foreach ($products as $index => $name) {
             $productInsert->execute(['MIN-COST-' . $index, $name]);
         }
-        $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?)')
-            ->execute(['Producto solo inventario inicial', 3.75]);
+        $pdo->prepare('UPDATE products SET initial_stock = ? WHERE name = ?')
+            ->execute([3.75, 'Producto solo inventario inicial']);
 
         $recordPurchase = static function (
             string $id,

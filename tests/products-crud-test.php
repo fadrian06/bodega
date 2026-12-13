@@ -160,10 +160,10 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('La cantidad disponible inicial debe poder actualizarse desde el producto.');
         }
         deleteEntity($pdo, 'product', $openingStockOnlyName);
-        $openingStockLookup = $pdo->prepare('SELECT 1 FROM product_opening_stocks WHERE product_name = ?');
+        $openingStockLookup = $pdo->prepare('SELECT 1 FROM products WHERE name = ?');
         $openingStockLookup->execute([$openingStockOnlyName]);
         if ($openingStockLookup->fetchColumn() !== false) {
-            throw new RuntimeException('Al eliminar el producto también deben eliminarse sus existencias iniciales.');
+            throw new RuntimeException('Debe poder eliminarse el producto que solo tiene existencias iniciales.');
         }
         saveEntity($pdo, 'combo', [
             'name' => $openingStockOnlyName,

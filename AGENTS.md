@@ -18,10 +18,10 @@
 
 - Product identity uses the manually entered `products.code` primary key. Keep `products.name` as the stable internal reference used by historical foreign keys; preserve the exact invoice description per purchase item and keep purchase names distinguishable from product names and aliases.
 - Display product identity in the order `brand_name` → `name` → presentation. `brand_name` is a nullable reference to `brands.name` with `ON DELETE SET NULL`; brand entry remains text with a datalist so authorized product workflows can register a new brand alongside a product.
-- Product stock is derived from opening stock, purchases, and production outputs, less sales, production inputs, fiados, and withdrawals. Keep all movement types in stock validation and calculations.
+- Product stock is derived from `products.initial_stock`, purchases, and production outputs, less sales, production inputs, fiados, and withdrawals. Keep all movement types in stock validation and calculations.
 - Combos do not have independent stock: availability is derived from the limiting included product quantity. A combo can be restricted to purchases; enforce that restriction in the API as well as the interface, while preserving historical combo snapshots. For purchase-only combos, customer sale and fiado prices are optional and must remain unchanged when the combo is purchased.
 - Sale price and fiado price are separate. A product or combo fiado-price change updates only fiados with an outstanding balance; paid fiados and their recorded payments remain unchanged. Combo composition snapshots stay unchanged.
-- Products with movement or recipe/combo/sale/fiado/withdrawal references cannot be deleted. A product with only opening stock and no other relationship may be deleted; its opening-stock record must be removed too.
+- Products with movement or recipe/combo/sale/fiado/withdrawal references cannot be deleted. A product with only initial stock and no other relationship may be deleted; its `initial_stock` is part of the product row.
 - Enforce role permissions in the API and keep the built-in Administrator role protected.
 
 ## Tests and verification

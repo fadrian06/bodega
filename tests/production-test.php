@@ -158,10 +158,8 @@ register_shutdown_function(static function (): void {
             ]],
         ]);
 
-        $pdo->prepare('INSERT INTO products(code, name, sale_price_usd) VALUES (?, ?, ?)')
-            ->execute(['TEST-PROD-SIN-COMPRA', 'Insumo sin compras', 7.5]);
-        $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?)')
-            ->execute(['Insumo sin compras', 1]);
+        $pdo->prepare('INSERT INTO products(code, name, sale_price_usd, initial_stock) VALUES (?, ?, ?, ?)')
+            ->execute(['TEST-PROD-SIN-COMPRA', 'Insumo sin compras', 7.5, 1]);
         $fallbackProductionId = saveProduction($pdo, [
             'production_description' => 'Queso',
             'production_date' => '2026-11-27',

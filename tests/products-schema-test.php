@@ -20,14 +20,39 @@ register_shutdown_function(static function (): void {
             || isset($newColumns['price_usd']) || !isset($newColumns['fiado_price_usd'])
             || !isset($newColumns['sale_price_usd']) || isset($newColumns['category']) || !isset($newColumns['category_name'])
             || isset($newColumns['brand']) || !isset($newColumns['brand_name']) || !isset($newColumns['presentation']) || !isset($newColumns['aliases'])
-            || isset($newColumns['purchase_name']) || isset($newColumns['official_name'])
+            || !isset($newColumns['initial_stock']) || isset($newColumns['purchase_name']) || isset($newColumns['official_name'])
             || (int)($newColumns['code']['pk'] ?? 0) !== 1 || (int)($newColumns['name']['pk'] ?? 0) !== 0) {
-            throw new RuntimeException('El esquema debe usar brand_name sin official_name y separar precios y categoría.');
+            throw new RuntimeException('El esquema debe guardar initial_stock en products y separar precios, marca y categoría.');
+        }
+        if ($pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product_opening_stocks'")->fetchColumn() !== false) {
+            throw new RuntimeException('El esquema nuevo no debe crear product_opening_stocks.');
         }
         $brandForeignKeys = $pdo->query('PRAGMA foreign_key_list(products)')->fetchAll();
         $brandForeignKey = array_values(array_filter($brandForeignKeys, static fn(array $key): bool => $key['table'] === 'brands' && $key['from'] === 'brand_name' && $key['to'] === 'name'))[0] ?? null;
         if (!$brandForeignKey || strtoupper((string)$brandForeignKey['on_delete']) !== 'SET NULL') {
             throw new RuntimeException('products.brand_name debe referenciar brands.name y usar ON DELETE SET NULL.');
+        }
+
+        $openingStockMigrationPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+        $openingStockMigrationPdo->exec('PRAGMA foreign_keys = ON');
+        $openingStockMigrationPdo->exec(<<<'SQL'
+            CREATE TABLE products (code TEXT PRIMARY KEY, name TEXT UNIQUE NOT NULL);
+            CREATE TABLE product_opening_stocks (
+                product_name TEXT PRIMARY KEY REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE,
+                quantity REAL NOT NULL
+            );
+            INSERT INTO products(code, name) VALUES ('OPENING-1', 'Producto heredado con stock'), ('OPENING-2', 'Producto heredado sin stock');
+            INSERT INTO product_opening_stocks(product_name, quantity) VALUES ('Producto heredado con stock', 4.25);
+            SQL);
+        ensureProductInitialStockColumn($openingStockMigrationPdo);
+        ensureProductInitialStockColumn($openingStockMigrationPdo);
+        $migratedOpeningStocks = $openingStockMigrationPdo->query('SELECT name, initial_stock FROM products ORDER BY name')->fetchAll();
+        if ($migratedOpeningStocks[0]['name'] !== 'Producto heredado con stock'
+            || abs((float)$migratedOpeningStocks[0]['initial_stock'] - 4.25) > 0.0001
+            || $migratedOpeningStocks[1]['name'] !== 'Producto heredado sin stock'
+            || abs((float)$migratedOpeningStocks[1]['initial_stock']) > 0.0001
+            || $openingStockMigrationPdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product_opening_stocks'")->fetchColumn() !== false) {
+            throw new RuntimeException('La migración debe copiar el stock inicial, usar cero si no hay registro y retirar la tabla antigua.');
         }
 
         $brandMigrationPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
