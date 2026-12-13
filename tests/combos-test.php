@@ -23,7 +23,7 @@ register_shutdown_function(static function (): void {
         $_SESSION['user_email'] = 'combo-test@gmail.com';
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor combos', 'J-COMBO-1']);
         foreach (['Desodorante', 'Jabón'] as $index => $name) {
-            $pdo->prepare('INSERT INTO products(code, name, official_name, sale_price_usd, fiado_price_usd) VALUES (?, ?, ?, 2, 1.5)')->execute(['COMBO-PRODUCT-' . $index, $name, $name]);
+            $pdo->prepare('INSERT INTO products(code, name, sale_price_usd, fiado_price_usd) VALUES (?, ?, 2, 1.5)')->execute(['COMBO-PRODUCT-' . $index, $name]);
         }
 
         saveEntity($pdo, 'combo', [
@@ -240,16 +240,16 @@ register_shutdown_function(static function (): void {
             'name' => 'Combo de productos nuevos',
             'sale_price_usd' => '3',
             'fiado_price_usd' => '2.5',
-            'items' => [['product_name' => 'Galletas María', 'product_code' => 'COMBO-GALLETAS', 'official_name' => 'Galletas María', 'quantity' => '2']],
+            'items' => [['product_name' => 'Galletas María', 'product_code' => 'COMBO-GALLETAS', 'name' => 'Galletas María', 'quantity' => '2']],
         ]);
-        $newProduct = $pdo->query("SELECT name, code, official_name, sale_price_usd, fiado_price_usd, unit, allow_decimals FROM products WHERE code = 'COMBO-GALLETAS'")->fetch();
-        if (!$newProduct || $newProduct['name'] !== 'Galletas María' || $newProduct['code'] !== 'COMBO-GALLETAS' || $newProduct['official_name'] !== 'Galletas María'
+        $newProduct = $pdo->query("SELECT name, code, sale_price_usd, fiado_price_usd, unit, allow_decimals FROM products WHERE code = 'COMBO-GALLETAS'")->fetch();
+        if (!$newProduct || $newProduct['name'] !== 'Galletas María' || $newProduct['code'] !== 'COMBO-GALLETAS'
             || (float)$newProduct['sale_price_usd'] !== 0.0 || (float)$newProduct['fiado_price_usd'] !== 0.0
             || $newProduct['unit'] !== 'unit' || (int)$newProduct['allow_decimals'] !== 1) {
             throw new RuntimeException('Los productos nuevos escritos al crear un combo deben agregarse al catálogo con valores iniciales seguros.');
         }
-        $newComboProduct = $pdo->query("SELECT cp.product_name, cp.quantity, p.official_name FROM combo_products cp JOIN products p ON p.name = cp.product_name WHERE cp.combo_name = 'Combo de productos nuevos'")->fetch();
-        if (!$newComboProduct || $newComboProduct['product_name'] !== 'Galletas María' || $newComboProduct['official_name'] !== 'Galletas María' || (float)$newComboProduct['quantity'] !== 2.0) {
+        $newComboProduct = $pdo->query("SELECT cp.product_name, cp.quantity, p.name FROM combo_products cp JOIN products p ON p.name = cp.product_name WHERE cp.combo_name = 'Combo de productos nuevos'")->fetch();
+        if (!$newComboProduct || $newComboProduct['product_name'] !== 'Galletas María' || $newComboProduct['name'] !== 'Galletas María' || (float)$newComboProduct['quantity'] !== 2.0) {
             throw new RuntimeException('El combo debe vincular la descripción nueva al producto creado automáticamente.');
         }
 

@@ -15,8 +15,8 @@ register_shutdown_function(static function (): void {
         $pdo = db();
         $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Ana']);
         $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Beto']);
-        $pdo->prepare('INSERT INTO products(code, name, official_name, fiado_price_usd, sale_price_usd) VALUES (?, ?, ?, ?, ?)')
-            ->execute(['REPORT-PRODUCT', 'Producto informe', 'Producto informe', 5, 5]);
+        $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd) VALUES (?, ?, ?, ?)')
+            ->execute(['REPORT-PRODUCT', 'Producto informe', 5, 5]);
         $pdo->prepare('INSERT INTO combos(name, fiado_price_usd) VALUES (?, ?)')->execute(['Combo informe', 5]);
 
         $insertFiado = static function (string $client, string $date, array $items, array $payments = [], ?array $combo = null) use ($pdo): int {

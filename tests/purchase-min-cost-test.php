@@ -25,7 +25,7 @@ register_shutdown_function(static function (): void {
             $supplierInsert->execute([$name, $rif]);
         }
 
-        $productInsert = $pdo->prepare('INSERT INTO products(code, name, official_name, sale_price_usd, fiado_price_usd) VALUES (?, ?, ?, 1, 1)');
+        $productInsert = $pdo->prepare('INSERT INTO products(code, name, sale_price_usd, fiado_price_usd) VALUES (?, ?, 1, 1)');
         $products = [
             'Producto mismo proveedor',
             'Producto varios proveedores',
@@ -38,7 +38,7 @@ register_shutdown_function(static function (): void {
             'Producto comprado solo en combo',
         ];
         foreach ($products as $index => $name) {
-            $productInsert->execute(['MIN-COST-' . $index, $name, $name]);
+            $productInsert->execute(['MIN-COST-' . $index, $name]);
         }
         $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?)')
             ->execute(['Producto solo inventario inicial', 3.75]);

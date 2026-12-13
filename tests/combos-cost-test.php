@@ -24,7 +24,7 @@ register_shutdown_function(static function (): void {
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor costo combos', 'J-COMBO-COST-1']);
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor mínimo combo', 'J-COMBO-COST-2']);
         foreach (['Materia prima A', 'Materia prima B', 'Sin compras'] as $index => $name) {
-            $pdo->prepare('INSERT INTO products(code, name, official_name, sale_price_usd, fiado_price_usd) VALUES (?, ?, ?, 5, 4)')->execute(['COST-PROD-' . $index, $name, $name]);
+            $pdo->prepare('INSERT INTO products(code, name, sale_price_usd, fiado_price_usd) VALUES (?, ?, 5, 4)')->execute(['COST-PROD-' . $index, $name]);
         }
 
         foreach ([

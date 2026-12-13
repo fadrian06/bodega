@@ -17,7 +17,7 @@ register_shutdown_function(static function (): void {
         saveEntity($pdo, 'category', ['name' => 'Limpieza']);
         $productName = saveEntity($pdo, 'product', [
             'name' => 'Producto editable de prueba',
-            'brand' => 'Marca de prueba',
+            'brand_name' => 'Marca de prueba',
             'presentation' => '140 GR',
             'aliases' => 'Nombre de compra, Nombre alternativo, Otro nombre',
             'category_name' => 'Abarrotes',
@@ -39,24 +39,22 @@ register_shutdown_function(static function (): void {
         if (($categorizedProduct['category'] ?? null) !== 'Abarrotes') {
             throw new RuntimeException('La categoría opcional del producto debe guardarse y aparecer en los datos del listado.');
         }
-        if (($categorizedProduct['brand'] ?? null) !== 'Marca de prueba'
+        if (($categorizedProduct['brand_name'] ?? null) !== 'Marca de prueba'
             || ($categorizedProduct['presentation'] ?? null) !== '140 GR'
             || ($categorizedProduct['aliases'] ?? null) !== ['Nombre de compra', 'Nombre alternativo', 'Otro nombre']) {
             throw new RuntimeException('La marca, presentación y alias deben guardarse y aparecer en los datos del listado.');
         }
         $variantKey = saveEntity($pdo, 'product', [
             'name' => 'Producto editable de prueba',
-            'brand' => 'Marca variante',
+            'brand_name' => 'Marca variante',
             'presentation' => '1 KG',
             'sale_price_usd' => '1,25',
             'fiado_price_usd' => '1,10',
         ]);
-        $sameOfficialName = array_values(array_filter(dashboardData($pdo)['products'], static fn(array $item): bool => $item['name'] === 'Producto editable de prueba'));
-        $variantCodes = array_column($sameOfficialName, 'code');
-        if (count($sameOfficialName) !== 2 || $variantKey === $productName
-            || !in_array('PRODUCTO-EDITABLE-DE-PRUEBA-2', $variantCodes, true)
-            || !in_array('PRODUCTO-EDITABLE-DE-PRUEBA', $variantCodes, true)) {
-            throw new RuntimeException('El nombre oficial puede repetirse en variantes y cada producto mantiene su propio código.');
+        $variant = $pdo->query("SELECT name, code FROM products WHERE code = 'PRODUCTO-EDITABLE-DE-PRUEBA-2'")->fetch();
+        if (!$variant || $variantKey !== 'SKU:PRODUCTO-EDITABLE-DE-PRUEBA-2'
+            || $variant['name'] !== $variantKey || $variant['code'] !== 'PRODUCTO-EDITABLE-DE-PRUEBA-2') {
+            throw new RuntimeException('El nombre interno debe seguir siendo único aunque coincida el nombre ingresado para otra variante.');
         }
         $unitProductName = saveEntity($pdo, 'product', [
             'name' => 'Producto por kilo',
@@ -94,7 +92,7 @@ register_shutdown_function(static function (): void {
         saveEntity($pdo, 'product', [
             'original_name' => $productName,
             'name' => $productName,
-            'brand' => 'Marca actualizada',
+            'brand_name' => 'Marca actualizada',
             'presentation' => '1 KG',
             'aliases' => "Nombre alternativo\nNombre actualizado",
             'category_name' => 'Abarrotes',
@@ -102,7 +100,7 @@ register_shutdown_function(static function (): void {
             'fiado_price_usd' => '1,10',
         ]);
         $updatedProduct = array_values(array_filter(dashboardData($pdo)['products'], static fn(array $item): bool => $item['name'] === $productName))[0] ?? null;
-        if (($updatedProduct['brand'] ?? null) !== 'Marca actualizada'
+        if (($updatedProduct['brand_name'] ?? null) !== 'Marca actualizada'
             || ($updatedProduct['presentation'] ?? null) !== '1 KG'
             || ($updatedProduct['aliases'] ?? null) !== ['Nombre alternativo', 'Nombre actualizado']) {
             throw new RuntimeException('Los datos de marca, presentación y alias deben poder actualizarse.');
@@ -214,7 +212,7 @@ register_shutdown_function(static function (): void {
             'purchase_date' => '2026-11-27',
             'items' => [[
                 'description' => 'Descripción exacta de factura',
-                'official_name' => 'Producto creado desde compra',
+                'name' => 'Producto creado desde compra',
                 'sale_price_usd' => '1,25',
                 'fiado_price_usd' => '1,10',
                 'quantity' => '1',
@@ -331,9 +329,9 @@ register_shutdown_function(static function (): void {
                 throw new RuntimeException('Renombrar el producto debe conservar las referencias internas estables de sus movimientos.');
             }
         }
-        $renamedProductRow = $pdo->query("SELECT code, official_name FROM products WHERE name = " . $pdo->quote($productName))->fetch();
-        if (!$renamedProductRow || $renamedProductRow['official_name'] !== 'Producto editable renombrado') {
-            throw new RuntimeException('El nombre oficial actualizado debe cambiar sin alterar el código del producto.');
+        $renamedProductRow = $pdo->query("SELECT code, name FROM products WHERE name = " . $pdo->quote($productName))->fetch();
+        if (!$renamedProductRow || $renamedProductRow['name'] !== $productName) {
+            throw new RuntimeException('La edición debe conservar el nombre de referencia estable del producto.');
         }
 
         $product = array_values(array_filter(

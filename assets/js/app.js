@@ -347,7 +347,7 @@
     }
 
     function productDisplayName(product) {
-        return [product?.brand, product?.name, product?.presentation].filter(Boolean).join(' → ');
+        return [product?.brand_name, product?.name, product?.presentation].filter(Boolean).join(' → ');
     }
 
     function prepareProductForm(form) {
@@ -360,7 +360,7 @@
             else labelNode.textContent = label;
         };
         renameLabel('code', 'Código (opcional)');
-        renameLabel('name', 'Descripción');
+        renameLabel('name', 'Nombre del producto');
         form.elements.name?.closest('.field')?.classList.add('product-description-field');
         renameLabel('aliases', 'Aliases');
         form.elements.code.required = false;
@@ -400,7 +400,7 @@
             note.textContent = 'Puedes escribir una categoría nueva; se agregará al guardar el producto.';
             categoryField.append(note);
         }
-        const brandField = form.elements.brand?.closest('.field');
+        const brandField = form.elements.brand_name?.closest('.field');
         if (brandField && !brandField.querySelector('.brand-hint')) {
             const note = document.createElement('small');
             note.className = 'field-hint brand-hint';
@@ -545,21 +545,14 @@
         if (!details || !code) return;
         const codeLabel = code.closest('.field')?.querySelector(':scope > span:first-child');
         if (codeLabel) codeLabel.textContent = 'Código (opcional)';
-        const nameLabel = details.querySelector('[name="official_name"]')?.closest('.field')?.querySelector(':scope > span:first-child');
-        if (nameLabel) {
-            if (nameLabel.querySelector('i')) nameLabel.firstChild.nodeValue = 'Nombre ';
-            else nameLabel.textContent = 'Nombre';
-        }
         details.hidden = Boolean(product) || isCombo || !description.trim();
         code.required = false;
         if (product) {
             code.value = product.code || '';
-            details.querySelector('[name="official_name"]').value = '';
-            details.querySelector('[name="brand"]').value = '';
+            details.querySelector('[name="brand_name"]').value = '';
             details.querySelector('[name="presentation"]').value = '';
-        } else {
+        } else if (isCombo) {
             code.value = '';
-            if (!isCombo && description.trim()) details.querySelector('[name="official_name"]').value = description;
         }
     }
 
@@ -1082,7 +1075,7 @@
     function summaryHint(view) {
         if (view === 'fiados') return countText(dueBalance(), 'fiado por cobrar', 'fiados por cobrar');
         if (view === 'products') return 'Precios y cantidad disponible del inventario';
-        if (view === 'brands') return countText((state.data.products || []).filter((product) => product.brand).length, 'producto con marca', 'productos con marca');
+        if (view === 'brands') return countText((state.data.products || []).filter((product) => product.brand_name).length, 'producto con marca', 'productos con marca');
         if (view === 'combos') {
             const available = (state.data.combos || []).reduce((sum, combo) => sum + Number(combo.available), 0);
             return `Cantidad disponible calculada: ${countText(available, 'combo', 'combos')} en total`;
@@ -1170,7 +1163,7 @@
                 ? '<strong class="price-cell">—</strong>'
                 : `<strong class="price-cell">${money(item.lowest_purchase_cost_usd)}</strong>${purchaseCombo}<small>${escapeHtml(item.lowest_purchase_supplier_name || 'Proveedor no registrado')}</small><small>Tasa Bs ${number(item.lowest_purchase_exchange_rate, 2)} / $</small>`;
             const availableUnit = quantityUnitLabel(stock, item.id);
-            const brandLine = item.brand ? `<small class="product-brand">${escapeHtml(item.brand)}</small>` : '';
+            const brandLine = item.brand_name ? `<small class="product-brand">${escapeHtml(item.brand_name)}</small>` : '';
             const presentationLine = item.presentation ? `<small class="product-presentation">${escapeHtml(item.presentation)}</small>` : '';
             const productCode = String(item.code || '').trim();
             const productCodeHint = isBarcodeCode(productCode) ? `<small>Código: ${escapeHtml(productCode)}</small>` : '';
@@ -1190,8 +1183,8 @@
 
     function productBrandTable(items) {
         return `<div class="table-scroll"><table><thead><tr><th>MARCA</th><th>PRODUCTOS ASIGNADOS</th><th></th></tr></thead><tbody>${items.map((item) => {
-            const productCount = Number(item.product_count ?? (state.data.products || []).filter((product) => normalizeSearchText(product.brand) === normalizeSearchText(item.name)).length);
-            const deleteButton = `<button class="row-action row-action-delete" data-action="delete" data-entity="product_brand" data-id="${escapeHtml(item.id)}" aria-label="Eliminar marca ${escapeHtml(item.name)}" title="${productCount ? 'Reasigna sus productos antes de eliminar la marca' : 'Eliminar marca'}" ${productCount ? 'disabled' : ''}>${icon('trash', 16)}</button>`;
+            const productCount = Number(item.product_count ?? (state.data.products || []).filter((product) => normalizeSearchText(product.brand_name) === normalizeSearchText(item.name)).length);
+            const deleteButton = `<button class="row-action row-action-delete" data-action="delete" data-entity="product_brand" data-id="${escapeHtml(item.id)}" aria-label="Eliminar marca ${escapeHtml(item.name)}" title="Eliminar marca; los productos quedarán sin marca">${icon('trash', 16)}</button>`;
             return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>Marca de productos</small></span></td><td><span class="count-chip">${countText(productCount, 'producto', 'productos')}</span></td><td><div class="row-actions"><button class="row-action" data-action="edit" data-entity="product_brand" data-id="${escapeHtml(item.id)}" aria-label="Editar marca ${escapeHtml(item.name)}" title="Editar marca">${icon('edit', 16)}</button>${deleteButton}</div></td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
@@ -1318,8 +1311,8 @@
 
     function field(name, label, value = '', type = 'text', options = {}) {
         if (name === 'note') return '';
-        if (name === 'brand') {
-            return `<label class="field"><span>${label} <i>(opcional)</i></span><input name="brand" type="text" value="${escapeHtml(value)}" placeholder="Ej. Santa Bárbara" maxlength="100" list="product-brand-suggestions"></label>`;
+        if (name === 'brand_name') {
+            return `<label class="field"><span>${label} <i>(opcional)</i></span><input name="brand_name" type="text" value="${escapeHtml(value)}" placeholder="Ej. Santa Bárbara" maxlength="100" list="product-brand-suggestions"></label>`;
         }
         const decimal = decimalFieldNames.has(name);
         if (decimal) {
@@ -1391,7 +1384,7 @@
                 return fiadoForm(item);
             case 'production':
                 {
-                    const content = `<input type="hidden" name="production_product_id" value="${escapeHtml(item?.product_id || '')}">${productionForm(item)}<div class="new-product-fields" hidden>${field('product_code', 'Código del producto', '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80, required: false })}${field('official_name', 'Nombre oficial', '', 'text', { placeholder: 'Nombre del producto', maxLength: 180, required: false })}${field('brand', 'Marca', '', 'text', { placeholder: 'Marca del producto', maxLength: 100, required: false })}${field('presentation', 'Presentación', '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}</div>`;
+                    const content = `<input type="hidden" name="production_product_id" value="${escapeHtml(item?.product_id || '')}">${productionForm(item)}<div class="new-product-fields" hidden>${field('product_code', 'Código del producto', '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80, required: false })}${field('brand_name', 'Marca', '', 'text', { placeholder: 'Marca del producto', maxLength: 100, required: false })}${field('presentation', 'Presentación', '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}</div>`;
                     return content
                         .replace('Usar producción guardada', 'Usar receta guardada')
                         .replace(/(<label class="checkbox-field">[\s\S]*?<span>)[^<]*(<\/span>)/, '$1Guardar esta receta$2');
@@ -1403,7 +1396,7 @@
         }
     }
 
-    function productForm(item) {
+    function legacyProductForm(item) {
         const initialStock = field('initial_stock', 'Cantidad disponible inicial', item?.initial_stock ?? '', 'number', { required: false });
         const categorySuggestions = (state.data.categories || [])
             .map((category) => `<option value="${escapeHtml(category.name)}"></option>`).join('');
@@ -1413,6 +1406,16 @@
             : 'La cantidad inicial la sumas a las compras y producciones; las ventas, insumos, fiados y retiros se descuentan.';
         const unitOptions = [{ id: 'unit', label: 'Unidad' }, { id: 'kg', label: 'Kilogramo' }, { id: 'l', label: 'Litro' }];
         return `<input type="hidden" name="original_name" value="${escapeHtml(item?.product_key || item?.id || '')}"><div class="product-code-field">${field('code', 'Código del producto', item?.code || '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80 })}</div><datalist id="product-category-suggestions">${categorySuggestions}</datalist><div class="form-grid">${field('brand', 'Marca', item?.brand || '', 'text', { placeholder: 'Ej. Santa Bárbara', maxLength: 100, required: false })}${field('name', 'Nombre oficial', item?.name || '', 'text', { placeholder: 'Ej. Arroz integral', maxLength: 180 })}${field('presentation', 'Presentación', item?.presentation || '', 'text', { placeholder: 'Ej. 1 KG, 140 GR, 2 LTS', maxLength: 80, required: false })}${field('purchase_name', 'Nombre de compra', item?.purchase_name || '', 'text', { placeholder: 'Como aparece habitualmente en la factura', maxLength: 180, required: false, hint: 'También se guarda como alias para reconocerlo en Compras.' })}${field('aliases', 'Otros alias', aliases, 'text', { placeholder: 'Ej. Arroz Mary, arroz 1 kilo', maxLength: 1800, required: false, hint: 'Separa los nombres alternativos con comas o punto y coma.' })}${field('category_name', 'Categoría', item?.category || '', 'text', { placeholder: 'Escribe o elige una categoría', list: 'product-category-suggestions', required: false, maxLength: 100 })}${selectField('unit', 'Se compra, vende y retira por', unitOptions, item?.stock_unit || 'unit')}${field('sale_price_usd', 'Precio de venta ($)', item?.sale_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('fiado_price_usd', 'Precio de fiado ($)', item?.fiado_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${initialStock}</div><div class="info-callout">${icon('box', 17)}<span>${inventoryHint} Puedes escribir una categoría nueva; se agregará al guardar el producto.</span></div>`;
+    }
+
+    function productForm(item) {
+        const categories = (state.data.categories || []).map((category) => `<option value="${escapeHtml(category.name)}"></option>`).join('');
+        const brands = (state.data.brands || []).map((brand) => `<option value="${escapeHtml(brand.name)}"></option>`).join('');
+        const unitOptions = [{ id: 'unit', label: 'Unidad' }, { id: 'kg', label: 'Kilogramo' }, { id: 'l', label: 'Litro' }];
+        const nameField = item
+            ? `<label class="field"><span>Nombre del producto</span><input value="${escapeHtml(item.name)}" readonly><small class="field-hint">El nombre es la referencia interna del producto y no se puede cambiar.</small></label><input type="hidden" name="name" value="${escapeHtml(item.name)}">`
+            : field('name', 'Nombre del producto', '', 'text', { placeholder: 'Ej. Leche completa', maxLength: 180 });
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${field('code', 'Código', item?.code || '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80, required: false })}${nameField}${field('category_name', 'Categoría', item?.category_name || '', 'text', { placeholder: 'Ej. Lácteos', maxLength: 100, required: false, list: 'product-category-suggestions' })}<datalist id="product-category-suggestions">${categories}</datalist>${field('brand_name', 'Marca', item?.brand_name || '', 'text', { required: false })}<datalist id="product-brand-suggestions">${brands}</datalist>${field('presentation', 'Presentación', item?.presentation || '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}${selectField('unit', 'Unidad de medida', unitOptions, item?.stock_unit || item?.unit || 'unit', 'Seleccionar unidad')}${field('sale_price_usd', 'Precio de venta ($)', item?.sale_price_usd ?? '', 'number', { placeholder: '1,24' })}${field('fiado_price_usd', 'Precio de fiado ($)', item?.fiado_price_usd ?? '', 'number', { placeholder: '1,24' })}${field('initial_stock', 'Cantidad disponible inicial', item?.initial_stock ?? '', 'number', { required: false })}${field('aliases', 'Aliases', (item?.aliases || []).join(', '), 'text', { placeholder: 'Separa los nombres alternativos con comas', maxLength: 1000, required: false })}<label class="checkbox-field"><input type="checkbox" name="allow_decimals" ${Number(item?.allow_decimals ?? 1) === 1 ? 'checked' : ''}><span>Acepta cantidades decimales</span></label></div><div class="info-callout">${icon('box', 17)}<span>La cantidad inicial se suma a las compras y producciones; las ventas, insumos, fiados y retiros se descuentan.</span></div>`;
     }
 
     function productBrandForm(item) {
@@ -1430,7 +1433,7 @@
 
     function comboItemRow(item = {}, removable = false) {
         const removeControl = removable ? `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button>` : '<span class="remove-row-placeholder" aria-hidden="true"></span>';
-        return `<div class="repeat-row combo-item-row">${field('product_name', 'Descripción', item.product_display || item.product_name || '', 'text', { placeholder: 'Ej. Galletas María', list: 'combo-product-suggestions', maxLength: 180 })}<label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(item.quantity ?? 1)}" type="number" min="0.000001" step="any" required></label>${removeControl}<div class="new-product-fields" hidden>${field('product_code', 'Código del producto', '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80, required: false })}${field('official_name', 'Nombre oficial', '', 'text', { placeholder: 'Nombre del producto', maxLength: 180, required: false })}${field('brand', 'Marca', '', 'text', { placeholder: 'Marca del producto', maxLength: 100, required: false })}${field('presentation', 'Presentación', '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}</div></div>`;
+        return `<div class="repeat-row combo-item-row">${field('product_name', 'Descripción', item.product_display || item.product_name || '', 'text', { placeholder: 'Ej. Galletas María', list: 'combo-product-suggestions', maxLength: 180 })}<label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(item.quantity ?? 1)}" type="number" min="0.000001" step="any" required></label>${removeControl}<div class="new-product-fields" hidden>${field('product_code', 'Código del producto', '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80, required: false })}${field('brand_name', 'Marca', '', 'text', { placeholder: 'Marca del producto', maxLength: 100, required: false })}${field('presentation', 'Presentación', '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}</div></div>`;
     }
 
     function recipeForm(item) {
@@ -1538,7 +1541,7 @@
         const combo = purchaseCombo(row.description || '');
         const isCombo = Boolean(combo);
         const unit = isCombo ? 'combo' : productUnit(productByDescription(row.product_id || row.description));
-        const newProductFields = `<div class="new-product-fields" hidden><label class="field"><span>Código del producto</span><input name="product_code" type="text" placeholder="Ej. SKU-001" maxlength="80"></label>${field('official_name', 'Nombre oficial', '', 'text', { placeholder: 'Nombre del producto', maxLength: 180, required: false })}${field('brand', 'Marca', '', 'text', { placeholder: 'Marca del producto', maxLength: 100, required: false })}${field('presentation', 'Presentación', '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}</div>`;
+        const newProductFields = `<div class="new-product-fields" hidden><label class="field"><span>Código del producto</span><input name="product_code" type="text" placeholder="Ej. SKU-001" maxlength="80"></label>${field('brand_name', 'Marca', '', 'text', { placeholder: 'Marca del producto', maxLength: 100, required: false })}${field('presentation', 'Presentación', '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}</div>`;
         return `<div class="repeat-row purchase-item-row">${field('description', 'Descripción', row.description || '', 'text', { placeholder: 'Nombre del producto', list: 'purchase-product-suggestions' })}<label class="field"><span data-quantity-label>${quantityLabel(row.description)}</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.001" step="any" required></label><label class="field"><span>Subtotal</span><div class="compound-field"><input name="subtotal" value="${escapeHtml(row.subtotal ?? '')}" type="number" min="0" step="any" required><select name="currency" aria-label="Moneda del subtotal"><option value="USD" ${(row.currency || 'USD') === 'USD' ? 'selected' : ''}>$</option><option value="BS" ${row.currency === 'BS' ? 'selected' : ''}>Bs</option></select></div><small class="unit-cost-preview">Costo por <span data-cost-unit-label>${escapeHtml(unit)}</span> <strong>$0.00</strong></small></label><div class="purchase-price-fields">${field('sale_price_usd', 'Precio de venta ($)', row.sale_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('fiado_price_usd', 'Precio de fiado ($)', row.fiado_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}</div>${removeButton}${newProductFields}</div>`;
     }
 
@@ -1721,11 +1724,8 @@
             const missingRate = isPurchase && row.currency === 'BS' && Number(item.exchange_rate) <= 0;
             const unitCost = missingRate ? '—' : money(isPurchase ? row.unit_cost_usd : row.unit_price_usd);
             const subtotal = missingRate ? '—' : money(isPurchase ? (row.currency === 'BS' ? row.subtotal / item.exchange_rate : row.subtotal) : row.subtotal_usd);
-            const officialName = isPurchase && row.official_name && normalizeSearchText(row.official_name) !== normalizeSearchText(row.description)
-                ? `<small>Nombre: ${escapeHtml(row.official_name)}</small>`
-                : '';
             const description = isPurchase
-                ? `<span class="entity-primary"><strong>${escapeHtml(row.description)}</strong>${officialName}</span>`
+                ? `<span class="entity-primary"><strong>${escapeHtml(row.description)}</strong></span>`
                 : escapeHtml(row.product_display || row.description);
             return `<tr><td>${description}</td><td>${quantityText(row.quantity, row.product_id || row.description, row.item_type)}</td><td>${unitCost}</td><td><strong>${subtotal}</strong></td></tr>`;
         }).join('');
@@ -2044,8 +2044,8 @@
                 return {
                     description: row.querySelector('[name="description"]').value,
                     product_code: row.querySelector('[name="product_code"]')?.value || '',
-                    official_name: row.querySelector('[name="official_name"]')?.value || '',
-                    brand: row.querySelector('[name="brand"]')?.value || '',
+                    name: row.querySelector('[name="description"]')?.value || '',
+                    brand_name: row.querySelector('[name="brand_name"]')?.value || '',
                     presentation: row.querySelector('[name="presentation"]')?.value || '',
                     sale_price_usd: decimalNumber(row.querySelector('[name="sale_price_usd"]').value),
                     fiado_price_usd: decimalNumber(row.querySelector('[name="fiado_price_usd"]').value),
@@ -2083,8 +2083,8 @@
             result.items = [...form.querySelectorAll('.combo-item-row')].map((row) => ({
                 product_name: row.querySelector('[name="product_name"]').value,
                 product_code: row.querySelector('[name="product_code"]')?.value || '',
-                official_name: row.querySelector('[name="official_name"]')?.value || '',
-                brand: row.querySelector('[name="brand"]')?.value || '',
+                name: row.querySelector('[name="product_name"]')?.value || '',
+                brand_name: row.querySelector('[name="brand_name"]')?.value || '',
                 presentation: row.querySelector('[name="presentation"]')?.value || '',
                 quantity: row.querySelector('[name="quantity"]').value,
             }));
@@ -2107,8 +2107,8 @@
             result.production_description = form.elements.production_description.value.trim();
             result.production_product_id = form.querySelector('[name="production_product_id"]')?.value || '';
             result.product_code = form.querySelector('[name="product_code"]')?.value || '';
-            result.official_name = form.querySelector('[name="official_name"]')?.value || '';
-            result.brand = form.querySelector('[name="brand"]')?.value || '';
+            result.name = form.elements.production_description.value.trim();
+            result.brand_name = form.querySelector('[name="brand_name"]')?.value || '';
             result.presentation = form.querySelector('[name="presentation"]')?.value || '';
             result.quantity = decimalNumber(form.elements.quantity.value);
             result.sale_price_usd = decimalNumber(form.elements.sale_price_usd.value);

@@ -103,6 +103,9 @@ function ensureProductCategoryColumn(PDO $pdo): void
         CREATE TABLE IF NOT EXISTS categories (
             name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS brands (
+            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
+        );
         SQL);
     removeCategoryActiveColumn($pdo);
     $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
@@ -267,7 +270,7 @@ function ensureProductionInputs(PDO $pdo): void
         if ($legacyColumn) {
             $legacyInputs = $pdo->query('SELECT COALESCE(SUM(milk_quantity), 0) FROM productions')->fetchColumn();
             if ((float)$legacyInputs > 0) {
-                $pdo->exec("INSERT IGNORE INTO products(code, name, official_name, fiado_price_usd, sale_price_usd) VALUES ('LEGACY-MILK', 'Leche', 'Leche', 0, 0)");
+                $pdo->exec("INSERT IGNORE INTO products(code, name, fiado_price_usd, sale_price_usd) VALUES ('LEGACY-MILK', 'Leche', 0, 0)");
                 $pdo->exec("INSERT IGNORE INTO production_inputs(production_id, product_name, quantity) SELECT id, 'Leche', milk_quantity FROM productions WHERE milk_quantity > 0");
             }
         }
@@ -299,7 +302,7 @@ function ensureProductionInputs(PDO $pdo): void
     if (in_array('milk_quantity', $columns, true)) {
         $legacyInputs = (float)$pdo->query('SELECT COALESCE(SUM(milk_quantity), 0) FROM productions')->fetchColumn();
         if ($legacyInputs > 0) {
-            $pdo->exec("INSERT OR IGNORE INTO products(code, name, official_name, fiado_price_usd, sale_price_usd) VALUES ('LEGACY-MILK', 'Leche', 'Leche', 0, 0)");
+            $pdo->exec("INSERT OR IGNORE INTO products(code, name, fiado_price_usd, sale_price_usd) VALUES ('LEGACY-MILK', 'Leche', 0, 0)");
             $pdo->exec("INSERT OR IGNORE INTO production_inputs(production_id, product_name, quantity) SELECT id, 'Leche', milk_quantity FROM productions WHERE milk_quantity > 0");
         }
     }
@@ -946,9 +949,6 @@ function ensureProductMetadataColumns(PDO $pdo): void
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
         $columns = array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
-        if (!in_array('brand', $columns, true)) {
-            $pdo->exec("ALTER TABLE products ADD COLUMN brand VARCHAR(100) NOT NULL DEFAULT ''");
-        }
         if (!in_array('presentation', $columns, true)) {
             $pdo->exec("ALTER TABLE products ADD COLUMN presentation VARCHAR(80) NOT NULL DEFAULT ''");
         }
@@ -960,9 +960,6 @@ function ensureProductMetadataColumns(PDO $pdo): void
     }
 
     $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    if (!in_array('brand', $columns, true)) {
-        $pdo->exec("ALTER TABLE products ADD COLUMN brand TEXT NOT NULL DEFAULT ''");
-    }
     if (!in_array('presentation', $columns, true)) {
         $pdo->exec("ALTER TABLE products ADD COLUMN presentation TEXT NOT NULL DEFAULT ''");
     }
@@ -982,30 +979,53 @@ function migrateProductPurchaseNamesToAliases(PDO $pdo): void
         return;
     }
 
-    $officialNameColumn = in_array('official_name', $columns, true) ? 'official_name' : 'name';
-    $products = $pdo->query("SELECT name, {$officialNameColumn} AS official_name, purchase_name, aliases FROM products")->fetchAll();
+    $products = $pdo->query('SELECT name, purchase_name, aliases FROM products')->fetchAll();
     $update = $pdo->prepare('UPDATE products SET aliases = ? WHERE name = ?');
     foreach ($products as $product) {
         $purchaseName = trim((string)$product['purchase_name']);
-        $officialName = trim((string)$product['official_name']) ?: (string)$product['name'];
+        $productName = (string)$product['name'];
         $aliases = productAliasesFromStorage($product['aliases'] ?? null);
         if ($purchaseName !== '') {
             array_unshift($aliases, $purchaseName);
         }
-        $aliases = productAliasesFromInput($aliases, $officialName);
+        $aliases = productAliasesFromInput($aliases, $productName);
         $update->execute([json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $product['name']]);
     }
     $pdo->exec('ALTER TABLE products DROP COLUMN purchase_name');
 }
 
+function migrateOfficialNamesToAliases(PDO $pdo): void
+{
+    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    $columns = $mysql
+        ? array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field')
+        : array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
+    if (!in_array('official_name', $columns, true)) {
+        return;
+    }
+
+    $products = $pdo->query('SELECT name, official_name, aliases FROM products')->fetchAll();
+    $update = $pdo->prepare('UPDATE products SET aliases = ? WHERE name = ?');
+    foreach ($products as $product) {
+        $officialName = trim((string)$product['official_name']);
+        if ($officialName === '' || mb_strtolower($officialName, 'UTF-8') === mb_strtolower((string)$product['name'], 'UTF-8')) {
+            continue;
+        }
+        $aliases = productAliasesFromStorage($product['aliases'] ?? null);
+        $seenAliases = array_fill_keys(array_map(static fn(string $alias): string => mb_strtolower($alias, 'UTF-8'), $aliases), true);
+        if (!isset($seenAliases[mb_strtolower($officialName, 'UTF-8')])) {
+            $aliases[] = $officialName;
+        }
+        $update->execute([json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $product['name']]);
+    }
+    $pdo->exec('ALTER TABLE products DROP COLUMN official_name');
+}
+
 function ensureProductIdentityColumns(PDO $pdo): void
 {
+    migrateOfficialNamesToAliases($pdo);
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
         $columns = array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
-        if (!in_array('official_name', $columns, true)) {
-            $pdo->exec("ALTER TABLE products ADD COLUMN official_name VARCHAR(180) NOT NULL DEFAULT ''");
-            $pdo->exec("UPDATE products SET official_name = name WHERE official_name = ''");
-        }
         if (!in_array('code', $columns, true)) {
             $pdo->exec('ALTER TABLE products ADD COLUMN code VARCHAR(80) NULL');
         }
@@ -1026,10 +1046,6 @@ function ensureProductIdentityColumns(PDO $pdo): void
     }
 
     $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    if (!in_array('official_name', $columns, true)) {
-        $pdo->exec("ALTER TABLE products ADD COLUMN official_name TEXT NOT NULL DEFAULT ''");
-        $pdo->exec("UPDATE products SET official_name = name WHERE official_name = ''");
-    }
     if (in_array('code', $columns, true)) {
         return;
     }
@@ -1042,27 +1058,25 @@ function ensureProductIdentityColumns(PDO $pdo): void
             CREATE TABLE products_new (
                 code TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
                 name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                official_name TEXT NOT NULL,
                 fiado_price_usd REAL NOT NULL DEFAULT 0,
                 sale_price_usd REAL NOT NULL DEFAULT 0,
                 category_name TEXT REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
-                brand TEXT NOT NULL DEFAULT '',
+                brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
                 presentation TEXT NOT NULL DEFAULT '',
                 aliases TEXT NOT NULL DEFAULT '[]',
                 unit TEXT NOT NULL DEFAULT 'unit' CHECK(unit IN ('unit', 'kg', 'l')),
                 allow_decimals INTEGER NOT NULL DEFAULT 1 CHECK(allow_decimals IN (0, 1))
             )
             SQL);
-        $insert = $pdo->prepare('INSERT INTO products_new(code, name, official_name, fiado_price_usd, sale_price_usd, category_name, brand, presentation, aliases, unit, allow_decimals) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $insert = $pdo->prepare('INSERT INTO products_new(code, name, fiado_price_usd, sale_price_usd, category_name, brand_name, presentation, aliases, unit, allow_decimals) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($products as $index => $product) {
             $insert->execute([
                 sprintf('LEGACY-%06d', $index + 1),
                 $product['name'],
-                $product['official_name'] ?: $product['name'],
                 $product['fiado_price_usd'],
                 $product['sale_price_usd'],
                 $product['category_name'] ?? null,
-                $product['brand'] ?? '',
+                $product['brand_name'] ?? $product['brand'] ?? null,
                 $product['presentation'] ?? '',
                 $product['aliases'] ?? '[]',
                 $product['unit'] ?? 'unit',
@@ -1107,8 +1121,8 @@ function productAliasesFromInput(mixed $value, string $productName): array
     } else {
         $rawAliases = [];
     }
-    if (count($rawAliases) > 21) {
-        throw new ApiException('Un producto puede tener como máximo 21 alias.');
+    if (count($rawAliases) > 23) {
+        throw new ApiException('Un producto puede tener como máximo 23 alias.');
     }
 
     $aliases = [];
@@ -1121,8 +1135,8 @@ function productAliasesFromInput(mixed $value, string $productName): array
         if ($alias === '') {
             continue;
         }
-        if (mb_strlen($alias, 'UTF-8') > 80) {
-            throw new ApiException('Cada alias puede tener como máximo 80 caracteres.');
+        if (mb_strlen($alias, 'UTF-8') > 180) {
+            throw new ApiException('Cada alias puede tener como máximo 180 caracteres.');
         }
         $key = mb_strtolower($alias, 'UTF-8');
         if (!isset($seen[$key])) {
@@ -1138,15 +1152,24 @@ function validateProductAliases(PDO $pdo, string $productName, string $originalN
     $knownNames = [];
     $knownAliases = [];
     $knownCodes = [];
-    $products = $pdo->query('SELECT name, code, official_name, aliases FROM products')->fetchAll();
+    $existingAliases = [];
+    if ($originalName !== '') {
+        $existingProduct = $pdo->prepare('SELECT aliases FROM products WHERE name = ?');
+        $existingProduct->execute([$originalName]);
+        $existingAliases = array_fill_keys(array_map(
+            static fn(string $alias): string => mb_strtolower($alias, 'UTF-8'),
+            productAliasesFromStorage($existingProduct->fetchColumn() ?: null)
+        ), true);
+    }
+    $products = $pdo->query('SELECT name, code, aliases FROM products')->fetchAll();
     foreach ($products as $product) {
         if (mb_strtolower((string)$product['name'], 'UTF-8') === mb_strtolower($originalName, 'UTF-8')) {
             continue;
         }
-        $knownNames[mb_strtolower((string)$product['official_name'], 'UTF-8')] = (string)$product['official_name'];
+        $knownNames[mb_strtolower((string)$product['name'], 'UTF-8')] = (string)$product['name'];
         $knownCodes[mb_strtolower((string)$product['code'], 'UTF-8')] = (string)$product['code'];
         foreach (productAliasesFromStorage($product['aliases'] ?? null) as $alias) {
-            $knownAliases[mb_strtolower($alias, 'UTF-8')] = (string)$product['official_name'];
+            $knownAliases[mb_strtolower($alias, 'UTF-8')] = (string)$product['name'];
         }
     }
 
@@ -1160,10 +1183,10 @@ function validateProductAliases(PDO $pdo, string $productName, string $originalN
     }
     foreach ($aliases as $alias) {
         $aliasKey = mb_strtolower($alias, 'UTF-8');
-        if (isset($knownNames[$aliasKey])) {
-            throw new ApiException('El alias ' . $alias . ' ya es el nombre oficial de otro producto.');
+        if (isset($knownNames[$aliasKey]) && !isset($existingAliases[$aliasKey])) {
+            throw new ApiException('El alias ' . $alias . ' ya es el nombre de otro producto.');
         }
-        if (isset($knownAliases[$aliasKey])) {
+        if (isset($knownAliases[$aliasKey]) && !isset($existingAliases[$aliasKey])) {
             throw new ApiException('El alias ' . $alias . ' ya está asignado a ' . $knownAliases[$aliasKey] . '.');
         }
     }
@@ -1188,12 +1211,12 @@ function productNameByAlias(PDO $pdo, string $nameOrAlias): ?string
 
     $matches = [];
     $lookup = mb_strtolower(trim($nameOrAlias), 'UTF-8');
-    foreach ($pdo->query('SELECT name, official_name, brand, presentation, aliases FROM products')->fetchAll() as $row) {
-        $brand = trim((string)$row['brand']);
+    foreach ($pdo->query('SELECT name, brand_name, presentation, aliases FROM products')->fetchAll() as $row) {
+        $brandName = trim((string)($row['brand_name'] ?? ''));
         $presentation = trim((string)$row['presentation']);
-        $displayName = ($brand !== '' ? $brand . ' → ' : '') . (string)$row['official_name'] . ($presentation !== '' ? ' → ' . $presentation : '');
+        $displayName = ($brandName !== '' ? $brandName . ' → ' : '') . (string)$row['name'] . ($presentation !== '' ? ' → ' . $presentation : '');
         $recognizedNames = [
-            (string)$row['official_name'],
+            (string)$row['name'],
             $displayName,
             ...productAliasesFromStorage($row['aliases'] ?? null),
         ];
@@ -1247,14 +1270,147 @@ function productStorageKey(PDO $pdo, string $officialName, string $code): string
 
 function ensureBrandSchema(PDO $pdo): void
 {
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    if ($mysql) {
         $pdo->exec('CREATE TABLE IF NOT EXISTS brands (name VARCHAR(100) NOT NULL PRIMARY KEY) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
-        $pdo->exec("INSERT IGNORE INTO brands(name) SELECT DISTINCT TRIM(brand) FROM products WHERE TRIM(brand) <> ''");
+        $columns = array_fill_keys(array_map('strval', array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field')), true);
+    } else {
+        $pdo->exec('CREATE TABLE IF NOT EXISTS brands (name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL)');
+        $columns = array_fill_keys(array_map('strval', array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name')), true);
+    }
+
+    foreach (['brand', 'brand_name'] as $column) {
+        if (!isset($columns[$column])) {
+            continue;
+        }
+        $insertMode = $mysql ? 'INSERT IGNORE' : 'INSERT OR IGNORE';
+        $pdo->exec("{$insertMode} INTO brands(name) SELECT DISTINCT TRIM({$column}) FROM products WHERE TRIM({$column}) <> ''");
+    }
+    ensureProductBrandNameColumn($pdo);
+}
+
+function ensureProductBrandNameColumn(PDO $pdo): void
+{
+    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    if ($mysql) {
+        $columns = array_fill_keys(array_map('strval', array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field')), true);
+        if (!isset($columns['brand_name'])) {
+            $pdo->exec('ALTER TABLE products ADD COLUMN brand_name VARCHAR(100) NULL');
+        }
+        if (isset($columns['brand'])) {
+            if (isset($columns['brand_name'])) {
+                $conflicts = (int)$pdo->query("SELECT COUNT(*) FROM products WHERE TRIM(brand) <> '' AND brand_name IS NOT NULL AND TRIM(brand_name) <> '' AND LOWER(TRIM(brand)) <> LOWER(TRIM(brand_name))")->fetchColumn();
+                if ($conflicts > 0) {
+                    throw new RuntimeException('products contiene brand y brand_name con valores distintos; no se puede migrar sin arriesgar datos.');
+                }
+                $pdo->exec("UPDATE products SET brand_name = COALESCE(NULLIF(TRIM(brand_name), ''), NULLIF(TRIM(brand), ''))");
+            } else {
+                $pdo->exec("UPDATE products SET brand_name = NULLIF(TRIM(brand), '')");
+            }
+            $pdo->exec('ALTER TABLE products DROP COLUMN brand');
+        }
+        $index = $pdo->query("SHOW INDEX FROM products WHERE Key_name = 'idx_products_brand_name'")->fetch();
+        if (!$index) {
+            $pdo->exec('ALTER TABLE products ADD KEY idx_products_brand_name (brand_name)');
+        }
+        $foreignKey = $pdo->prepare(<<<'SQL'
+            SELECT column_usage.CONSTRAINT_NAME, referential_constraint.DELETE_RULE
+            FROM information_schema.KEY_COLUMN_USAGE column_usage
+            JOIN information_schema.REFERENTIAL_CONSTRAINTS referential_constraint
+              ON referential_constraint.CONSTRAINT_SCHEMA = column_usage.CONSTRAINT_SCHEMA
+             AND referential_constraint.TABLE_NAME = column_usage.TABLE_NAME
+             AND referential_constraint.CONSTRAINT_NAME = column_usage.CONSTRAINT_NAME
+            WHERE column_usage.CONSTRAINT_SCHEMA = DATABASE()
+              AND column_usage.TABLE_NAME = 'products'
+              AND column_usage.COLUMN_NAME = 'brand_name'
+              AND column_usage.REFERENCED_TABLE_NAME = 'brands'
+              AND column_usage.REFERENCED_COLUMN_NAME = 'name'
+            SQL);
+        $foreignKey->execute();
+        $brandForeignKey = $foreignKey->fetch();
+        if ($brandForeignKey && strtoupper((string)$brandForeignKey['DELETE_RULE']) !== 'SET NULL') {
+            $constraintName = str_replace('`', '``', (string)$brandForeignKey['CONSTRAINT_NAME']);
+            $pdo->exec("ALTER TABLE products DROP FOREIGN KEY `{$constraintName}`");
+            $brandForeignKey = false;
+        }
+        if (!$brandForeignKey) {
+            $pdo->exec('ALTER TABLE products ADD CONSTRAINT fk_products_brand FOREIGN KEY (brand_name) REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL');
+        }
         return;
     }
 
-    $pdo->exec('CREATE TABLE IF NOT EXISTS brands (name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL)');
-    $pdo->exec("INSERT OR IGNORE INTO brands(name) SELECT DISTINCT TRIM(brand) FROM products WHERE TRIM(brand) <> ''");
+    $columns = array_fill_keys(array_map('strval', array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name')), true);
+    if (!isset($columns['brand_name'])) {
+        $pdo->exec('ALTER TABLE products ADD COLUMN brand_name TEXT NULL REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL');
+    }
+    if (isset($columns['brand'])) {
+        if (isset($columns['brand_name'])) {
+            $conflicts = (int)$pdo->query("SELECT COUNT(*) FROM products WHERE TRIM(brand) <> '' AND brand_name IS NOT NULL AND TRIM(brand_name) <> '' AND LOWER(TRIM(brand)) <> LOWER(TRIM(brand_name))")->fetchColumn();
+            if ($conflicts > 0) {
+                throw new RuntimeException('products contiene brand y brand_name con valores distintos; no se puede migrar sin arriesgar datos.');
+            }
+            $pdo->exec("UPDATE products SET brand_name = COALESCE(NULLIF(TRIM(brand_name), ''), NULLIF(TRIM(brand), ''))");
+        } else {
+            $pdo->exec("UPDATE products SET brand_name = NULLIF(TRIM(brand), '')");
+        }
+        $pdo->exec('ALTER TABLE products DROP COLUMN brand');
+    }
+    ensureSqliteProductBrandForeignKey($pdo);
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name)');
+}
+
+function ensureSqliteProductBrandForeignKey(PDO $pdo): void
+{
+    $foreignKeys = $pdo->query('PRAGMA foreign_key_list(products)')->fetchAll();
+    $brandForeignKey = array_values(array_filter(
+        $foreignKeys,
+        static fn(array $key): bool => $key['table'] === 'brands' && $key['from'] === 'brand_name' && $key['to'] === 'name'
+    ))[0] ?? null;
+    if ($brandForeignKey && strtoupper((string)$brandForeignKey['on_delete']) === 'SET NULL') {
+        return;
+    }
+
+    $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
+    if (!in_array('code', $columns, true)) {
+        ensureProductIdentityColumns($pdo);
+    }
+
+    $pdo->exec('PRAGMA foreign_keys = OFF');
+    try {
+        $pdo->beginTransaction();
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE products_brand_name_new (
+                code TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+                name TEXT UNIQUE COLLATE NOCASE NOT NULL,
+                fiado_price_usd REAL NOT NULL DEFAULT 0,
+                sale_price_usd REAL NOT NULL DEFAULT 0,
+                category_name TEXT REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
+                brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
+                presentation TEXT NOT NULL DEFAULT '',
+                aliases TEXT NOT NULL DEFAULT '[]',
+                unit TEXT NOT NULL DEFAULT 'unit' CHECK(unit IN ('unit', 'kg', 'l')),
+                allow_decimals INTEGER NOT NULL DEFAULT 1 CHECK(allow_decimals IN (0, 1))
+            );
+            INSERT INTO products_brand_name_new(code, name, fiado_price_usd, sale_price_usd, category_name, brand_name, presentation, aliases, unit, allow_decimals)
+            SELECT code, name, fiado_price_usd, sale_price_usd, category_name, brand_name, presentation, aliases, unit, allow_decimals FROM products;
+            DROP TABLE products;
+            ALTER TABLE products_brand_name_new RENAME TO products;
+            CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name);
+            CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name);
+            SQL);
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    } finally {
+        $pdo->exec('PRAGMA foreign_keys = ON');
+    }
+
+    if ($pdo->query('PRAGMA foreign_key_check')->fetch()) {
+        throw new RuntimeException('La migración de marca dejó referencias de productos inválidas.');
+    }
 }
 
 function localConfig(?string $configPath = null): array
@@ -1624,11 +1780,10 @@ function initializeSqliteSchema(PDO $pdo): void
         CREATE TABLE IF NOT EXISTS products (
             code TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
             name TEXT UNIQUE COLLATE NOCASE NOT NULL,
-            official_name TEXT NOT NULL,
             fiado_price_usd REAL NOT NULL DEFAULT 0,
             sale_price_usd REAL NOT NULL DEFAULT 0,
             category_name TEXT REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
-            brand TEXT NOT NULL DEFAULT '',
+            brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
             presentation TEXT NOT NULL DEFAULT '',
             aliases TEXT NOT NULL DEFAULT '[]'
         );
@@ -1731,6 +1886,7 @@ function initializeSqliteSchema(PDO $pdo): void
     ensureWithdrawalSalePriceColumns($pdo);
     ensureWithdrawalReasonSchema($pdo);
     ensureRoleSchema($pdo);
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_fiados_date ON fiados(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_date ON productions(date)');
@@ -1798,18 +1954,25 @@ function initializeMysqlSchema(PDO $pdo): void
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
+            CREATE TABLE IF NOT EXISTS brands (
+                name VARCHAR(100) NOT NULL,
+                PRIMARY KEY (name)
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+            SQL,
+        <<<'SQL'
             CREATE TABLE IF NOT EXISTS products (
                 code VARCHAR(80) NOT NULL,
                 name VARCHAR(180) NOT NULL,
-                official_name VARCHAR(180) NOT NULL,
                 fiado_price_usd DOUBLE NOT NULL DEFAULT 0,
                 sale_price_usd DOUBLE NOT NULL DEFAULT 0,
                 category_name VARCHAR(100) NULL,
-                brand VARCHAR(100) NOT NULL DEFAULT '',
+                brand_name VARCHAR(100) NULL,
                 presentation VARCHAR(80) NOT NULL DEFAULT '',
                 aliases TEXT NULL,
                 PRIMARY KEY (code),
-                UNIQUE KEY uq_products_product_key (name)
+                UNIQUE KEY uq_products_product_key (name),
+                KEY idx_products_brand_name (brand_name),
+                CONSTRAINT fk_products_brand FOREIGN KEY (brand_name) REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
@@ -2737,12 +2900,12 @@ function dashboardData(PDO $pdo): array
     $brands = $pdo->query(<<<'SQL'
         SELECT b.name AS id, b.name, COUNT(p.name) AS product_count
         FROM brands b
-        LEFT JOIN products p ON LOWER(p.brand) = LOWER(b.name)
+        LEFT JOIN products p ON p.brand_name = b.name
         GROUP BY b.name
         ORDER BY b.name
         SQL)->fetchAll();
     $products = $pdo->query(<<<'SQL'
-        SELECT p.name AS id, p.name AS product_key, p.code, p.official_name AS name, p.brand, p.presentation, p.aliases, p.fiado_price_usd, p.sale_price_usd, p.unit AS stock_unit, p.allow_decimals,
+        SELECT p.name AS id, p.name AS product_key, p.code, p.name, p.brand_name, p.presentation, p.aliases, p.fiado_price_usd, p.sale_price_usd, p.unit AS stock_unit, p.allow_decimals,
                c.name AS category, p.category_name AS category_id,
                COALESCE(pos.quantity, 0) AS initial_stock,
                COALESCE(pos.quantity, 0) + COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) - COALESCE(wth.quantity, 0) - COALESCE(pin.quantity, 0) - COALESCE(fct.quantity, 0) - COALESCE(cwt.quantity, 0) - COALESCE(st.quantity, 0) - COALESCE(sct.quantity, 0) AS stock,
@@ -2844,10 +3007,10 @@ function dashboardData(PDO $pdo): array
     $productStockByName = [];
     foreach ($products as &$product) {
         $product['allow_decimals'] = (int)$product['allow_decimals'];
-        $product['brand'] = (string)($product['brand'] ?? '');
+        $product['brand_name'] = (string)($product['brand_name'] ?? '');
         $product['presentation'] = (string)($product['presentation'] ?? '');
         $product['aliases'] = productAliasesFromStorage($product['aliases'] ?? null);
-        $product['display_name'] = implode(' → ', array_values(array_filter([$product['brand'], $product['name'], $product['presentation']], static fn(string $part): bool => $part !== '')));
+        $product['display_name'] = implode(' → ', array_values(array_filter([$product['brand_name'], $product['name'], $product['presentation']], static fn(string $part): bool => $part !== '')));
         $productStockByName[mb_strtolower((string)$product['product_key'])] = $product;
     }
     unset($product);
@@ -2958,7 +3121,7 @@ function dashboardData(PDO $pdo): array
     }
     unset($purchase);
 
-    $items = $pdo->query('SELECT i.id, i.purchase_id, i.product_name AS product_id, i.purchase_name AS description, p.official_name, p.code AS product_code, p.fiado_price_usd, p.sale_price_usd, i.quantity, i.subtotal, i.currency, i.combo_item_id FROM purchase_items i JOIN products p ON p.name = i.product_name ORDER BY i.id')->fetchAll();
+    $items = $pdo->query('SELECT i.id, i.purchase_id, i.product_name AS product_id, i.purchase_name AS description, p.name, p.code AS product_code, p.fiado_price_usd, p.sale_price_usd, i.quantity, i.subtotal, i.currency, i.combo_item_id FROM purchase_items i JOIN products p ON p.name = i.product_name ORDER BY i.id')->fetchAll();
     foreach ($items as $item) {
         if ($item['combo_item_id'] !== null) {
             continue;
@@ -3052,7 +3215,7 @@ function dashboardData(PDO $pdo): array
     unset($purchase);
 
     $productions = $pdo->query(<<<'SQL'
-        SELECT pr.id, pr.product_name AS product_id, p.code, p.name AS product_name, p.official_name, p.name AS product_key, p.brand, p.presentation, p.sale_price_usd, p.fiado_price_usd,
+        SELECT pr.id, pr.product_name AS product_id, p.code, p.name AS product_name, p.name AS product_key, p.brand_name, p.presentation, p.sale_price_usd, p.fiado_price_usd,
                pr.date AS production_date, pr.quantity
         FROM productions pr JOIN products p ON p.name = pr.product_name
         ORDER BY pr.date DESC, pr.id DESC
@@ -3060,7 +3223,7 @@ function dashboardData(PDO $pdo): array
     $productionIndex = [];
     foreach ($productions as $index => &$production) {
         $production['inputs'] = [];
-        $production['product_display'] = implode(' → ', array_values(array_filter([$production['brand'], $production['official_name'], $production['presentation']], static fn(string $part): bool => $part !== '')));
+        $production['product_display'] = implode(' → ', array_values(array_filter([(string)($production['brand_name'] ?? ''), (string)$production['product_name'], (string)$production['presentation']], static fn(string $part): bool => $part !== '')));
         $productionIndex[(int)$production['id']] = $index;
     }
     unset($production);
@@ -3092,13 +3255,12 @@ function dashboardData(PDO $pdo): array
     unset($production);
     $productionRecipes = $pdo->query(<<<'SQL'
         SELECT r.product_name AS id, r.product_name AS product_id, p.name AS product_key, p.code, p.name AS product_name,
-               p.official_name,
-               p.brand, p.presentation
+               p.brand_name, p.presentation
         FROM recipes r JOIN products p ON p.name = r.product_name
-        ORDER BY p.official_name, p.brand, p.presentation
+        ORDER BY p.name, p.brand_name, p.presentation
         SQL)->fetchAll();
     foreach ($productionRecipes as &$recipe) {
-        $recipe['product_display'] = implode(' → ', array_values(array_filter([$recipe['brand'], $recipe['official_name'], $recipe['presentation']], static fn(string $part): bool => $part !== '')));
+        $recipe['product_display'] = implode(' → ', array_values(array_filter([(string)($recipe['brand_name'] ?? ''), (string)$recipe['product_name'], (string)$recipe['presentation']], static fn(string $part): bool => $part !== '')));
         $stmt = $pdo->prepare('SELECT input_product_name AS product_name, quantity FROM recipe_inputs WHERE recipe_product_name = ? ORDER BY input_product_name');
         $stmt->execute([$recipe['product_name']]);
         $recipe['inputs'] = $stmt->fetchAll();
@@ -3130,8 +3292,8 @@ function dashboardData(PDO $pdo): array
         $fiadoIndex[(int)$fiado['id']] = $index;
     }
     unset($fiado);
-    foreach ($pdo->query('SELECT i.id, i.fiado_id, i.product_name AS product_id, p.official_name AS description, p.code AS product_code, p.brand, p.presentation, i.quantity, i.product_fiado_price_usd AS unit_price_usd FROM fiado_products i JOIN products p ON p.name = i.product_name ORDER BY i.id')->fetchAll() as $item) {
-        $item['product_display'] = implode(' → ', array_values(array_filter([$item['brand'], $item['description'], $item['presentation']], static fn(string $part): bool => $part !== '')));
+    foreach ($pdo->query('SELECT i.id, i.fiado_id, i.product_name AS product_id, p.name AS description, p.code AS product_code, p.brand_name, p.presentation, i.quantity, i.product_fiado_price_usd AS unit_price_usd FROM fiado_products i JOIN products p ON p.name = i.product_name ORDER BY i.id')->fetchAll() as $item) {
+        $item['product_display'] = implode(' → ', array_values(array_filter([(string)($item['brand_name'] ?? ''), (string)$item['description'], (string)$item['presentation']], static fn(string $part): bool => $part !== '')));
         $fiadoId = (int)$item['fiado_id'];
         if (!isset($fiadoIndex[$fiadoId])) {
             continue;
@@ -3262,7 +3424,7 @@ function dashboardData(PDO $pdo): array
 function productStockMovements(PDO $pdo, string $productName): array
 {
     $productQuery = $pdo->prepare(<<<'SQL'
-        SELECT p.name, p.official_name, p.brand, p.presentation, p.unit,
+        SELECT p.name, p.brand_name, p.presentation, p.unit,
                COALESCE(opening.quantity, 0) AS initial_stock
         FROM products p
         LEFT JOIN product_opening_stocks opening ON opening.product_name = p.name
@@ -3384,7 +3546,7 @@ function productStockMovements(PDO $pdo, string $productName): array
     }
 
     $displayName = implode(' → ', array_values(array_filter(
-        [(string)$product['brand'], (string)($product['official_name'] ?: $product['name']), (string)$product['presentation']],
+        [(string)($product['brand_name'] ?? ''), (string)$product['name'], (string)$product['presentation']],
         static fn(string $part): bool => $part !== ''
     )));
 
@@ -3613,7 +3775,7 @@ function saveCombo(PDO $pdo, array $data): string
         throw new ApiException('Agrega al menos un producto al combo.');
     }
 
-    $productNameQuery = $pdo->prepare('SELECT name FROM products WHERE official_name = ?');
+    $productNameQuery = $pdo->prepare('SELECT name FROM products WHERE name = ?');
     $comboNameQuery = $pdo->prepare('SELECT name FROM combos WHERE name = ?');
     $normalized = [];
     $newProducts = [];
@@ -3644,11 +3806,11 @@ function saveCombo(PDO $pdo, array $data): string
             $requestedNameKey = mb_strtolower($requestedName, 'UTF-8');
             foreach ($newProducts as $pendingProduct) {
                 $pendingDisplayName = implode(' → ', array_filter([
-                    $pendingProduct['brand'],
-                    $pendingProduct['official_name'],
+                    $pendingProduct['brand_name'],
+                    $pendingProduct['name'],
                     $pendingProduct['presentation'],
                 ]));
-                $pendingNames = array_merge([$pendingProduct['official_name'], $pendingDisplayName], $pendingProduct['aliases']);
+                $pendingNames = array_merge([$pendingProduct['name'], $pendingDisplayName], $pendingProduct['aliases']);
                 if (in_array($requestedNameKey, array_map(static fn(string $pendingName): string => mb_strtolower($pendingName, 'UTF-8'), $pendingNames), true)) {
                     $canonicalName = $pendingProduct['key'];
                     $isNewProduct = true;
@@ -3657,31 +3819,31 @@ function saveCombo(PDO $pdo, array $data): string
             }
         }
         if ($canonicalName === null) {
-            $officialName = text($row, 'name', 180, false) ?: text($row, 'official_name', 180, false) ?: $requestedName;
+            $productName = text($row, 'name', 180, false) ?: $requestedName;
             $productCode = trim((string)($row['product_code'] ?? ''));
             if ($productCode === '') {
-                $productCode = generatedProductCode($pdo, $officialName, array_column($newProducts, 'code'));
+                $productCode = generatedProductCode($pdo, $productName, array_column($newProducts, 'code'));
             } else {
                 $productCode = text($row, 'product_code', 80);
             }
             $codeKey = mb_strtolower($productCode, 'UTF-8');
-            $aliases = validateProductAliases($pdo, $officialName, '', productAliasesFromInput([$requestedName], $officialName), $productCode);
+            $aliases = validateProductAliases($pdo, $productName, '', productAliasesFromInput([$requestedName], $productName), $productCode);
             if (isset($newProducts[$codeKey])) {
                 $pendingProduct = $newProducts[$codeKey];
-                if (mb_strtolower($pendingProduct['official_name'], 'UTF-8') !== mb_strtolower($officialName, 'UTF-8')
-                    || mb_strtolower($pendingProduct['brand'], 'UTF-8') !== mb_strtolower(text($row, 'brand', 100, false), 'UTF-8')
+                if (mb_strtolower($pendingProduct['name'], 'UTF-8') !== mb_strtolower($productName, 'UTF-8')
+                    || mb_strtolower((string)$pendingProduct['brand_name'], 'UTF-8') !== mb_strtolower(text($row, 'brand_name', 100, false), 'UTF-8')
                     || mb_strtolower($pendingProduct['presentation'], 'UTF-8') !== mb_strtolower(text($row, 'presentation', 80, false), 'UTF-8')) {
                     throw new ApiException('Ya existe un producto nuevo con ese código.');
                 }
-                $newProducts[$codeKey]['aliases'] = productAliasesFromInput(array_merge($pendingProduct['aliases'], $aliases), $officialName);
+                $newProducts[$codeKey]['aliases'] = productAliasesFromInput(array_merge($pendingProduct['aliases'], $aliases), $productName);
             } else {
-                $hasPendingOfficialName = array_filter($newProducts, static fn(array $pending): bool => mb_strtolower($pending['official_name'], 'UTF-8') === mb_strtolower($officialName, 'UTF-8'));
-                $canonicalName = $hasPendingOfficialName ? 'SKU:' . $productCode : productStorageKey($pdo, $officialName, $productCode);
+                $hasPendingName = array_filter($newProducts, static fn(array $pending): bool => mb_strtolower($pending['name'], 'UTF-8') === mb_strtolower($productName, 'UTF-8'));
+                $canonicalName = $hasPendingName ? 'SKU:' . $productCode : productStorageKey($pdo, $productName, $productCode);
                 $newProducts[$codeKey] = [
                     'code' => $productCode,
                     'key' => $canonicalName,
-                    'official_name' => $officialName,
-                    'brand' => text($row, 'brand', 100, false),
+                    'name' => $productName,
+                    'brand_name' => text($row, 'brand_name', 100, false),
                     'presentation' => text($row, 'presentation', 80, false),
                     'aliases' => $aliases,
                 ];
@@ -3712,10 +3874,10 @@ function saveCombo(PDO $pdo, array $data): string
 
     $pdo->beginTransaction();
     try {
-        $productInsert = $pdo->prepare('INSERT INTO products(code, name, official_name, fiado_price_usd, sale_price_usd, brand, presentation, aliases) VALUES (?, ?, ?, 0, 0, ?, ?, ?)');
+        $productInsert = $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd, brand_name, presentation, aliases) VALUES (?, ?, 0, 0, ?, ?, ?)');
         foreach ($newProducts as $newProduct) {
-            $brand = registerProductBrand($pdo, $newProduct['brand']);
-            $productInsert->execute([$newProduct['code'], $newProduct['key'], $newProduct['official_name'], $brand, $newProduct['presentation'], json_encode($newProduct['aliases'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
+            $brandName = registerProductBrand($pdo, $newProduct['brand_name']);
+            $productInsert->execute([$newProduct['code'], $newProduct['key'], $brandName, $newProduct['presentation'], json_encode($newProduct['aliases'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
         }
         if ($originalName !== '') {
             $exists = $pdo->prepare('SELECT name, fiado_price_usd FROM combos WHERE name = ?');
@@ -3859,7 +4021,6 @@ function saveProductBrand(PDO $pdo, array $data): string
         $pdo->beginTransaction();
         try {
             $pdo->prepare('UPDATE brands SET name = ? WHERE name = ?')->execute([$name, $currentName]);
-            $pdo->prepare('UPDATE products SET brand = ? WHERE brand = ?')->execute([$name, $currentName]);
             $pdo->commit();
         } catch (Throwable $error) {
             if ($pdo->inTransaction()) {
@@ -3878,10 +4039,10 @@ function saveProductBrand(PDO $pdo, array $data): string
     return $name;
 }
 
-function registerProductBrand(PDO $pdo, string $name): string
+function registerProductBrand(PDO $pdo, string $name): ?string
 {
     if ($name === '') {
-        return '';
+        return null;
     }
     $lookup = $pdo->prepare('SELECT name FROM brands WHERE name = ?');
     $lookup->execute([$name]);
@@ -3905,7 +4066,7 @@ function registerProductBrand(PDO $pdo, string $name): string
 function saveProduct(PDO $pdo, array $data): string
 {
     $originalName = text($data, 'original_name', 180, false);
-    $name = text($data, 'name', 180);
+    $name = $originalName !== '' ? $originalName : text($data, 'name', 180);
     $code = text($data, 'code', 80, false);
     if ($code === '' && $originalName !== '') {
         $existingCode = $pdo->prepare('SELECT code FROM products WHERE name = ?');
@@ -3915,7 +4076,7 @@ function saveProduct(PDO $pdo, array $data): string
     if ($code === '') {
         $code = generatedProductCode($pdo, $name);
     }
-    $brand = text($data, 'brand', 100, false);
+    $brandName = text($data, 'brand_name', 100, false);
     $presentation = text($data, 'presentation', 80, false);
     $aliases = productAliasesFromInput($data['aliases'] ?? [], $name);
     $aliases = validateProductAliases($pdo, $name, $originalName, $aliases, $code);
@@ -3966,10 +4127,10 @@ function saveProduct(PDO $pdo, array $data): string
         }
         $pdo->beginTransaction();
         try {
-            $brand = registerProductBrand($pdo, $brand);
+            $brandName = registerProductBrand($pdo, $brandName);
             $stockBefore = availableProductStock($pdo, $originalName);
-            $stmt = $pdo->prepare('UPDATE products SET code = ?, official_name = ?, category_name = ?, unit = ?, allow_decimals = ?, brand = ?, presentation = ?, aliases = ? WHERE name = ?');
-            $stmt->execute([$code, $name, $categoryName, $unit, $allowDecimals, $brand, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $originalName]);
+            $stmt = $pdo->prepare('UPDATE products SET code = ?, category_name = ?, unit = ?, allow_decimals = ?, brand_name = ?, presentation = ?, aliases = ? WHERE name = ?');
+            $stmt->execute([$code, $categoryName, $unit, $allowDecimals, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $originalName]);
             updateProductPrices($pdo, $originalName, $salePrice, $fiadoPrice);
             if ($initialStock !== null) {
                 if ($initialStock > 0) {
@@ -4004,9 +4165,9 @@ function saveProduct(PDO $pdo, array $data): string
     $initialStock ??= 0;
     $pdo->beginTransaction();
     try {
-        $brand = registerProductBrand($pdo, $brand);
-        $stmt = $pdo->prepare('INSERT INTO products(code, name, official_name, fiado_price_usd, sale_price_usd, category_name, unit, allow_decimals, brand, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-        $stmt->execute([$code, $productKey, $name, $fiadoPrice, $salePrice, $categoryName, $unit, $allowDecimals, $brand, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
+        $brandName = registerProductBrand($pdo, $brandName);
+        $stmt = $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd, category_name, unit, allow_decimals, brand_name, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $stmt->execute([$code, $productKey, $fiadoPrice, $salePrice, $categoryName, $unit, $allowDecimals, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
         if ($initialStock > 0) {
             $openingStock = $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, ?)');
             $openingStock->execute([$productKey, $initialStock]);
@@ -4323,7 +4484,7 @@ function savePurchase(PDO $pdo, array $data): string
                 $pdo->prepare('UPDATE purchases SET id = ? WHERE id = ?')->execute([$id, $temporaryId]);
             }
         }
-        $productInsert = $pdo->prepare('INSERT INTO products(code, name, official_name, fiado_price_usd, sale_price_usd, brand, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
+        $productInsert = $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd, brand_name, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?)');
         $comboLookup = $pdo->prepare('SELECT name, available_to_customers, fiado_price_usd FROM combos WHERE name = ?');
         $comboItemInsert = $pdo->prepare('INSERT INTO purchase_combo_items(purchase_id, combo_name, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?)');
         $insert = $pdo->prepare('INSERT INTO purchase_items(purchase_id, product_name, purchase_name, quantity, subtotal, currency, combo_item_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
@@ -4399,14 +4560,14 @@ function savePurchase(PDO $pdo, array $data): string
             $productName = $productCode !== '' ? productNameByAlias($pdo, $productCode) : null;
             $productName ??= productNameByAlias($pdo, $description);
             if ($productName === null) {
-                $officialName = text($item, 'name', 180, false) ?: text($item, 'official_name', 180, false) ?: $description;
+                $productDisplayName = text($item, 'name', 180, false) ?: $description;
                 $productCode = trim((string)($item['product_code'] ?? ''));
-                $productCode = $productCode === '' ? generatedProductCode($pdo, $officialName) : text($item, 'product_code', 80);
-                $aliases = validateProductAliases($pdo, $officialName, '', productAliasesFromInput([$description], $officialName), $productCode);
-                $brand = registerProductBrand($pdo, text($item, 'brand', 100, false));
+                $productCode = $productCode === '' ? generatedProductCode($pdo, $productDisplayName) : text($item, 'product_code', 80);
+                $aliases = validateProductAliases($pdo, $productDisplayName, '', productAliasesFromInput([$description], $productDisplayName), $productCode);
+                $brandName = registerProductBrand($pdo, text($item, 'brand_name', 100, false));
                 $presentation = text($item, 'presentation', 80, false);
-                $productName = productStorageKey($pdo, $officialName, $productCode);
-                $productInsert->execute([$productCode, $productName, $officialName, $fiadoPrice, $salePrice, $brand, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
+                $productName = productStorageKey($pdo, $productDisplayName, $productCode);
+                $productInsert->execute([$productCode, $productName, $fiadoPrice, $salePrice, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
             } else {
                 updateProductPrices($pdo, $productName, $salePrice, $fiadoPrice);
             }
@@ -4742,7 +4903,7 @@ function saveProduction(PDO $pdo, array $data): int
             $previousInputCosts = array_column($previous->fetchAll(PDO::FETCH_ASSOC), 'unit_cost_usd', 'product_name');
         }
 
-            $productQuery = $pdo->prepare('SELECT name, code, official_name, sale_price_usd, fiado_price_usd FROM products WHERE name = ?');
+            $productQuery = $pdo->prepare('SELECT name, code, sale_price_usd, fiado_price_usd FROM products WHERE name = ?');
         $productName = productNameByAlias($pdo, trim((string)($data['product_code'] ?? '')))
             ?? productNameByAlias($pdo, trim((string)($data['production_product_id'] ?? '')))
             ?? productNameByAlias($pdo, $requestedProductName);
@@ -4750,14 +4911,14 @@ function saveProduction(PDO $pdo, array $data): int
         $product = $productQuery->fetch();
         $newProduct = null;
         if (!$product) {
-            $officialName = text($data, 'name', 180, false) ?: text($data, 'official_name', 180, false) ?: $requestedProductName;
+            $productDisplayName = text($data, 'name', 180, false) ?: $requestedProductName;
             $productCode = trim((string)($data['product_code'] ?? ''));
-            $productCode = $productCode === '' ? generatedProductCode($pdo, $officialName) : text($data, 'product_code', 80);
-            $aliases = validateProductAliases($pdo, $officialName, '', productAliasesFromInput([$requestedProductName], $officialName), $productCode);
-            $brand = text($data, 'brand', 100, false);
+            $productCode = $productCode === '' ? generatedProductCode($pdo, $productDisplayName) : text($data, 'product_code', 80);
+            $aliases = validateProductAliases($pdo, $productDisplayName, '', productAliasesFromInput([$requestedProductName], $productDisplayName), $productCode);
+            $brandName = text($data, 'brand_name', 100, false);
             $presentation = text($data, 'presentation', 80, false);
-            $productName = productStorageKey($pdo, $officialName, $productCode);
-            $newProduct = ['code' => $productCode, 'name' => $productName, 'official_name' => $officialName, 'brand' => $brand, 'presentation' => $presentation, 'aliases' => $aliases];
+            $productName = productStorageKey($pdo, $productDisplayName, $productCode);
+            $newProduct = ['code' => $productCode, 'name' => $productName, 'brand_name' => $brandName, 'presentation' => $presentation, 'aliases' => $aliases];
         } else {
             $productName = (string)$product['name'];
         }
@@ -4788,9 +4949,9 @@ function saveProduction(PDO $pdo, array $data): int
         }
 
         if ($newProduct !== null) {
-            $brand = registerProductBrand($pdo, $newProduct['brand']);
-            $pdo->prepare('INSERT INTO products(code, name, official_name, fiado_price_usd, sale_price_usd, brand, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-                ->execute([$newProduct['code'], $newProduct['name'], $newProduct['official_name'], $fiadoPrice ?? 0, $salePrice ?? 0, $brand, $newProduct['presentation'], json_encode($newProduct['aliases'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
+            $brandName = registerProductBrand($pdo, $newProduct['brand_name']);
+            $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd, brand_name, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                ->execute([$newProduct['code'], $newProduct['name'], $fiadoPrice ?? 0, $salePrice ?? 0, $brandName, $newProduct['presentation'], json_encode($newProduct['aliases'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
             $product = ['sale_price_usd' => 0, 'fiado_price_usd' => 0];
         }
         validateProductQuantity($pdo, $productName, $quantity);
@@ -5453,12 +5614,6 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
         $currentName = $brand->fetchColumn();
         if ($currentName === false) {
             throw new ApiException('La marca ya no existe.', 404);
-        }
-        $usage = $pdo->prepare('SELECT COUNT(*) FROM products WHERE brand = ?');
-        $usage->execute([$currentName]);
-        $productCount = (int)$usage->fetchColumn();
-        if ($productCount > 0) {
-            throw new ApiException('No puedes eliminar una marca asignada a productos. Cambia su marca primero.', 409);
         }
         $pdo->prepare('DELETE FROM brands WHERE name = ?')->execute([$currentName]);
         return;

@@ -59,7 +59,7 @@ register_shutdown_function(static function (): void {
         initializeSqliteSchema($legacyPdo);
         $legacyPdo->exec('ALTER TABLE fiado_products RENAME TO fiado_items');
         $legacyPdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Cliente migración fiado']);
-        $legacyPdo->prepare('INSERT INTO products(code, name, official_name) VALUES (?, ?, ?)')->execute(['MIG-001', 'Producto migración', 'Producto migración']);
+        $legacyPdo->prepare('INSERT INTO products(code, name) VALUES (?, ?)')->execute(['MIG-001', 'Producto migración']);
         $legacyPdo->prepare('INSERT INTO fiados(client_nickname, date) VALUES (?, ?)')->execute(['Cliente migración fiado', '2026-12-01']);
         $fiadoId = (int)$legacyPdo->lastInsertId();
         $legacyPdo->prepare('INSERT INTO fiado_items(fiado_id, product_name, quantity, product_fiado_price_usd) VALUES (?, ?, ?, ?)')
@@ -77,7 +77,7 @@ register_shutdown_function(static function (): void {
         $legacyPdo->exec('ALTER TABLE fiado_combos RENAME TO fiado_combo_items');
         $legacyPdo->exec('ALTER TABLE fiado_combo_products RENAME TO fiado_combo_item_products');
         $legacyPdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Cliente migración combo']);
-        $legacyPdo->prepare('INSERT INTO products(code, name, official_name) VALUES (?, ?, ?)')->execute(['MIG-COMBO-001', 'Producto combo migración', 'Producto combo migración']);
+        $legacyPdo->prepare('INSERT INTO products(code, name) VALUES (?, ?)')->execute(['MIG-COMBO-001', 'Producto combo migración']);
         $legacyPdo->prepare('INSERT INTO combos(name) VALUES (?)')->execute(['Combo migración']);
         $legacyPdo->prepare('INSERT INTO fiados(client_nickname, date) VALUES (?, ?)')->execute(['Cliente migración combo', '2026-12-01']);
         $fiadoId = (int)$legacyPdo->lastInsertId();

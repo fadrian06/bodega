@@ -17,20 +17,14 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('Una base nueva no debe iniciar con marcas preinstaladas.');
         }
 
-        $pdo->exec("INSERT INTO products(code, name, official_name, brand) VALUES ('LEGACY-BRAND-1', 'Producto heredado', 'Producto heredado', 'Marca heredada')");
-        ensureBrandSchema($pdo);
-        if ($pdo->query("SELECT name FROM brands WHERE name = 'Marca heredada'")->fetchColumn() !== 'Marca heredada') {
-            throw new RuntimeException('La migración debe registrar las marcas que ya tienen los productos.');
-        }
-
         saveEntity($pdo, 'product', [
             'name' => 'Producto con marca nueva',
-            'brand' => 'Marca creada con producto',
+            'brand_name' => 'Marca creada con producto',
             'presentation' => '500 g',
             'sale_price_usd' => '2',
             'fiado_price_usd' => '2',
         ]);
-        if ($pdo->query("SELECT brand FROM products WHERE name = 'Producto con marca nueva'")->fetchColumn() !== 'Marca creada con producto'
+        if ($pdo->query("SELECT brand_name FROM products WHERE name = 'Producto con marca nueva'")->fetchColumn() !== 'Marca creada con producto'
             || $pdo->query("SELECT name FROM brands WHERE name = 'Marca creada con producto'")->fetchColumn() !== 'Marca creada con producto') {
             throw new RuntimeException('Al escribir una marca nueva en el producto, debe registrarse también en Marcas.');
         }
@@ -39,17 +33,14 @@ register_shutdown_function(static function (): void {
             'original_name' => 'Marca creada con producto',
             'name' => 'Marca renombrada',
         ]);
-        if ($pdo->query("SELECT brand FROM products WHERE name = 'Producto con marca nueva'")->fetchColumn() !== 'Marca renombrada') {
-            throw new RuntimeException('Renombrar una marca debe actualizar los productos asociados.');
+        if ($pdo->query("SELECT brand_name FROM products WHERE name = 'Producto con marca nueva'")->fetchColumn() !== 'Marca renombrada') {
+            throw new RuntimeException('La clave foránea debe actualizar la marca relacionada al renombrarla.');
         }
 
-        try {
-            deleteEntity($pdo, 'product_brand', 'Marca renombrada');
-            throw new RuntimeException('No se puede eliminar una marca asignada a un producto.');
-        } catch (ApiException $error) {
-            if ($error->status !== 409) {
-                throw $error;
-            }
+        deleteEntity($pdo, 'product_brand', 'Marca renombrada');
+        $productAfterBrandDeletion = $pdo->query("SELECT brand_name FROM products WHERE name = 'Producto con marca nueva'")->fetch();
+        if (!$productAfterBrandDeletion || $productAfterBrandDeletion['brand_name'] !== null) {
+            throw new RuntimeException('Al eliminar una marca asignada, el producto debe conservarse sin marca.');
         }
 
         saveEntity($pdo, 'product_brand', ['name' => 'Marca sin productos']);

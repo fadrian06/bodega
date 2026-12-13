@@ -28,10 +28,10 @@ register_shutdown_function(static function (): void {
 
         $pdo->prepare("INSERT INTO users(email, role_name) VALUES (?, 'Administrador')")->execute([$email]);
         $_SESSION['user_email'] = $email;
-        $pdo->prepare('INSERT INTO products(code, name, official_name, sale_price_usd, fiado_price_usd) VALUES (?, ?, ?, 2, 1.5)')
-            ->execute(['MOV-HISTORY-1', $productName, 'Producto historial']);
-        $pdo->prepare('INSERT INTO products(code, name, official_name) VALUES (?, ?, ?)')
-            ->execute(['MOV-HISTORY-2', 'Producto elaborado', 'Producto elaborado']);
+        $pdo->prepare('INSERT INTO products(code, name, sale_price_usd, fiado_price_usd) VALUES (?, ?, 2, 1.5)')
+            ->execute(['MOV-HISTORY-1', $productName]);
+        $pdo->prepare('INSERT INTO products(code, name) VALUES (?, ?)')
+            ->execute(['MOV-HISTORY-2', 'Producto elaborado']);
         $pdo->prepare('INSERT INTO product_opening_stocks(product_name, quantity) VALUES (?, 10)')->execute([$productName]);
         $pdo->prepare('INSERT INTO suppliers(rif, name) VALUES (?, ?)')->execute(['J-MOV-HISTORY', 'Proveedor historial']);
         $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Cliente historial']);

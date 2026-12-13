@@ -22,8 +22,8 @@ register_shutdown_function(static function (): void {
             }
         }
         $productColumns = testTableColumns($pdo, 'products');
-        if (!isset($productColumns['official_name']) || (int)($productColumns['name']['pk'] ?? 0) !== 0) {
-            throw new RuntimeException('El nombre oficial no debe ser la clave primaria del producto.');
+        if (isset($productColumns['official_name']) || !isset($productColumns['brand_name']) || (int)($productColumns['name']['pk'] ?? 0) !== 0) {
+            throw new RuntimeException('products.name no debe ser clave primaria ni conservar official_name, y brand_name debe existir.');
         }
 
         fwrite(STDOUT, "natural-primary-keys-test-passed\n");
