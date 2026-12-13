@@ -235,6 +235,34 @@ function ensureProductionInputs(PDO $pdo): void
     }
 }
 
+function ensureFiadoComboPriceColumn(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $columns = array_column($pdo->query('SHOW COLUMNS FROM fiado_combo_items')->fetchAll(), 'Field');
+        if (!in_array('product_fiado_price_usd', $columns, true)) {
+            return;
+        }
+        if (in_array('combo_fiado_price_usd', $columns, true)) {
+            $pdo->exec('UPDATE fiado_combo_items SET combo_fiado_price_usd = product_fiado_price_usd');
+            $pdo->exec('ALTER TABLE fiado_combo_items DROP COLUMN product_fiado_price_usd');
+        } else {
+            $pdo->exec('ALTER TABLE fiado_combo_items CHANGE COLUMN product_fiado_price_usd combo_fiado_price_usd DOUBLE NOT NULL');
+        }
+        return;
+    }
+
+    $columns = array_column($pdo->query('PRAGMA table_info(fiado_combo_items)')->fetchAll(), 'name');
+    if (!in_array('product_fiado_price_usd', $columns, true)) {
+        return;
+    }
+    if (in_array('combo_fiado_price_usd', $columns, true)) {
+        $pdo->exec('UPDATE fiado_combo_items SET combo_fiado_price_usd = product_fiado_price_usd');
+        $pdo->exec('ALTER TABLE fiado_combo_items DROP COLUMN product_fiado_price_usd');
+    } else {
+        $pdo->exec('ALTER TABLE fiado_combo_items RENAME COLUMN product_fiado_price_usd TO combo_fiado_price_usd');
+    }
+}
+
 function ensureComboSchema(PDO $pdo): void
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
@@ -265,7 +293,7 @@ function ensureComboSchema(PDO $pdo): void
                     fiado_id BIGINT UNSIGNED NOT NULL,
                     combo_name VARCHAR(180) NOT NULL,
                     quantity DOUBLE NOT NULL,
-                    product_fiado_price_usd DOUBLE NOT NULL,
+                    combo_fiado_price_usd DOUBLE NOT NULL,
                     PRIMARY KEY (id),
                     KEY idx_fiado_combo_items_fiado (fiado_id),
                     KEY idx_fiado_combo_items_combo (combo_name),
@@ -319,6 +347,7 @@ function ensureComboSchema(PDO $pdo): void
         if (!in_array('available_to_customers', $columns, true)) {
             $pdo->exec('ALTER TABLE combos ADD COLUMN available_to_customers TINYINT(1) NOT NULL DEFAULT 1');
         }
+        ensureFiadoComboPriceColumn($pdo);
         return;
     }
 
@@ -341,7 +370,7 @@ function ensureComboSchema(PDO $pdo): void
             fiado_id INTEGER NOT NULL REFERENCES fiados(id) ON DELETE CASCADE,
             combo_name TEXT NOT NULL REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             quantity REAL NOT NULL CHECK(quantity > 0),
-            product_fiado_price_usd REAL NOT NULL CHECK(product_fiado_price_usd >= 0)
+            combo_fiado_price_usd REAL NOT NULL CHECK(combo_fiado_price_usd >= 0)
         );
         CREATE INDEX IF NOT EXISTS idx_fiado_combo_items_fiado ON fiado_combo_items(fiado_id);
         CREATE INDEX IF NOT EXISTS idx_fiado_combo_items_combo ON fiado_combo_items(combo_name);
@@ -375,6 +404,7 @@ function ensureComboSchema(PDO $pdo): void
     if (!in_array('available_to_customers', $columns, true)) {
         $pdo->exec('ALTER TABLE combos ADD COLUMN available_to_customers INTEGER NOT NULL DEFAULT 1 CHECK(available_to_customers IN (0, 1))');
     }
+    ensureFiadoComboPriceColumn($pdo);
 }
 
 function ensurePurchaseComboSchema(PDO $pdo): void
@@ -1340,6 +1370,28 @@ function ensureDelegatedPermissions(PDO $pdo, array $permissions): void
     }
 }
 
+function migrateAppSettingsSchema(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $stmt = $pdo->prepare("SELECT 1 FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'app_settings'");
+    } else {
+        $stmt = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_settings'");
+    }
+    $stmt->execute();
+    $hasLegacyTable = $stmt->fetchColumn() !== false;
+    $stmt->closeCursor();
+    if (!$hasLegacyTable) {
+        return;
+    }
+
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $pdo->exec('INSERT IGNORE INTO settings(name, `value`) SELECT setting_key, setting_value FROM app_settings');
+    } else {
+        $pdo->exec('INSERT OR IGNORE INTO settings(name, `value`) SELECT setting_key, setting_value FROM app_settings');
+    }
+    $pdo->exec('DROP TABLE app_settings');
+}
+
 function initializeSqliteSchema(PDO $pdo): void
 {
     $pdo->exec('PRAGMA foreign_keys = ON');
@@ -1359,9 +1411,9 @@ function initializeSqliteSchema(PDO $pdo): void
             role_name TEXT NULL REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1))
         );
-        CREATE TABLE IF NOT EXISTS app_settings (
-            setting_key TEXT PRIMARY KEY NOT NULL,
-            setting_value TEXT NOT NULL
+        CREATE TABLE IF NOT EXISTS settings (
+            name TEXT PRIMARY KEY NOT NULL,
+            `value` TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS categories (
             name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
@@ -1468,7 +1520,8 @@ function initializeSqliteSchema(PDO $pdo): void
             user_email TEXT REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
         );
         SQL);
-    $pdo->exec("INSERT OR IGNORE INTO app_settings(setting_key, setting_value) VALUES ('brand_name', 'la bodeguita')");
+    migrateAppSettingsSchema($pdo);
+    $pdo->exec("INSERT OR IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
     ensureProductPricingColumns($pdo);
     ensureProductCategoryColumn($pdo);
     ensureProductMetadataColumns($pdo);
@@ -1522,10 +1575,10 @@ function initializeMysqlSchema(PDO $pdo): void
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
-            CREATE TABLE IF NOT EXISTS app_settings (
-                setting_key VARCHAR(64) NOT NULL,
-                setting_value VARCHAR(255) NOT NULL,
-                PRIMARY KEY (setting_key)
+            CREATE TABLE IF NOT EXISTS settings (
+                name VARCHAR(64) NOT NULL,
+                `value` VARCHAR(255) NOT NULL,
+                PRIMARY KEY (name)
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
@@ -1714,7 +1767,8 @@ function initializeMysqlSchema(PDO $pdo): void
     foreach ($tables as $table) {
         $pdo->exec($table);
     }
-    $pdo->exec("INSERT IGNORE INTO app_settings(setting_key, setting_value) VALUES ('brand_name', 'la bodeguita')");
+    migrateAppSettingsSchema($pdo);
+    $pdo->exec("INSERT IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
     ensureProductPricingColumns($pdo);
     ensureProductCategoryColumn($pdo);
     ensureProductMetadataColumns($pdo);
@@ -1798,7 +1852,7 @@ function quoteDatabaseIdentifier(PDO $pdo, string $identifier): string
 function databaseBackupTables(PDO $pdo): array
 {
     $applicationTables = [
-        'roles', 'role_permissions', 'users', 'app_settings', 'categories', 'suppliers', 'clients', 'products',
+        'roles', 'role_permissions', 'users', 'settings', 'categories', 'suppliers', 'clients', 'products',
         'product_opening_stocks', 'purchases', 'purchase_items', 'purchase_payments', 'fiados', 'fiado_items',
         'fiado_payments', 'productions', 'production_inputs', 'production_recipes', 'production_recipe_inputs',
         'stock_withdrawals', 'combos', 'combo_products', 'fiado_combo_items', 'fiado_combo_item_products',
@@ -1980,7 +2034,7 @@ function restoreDatabaseBackup(PDO $pdo, array $backup): void
 
 function getBrandName(PDO $pdo): string
 {
-    $stmt = $pdo->prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'brand_name'");
+    $stmt = $pdo->prepare("SELECT `value` FROM settings WHERE name = 'brand_name'");
     $stmt->execute();
     $name = $stmt->fetchColumn();
     return is_string($name) && trim($name) !== '' ? $name : 'la bodeguita';
@@ -1988,7 +2042,7 @@ function getBrandName(PDO $pdo): string
 
 function getExchangeRate(PDO $pdo): float
 {
-    $stmt = $pdo->prepare("SELECT setting_value FROM app_settings WHERE setting_key = 'exchange_rate'");
+    $stmt = $pdo->prepare("SELECT `value` FROM settings WHERE name = 'exchange_rate'");
     $stmt->execute();
     $rate = $stmt->fetchColumn();
     return is_numeric($rate) && (float)$rate > 0 ? (float)$rate : 36.5;
@@ -1998,9 +2052,9 @@ function saveExchangeRate(PDO $pdo, array $data): float
 {
     $rate = numberValue(['rate' => decimalInput($data['rate'] ?? null)], 'rate', 0.000001, 999999999);
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $stmt = $pdo->prepare("INSERT INTO app_settings(setting_key, setting_value) VALUES ('exchange_rate', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+        $stmt = $pdo->prepare("INSERT INTO settings(name, `value`) VALUES ('exchange_rate', ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)");
     } else {
-        $stmt = $pdo->prepare("INSERT INTO app_settings(setting_key, setting_value) VALUES ('exchange_rate', ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value");
+        $stmt = $pdo->prepare("INSERT INTO settings(name, `value`) VALUES ('exchange_rate', ?) ON CONFLICT(name) DO UPDATE SET `value` = excluded.`value`");
     }
     $stmt->execute([(string)$rate]);
     return $rate;
@@ -2051,9 +2105,9 @@ function saveBrandName(PDO $pdo, array $data): string
 {
     $name = text($data, 'name', 80);
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $stmt = $pdo->prepare("INSERT INTO app_settings(setting_key, setting_value) VALUES ('brand_name', ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value)");
+        $stmt = $pdo->prepare("INSERT INTO settings(name, `value`) VALUES ('brand_name', ?) ON DUPLICATE KEY UPDATE `value` = VALUES(`value`)");
     } else {
-        $stmt = $pdo->prepare("INSERT INTO app_settings(setting_key, setting_value) VALUES ('brand_name', ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value");
+        $stmt = $pdo->prepare("INSERT INTO settings(name, `value`) VALUES ('brand_name', ?) ON CONFLICT(name) DO UPDATE SET `value` = excluded.`value`");
     }
     $stmt->execute([$name]);
     return $name;
@@ -2278,7 +2332,7 @@ function fiadoReceivablesReport(PDO $pdo, array $filters): array
         SELECT f.id, f.client_nickname AS client_id, c.nickname AS client_name, f.date AS fiado_date,
                COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd)
                          FROM fiado_items i WHERE i.fiado_id = f.id), 0) +
-               COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd)
+               COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd)
                          FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
                COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
                          FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
@@ -2888,7 +2942,7 @@ function dashboardData(PDO $pdo): array
         $fiados[$fiadoIndex[$fiadoId]]['total_usd'] += $item['subtotal_usd'];
         $fiados[$fiadoIndex[$fiadoId]]['items'][] = $item;
     }
-    foreach ($pdo->query('SELECT id, fiado_id, combo_name AS product_id, combo_name AS description, quantity, product_fiado_price_usd AS unit_price_usd FROM fiado_combo_items ORDER BY id')->fetchAll() as $item) {
+    foreach ($pdo->query('SELECT id, fiado_id, combo_name AS product_id, combo_name AS description, quantity, combo_fiado_price_usd AS unit_price_usd FROM fiado_combo_items ORDER BY id')->fetchAll() as $item) {
         $fiadoId = (int)$item['fiado_id'];
         if (!isset($fiadoIndex[$fiadoId])) {
             continue;
@@ -3203,7 +3257,7 @@ function updateOpenFiadoProductPrices(PDO $pdo, string $productName, float $pric
     $fiados = $pdo->query(<<<'SQL'
         SELECT f.id,
                COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd) FROM fiado_items i WHERE i.fiado_id = f.id), 0) +
-               COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd) FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
+               COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd) FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
                COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
                          FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
         FROM fiados f
@@ -3261,12 +3315,12 @@ function updateOpenFiadoComboPrices(PDO $pdo, string $comboName, float $price): 
     $fiados = $pdo->query(<<<'SQL'
         SELECT f.id,
                COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd) FROM fiado_items i WHERE i.fiado_id = f.id), 0) +
-               COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd) FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
+               COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd) FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
                COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
                          FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
         FROM fiados f
         SQL)->fetchAll();
-    $update = $pdo->prepare('UPDATE fiado_combo_items SET product_fiado_price_usd = ? WHERE fiado_id = ? AND combo_name = ?');
+    $update = $pdo->prepare('UPDATE fiado_combo_items SET combo_fiado_price_usd = ? WHERE fiado_id = ? AND combo_name = ?');
     foreach ($fiados as $fiado) {
         if (round((float)$fiado['total_usd'] - (float)$fiado['paid_usd'], 2) > 0.005) {
             $update->execute([$price, (int)$fiado['id'], $comboName]);
@@ -4265,7 +4319,7 @@ function saveFiado(PDO $pdo, array $data): int
         $insert = $pdo->prepare('INSERT INTO fiado_items(fiado_id, product_name, quantity, product_fiado_price_usd) VALUES (?, ?, ?, ?)');
         $product = $pdo->prepare('SELECT name, fiado_price_usd FROM products WHERE name = ?');
         $combo = $pdo->prepare('SELECT name, fiado_price_usd FROM combos WHERE name = ?');
-        $insertCombo = $pdo->prepare('INSERT INTO fiado_combo_items(fiado_id, combo_name, quantity, product_fiado_price_usd) VALUES (?, ?, ?, ?)');
+        $insertCombo = $pdo->prepare('INSERT INTO fiado_combo_items(fiado_id, combo_name, quantity, combo_fiado_price_usd) VALUES (?, ?, ?, ?)');
         $insertComboProduct = $pdo->prepare('INSERT INTO fiado_combo_item_products(fiado_combo_item_id, product_name, quantity) VALUES (?, ?, ?)');
         foreach ($normalizedItems as $item) {
             if ($item['item_type'] === 'combo') {
@@ -4802,7 +4856,7 @@ function saveClientFiadoPayment(PDO $pdo, array $data): int
             SELECT f.id,
                    COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd)
                              FROM fiado_items i WHERE i.fiado_id = f.id), 0) +
-                   COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd)
+                   COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd)
                              FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
                    COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
                              FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd

@@ -24,7 +24,7 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('El respaldo no debe incluir tablas ajenas a la aplicación.');
         }
 
-        $pdo->prepare("UPDATE app_settings SET setting_value = ? WHERE setting_key = 'brand_name'")->execute(['Bodega modificada']);
+        $pdo->prepare("UPDATE settings SET value = ? WHERE name = 'brand_name'")->execute(['Bodega modificada']);
         $pdo->prepare('DELETE FROM clients WHERE nickname = ?')->execute(['Cliente del respaldo']);
         $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute(['Cliente nuevo']);
         restoreDatabaseBackup($pdo, $original);

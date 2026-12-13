@@ -27,7 +27,7 @@ register_shutdown_function(static function (): void {
                 $insertItem->execute([$fiadoId, 'Producto informe', $item[0], $item[1]]);
             }
             if ($combo !== null) {
-                $pdo->prepare('INSERT INTO fiado_combo_items(fiado_id, combo_name, quantity, product_fiado_price_usd) VALUES (?, ?, ?, ?)')
+                $pdo->prepare('INSERT INTO fiado_combo_items(fiado_id, combo_name, quantity, combo_fiado_price_usd) VALUES (?, ?, ?, ?)')
                     ->execute([$fiadoId, 'Combo informe', $combo[0], $combo[1]]);
             }
             $insertPayment = $pdo->prepare('INSERT INTO fiado_payments(fiado_id, amount, currency, exchange_rate) VALUES (?, ?, ?, ?)');
