@@ -571,7 +571,7 @@
         if (!form) return;
         form.dataset.paymentTotalUsd = total === null || total === undefined ? '' : String(total);
         form.dataset.paymentBasePaid = String(paid || 0);
-        if (!form.matches('[data-payment-form]') && !form.querySelector('[data-payment-summary]')) {
+        if (!form.matches('[data-payment-form], [data-client-payment-form]') && !form.querySelector('[data-payment-summary]')) {
             const entity = form.dataset.entity;
             const rows = form.querySelector(`[data-repeat="${entity}-payments"]`);
             if (rows) {
@@ -1710,7 +1710,9 @@
         const rate = state.exchangeRate ? String(state.exchangeRate) : '';
         const paymentRow = paymentInputRow('fiado', rate, true);
         showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">COBRO DE FIADOS</span><h2>Cobrar · ${escapeHtml(client.nickname)}</h2><p>Anota uno o varios pagos para las cuentas pendientes de este cliente.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><form class="modal-form" data-client-payment-form data-entity="fiado"><input type="hidden" name="client_id" value="${escapeHtml(client.id)}"><div class="payment-balance"><span>Total pendiente de fiados</span><strong>${money(balance)}</strong></div><div class="repeat-rows" data-repeat="fiado-payments">${paymentRow}</div>${batchAddControl('add-client-fiado-payment', 'pago')}<div class="info-callout">${icon('money', 17)}<span>Los pagos se aplicarán primero al fiado pendiente más antiguo; cualquier saldo restante se abonará a los siguientes (${countText(fiados.length, 'fiado pendiente', 'fiados pendientes')}).</span></div><div class="modal-footer"><button type="button" class="button button-quiet" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">Anotar pagos ${icon('arrow', 16)}</button></div></form></section></div>`);
-        normalizeFiadoForm(root.querySelector('[data-client-payment-form]'));
+        const form = root.querySelector('[data-client-payment-form]');
+        normalizeFiadoForm(form);
+        preparePaymentSummary(form, balance);
     }
 
     function showDetails(entity, id) {
@@ -2017,7 +2019,7 @@
             const unitCostLabel = productionForm.querySelector('[data-production-unit-label]');
             if (unitCostLabel) unitCostLabel.textContent = `Costo por ${productUnitLabel === 'unidades' ? 'unidad' : productUnitLabel}`;
         }
-        container.querySelectorAll('[data-entity-form], [data-payment-form]').forEach(updatePaymentSummary);
+        container.querySelectorAll('[data-entity-form], [data-payment-form], [data-client-payment-form]').forEach(updatePaymentSummary);
     }
 
 
