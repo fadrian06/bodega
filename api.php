@@ -238,28 +238,28 @@ function ensureProductionInputs(PDO $pdo): void
 function ensureFiadoComboPriceColumn(PDO $pdo): void
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM fiado_combo_items')->fetchAll(), 'Field');
+        $columns = array_column($pdo->query('SHOW COLUMNS FROM fiado_combos')->fetchAll(), 'Field');
         if (!in_array('product_fiado_price_usd', $columns, true)) {
             return;
         }
         if (in_array('combo_fiado_price_usd', $columns, true)) {
-            $pdo->exec('UPDATE fiado_combo_items SET combo_fiado_price_usd = product_fiado_price_usd');
-            $pdo->exec('ALTER TABLE fiado_combo_items DROP COLUMN product_fiado_price_usd');
+            $pdo->exec('UPDATE fiado_combos SET combo_fiado_price_usd = product_fiado_price_usd');
+            $pdo->exec('ALTER TABLE fiado_combos DROP COLUMN product_fiado_price_usd');
         } else {
-            $pdo->exec('ALTER TABLE fiado_combo_items CHANGE COLUMN product_fiado_price_usd combo_fiado_price_usd DOUBLE NOT NULL');
+            $pdo->exec('ALTER TABLE fiado_combos CHANGE COLUMN product_fiado_price_usd combo_fiado_price_usd DOUBLE NOT NULL');
         }
         return;
     }
 
-    $columns = array_column($pdo->query('PRAGMA table_info(fiado_combo_items)')->fetchAll(), 'name');
+    $columns = array_column($pdo->query('PRAGMA table_info(fiado_combos)')->fetchAll(), 'name');
     if (!in_array('product_fiado_price_usd', $columns, true)) {
         return;
     }
     if (in_array('combo_fiado_price_usd', $columns, true)) {
-        $pdo->exec('UPDATE fiado_combo_items SET combo_fiado_price_usd = product_fiado_price_usd');
-        $pdo->exec('ALTER TABLE fiado_combo_items DROP COLUMN product_fiado_price_usd');
+        $pdo->exec('UPDATE fiado_combos SET combo_fiado_price_usd = product_fiado_price_usd');
+        $pdo->exec('ALTER TABLE fiado_combos DROP COLUMN product_fiado_price_usd');
     } else {
-        $pdo->exec('ALTER TABLE fiado_combo_items RENAME COLUMN product_fiado_price_usd TO combo_fiado_price_usd');
+        $pdo->exec('ALTER TABLE fiado_combos RENAME COLUMN product_fiado_price_usd TO combo_fiado_price_usd');
     }
 }
 
@@ -288,28 +288,28 @@ function ensureComboSchema(PDO $pdo): void
                 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 SQL,
             <<<'SQL'
-                CREATE TABLE IF NOT EXISTS fiado_combo_items (
+                CREATE TABLE IF NOT EXISTS fiado_combos (
                     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
                     fiado_id BIGINT UNSIGNED NOT NULL,
                     combo_name VARCHAR(180) NOT NULL,
                     quantity DOUBLE NOT NULL,
                     combo_fiado_price_usd DOUBLE NOT NULL,
                     PRIMARY KEY (id),
-                    KEY idx_fiado_combo_items_fiado (fiado_id),
-                    KEY idx_fiado_combo_items_combo (combo_name),
-                    CONSTRAINT fk_fiado_combo_items_fiado FOREIGN KEY (fiado_id) REFERENCES fiados(id) ON DELETE CASCADE,
-                    CONSTRAINT fk_fiado_combo_items_combo FOREIGN KEY (combo_name) REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT
+                    KEY idx_fiado_combos_fiado (fiado_id),
+                    KEY idx_fiado_combos_combo (combo_name),
+                    CONSTRAINT fk_fiado_combos_fiado FOREIGN KEY (fiado_id) REFERENCES fiados(id) ON DELETE CASCADE,
+                    CONSTRAINT fk_fiado_combos_combo FOREIGN KEY (combo_name) REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT
                 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 SQL,
             <<<'SQL'
-                CREATE TABLE IF NOT EXISTS fiado_combo_item_products (
+                CREATE TABLE IF NOT EXISTS fiado_combo_products (
                     fiado_combo_item_id BIGINT UNSIGNED NOT NULL,
                     product_name VARCHAR(180) NOT NULL,
                     quantity DOUBLE NOT NULL,
                     PRIMARY KEY (fiado_combo_item_id, product_name),
-                    KEY idx_fiado_combo_item_products_product (product_name),
-                    CONSTRAINT fk_fiado_combo_item_products_item FOREIGN KEY (fiado_combo_item_id) REFERENCES fiado_combo_items(id) ON DELETE CASCADE,
-                    CONSTRAINT fk_fiado_combo_item_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
+                    KEY idx_fiado_combo_products_product (product_name),
+                    CONSTRAINT fk_fiado_combo_products_item FOREIGN KEY (fiado_combo_item_id) REFERENCES fiado_combos(id) ON DELETE CASCADE,
+                    CONSTRAINT fk_fiado_combo_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
                 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 SQL,
             <<<'SQL'
@@ -365,22 +365,22 @@ function ensureComboSchema(PDO $pdo): void
             PRIMARY KEY (combo_name, product_name)
         );
         CREATE INDEX IF NOT EXISTS idx_combo_products_product ON combo_products(product_name);
-        CREATE TABLE IF NOT EXISTS fiado_combo_items (
+        CREATE TABLE IF NOT EXISTS fiado_combos (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             fiado_id INTEGER NOT NULL REFERENCES fiados(id) ON DELETE CASCADE,
             combo_name TEXT NOT NULL REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             quantity REAL NOT NULL CHECK(quantity > 0),
             combo_fiado_price_usd REAL NOT NULL CHECK(combo_fiado_price_usd >= 0)
         );
-        CREATE INDEX IF NOT EXISTS idx_fiado_combo_items_fiado ON fiado_combo_items(fiado_id);
-        CREATE INDEX IF NOT EXISTS idx_fiado_combo_items_combo ON fiado_combo_items(combo_name);
-        CREATE TABLE IF NOT EXISTS fiado_combo_item_products (
-            fiado_combo_item_id INTEGER NOT NULL REFERENCES fiado_combo_items(id) ON DELETE CASCADE,
+        CREATE INDEX IF NOT EXISTS idx_fiado_combos_fiado ON fiado_combos(fiado_id);
+        CREATE INDEX IF NOT EXISTS idx_fiado_combos_combo ON fiado_combos(combo_name);
+        CREATE TABLE IF NOT EXISTS fiado_combo_products (
+            fiado_combo_item_id INTEGER NOT NULL REFERENCES fiado_combos(id) ON DELETE CASCADE,
             product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             quantity REAL NOT NULL CHECK(quantity > 0),
             PRIMARY KEY (fiado_combo_item_id, product_name)
         );
-        CREATE INDEX IF NOT EXISTS idx_fiado_combo_item_products_product ON fiado_combo_item_products(product_name);
+        CREATE INDEX IF NOT EXISTS idx_fiado_combo_products_product ON fiado_combo_products(product_name);
         CREATE TABLE IF NOT EXISTS stock_combo_withdrawals (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             combo_name TEXT NOT NULL REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT,
@@ -1414,10 +1414,44 @@ function migrateFiadoItemsTable(PDO $pdo): void
     }
 }
 
+function migrateFiadoComboTables(PDO $pdo): void
+{
+    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    if ($mysql) {
+        $stmt = $pdo->prepare('SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?, ?, ?)');
+    } else {
+        $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?, ?)");
+    }
+    $stmt->execute(['fiado_combo_items', 'fiado_combos', 'fiado_combo_item_products', 'fiado_combo_products']);
+    $tables = array_fill_keys(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true);
+    $stmt->closeCursor();
+
+    $renames = [
+        'fiado_combo_items' => 'fiado_combos',
+        'fiado_combo_item_products' => 'fiado_combo_products',
+    ];
+    foreach ($renames as $legacyTable => $currentTable) {
+        if (isset($tables[$legacyTable], $tables[$currentTable])) {
+            throw new RuntimeException("Existen las tablas {$legacyTable} y {$currentTable}; no se puede migrar sin arriesgar datos.");
+        }
+    }
+    foreach ($renames as $legacyTable => $currentTable) {
+        if (isset($tables[$legacyTable])) {
+            $pdo->exec("ALTER TABLE {$legacyTable} RENAME TO {$currentTable}");
+        }
+    }
+    if (!$mysql) {
+        foreach (['idx_fiado_combo_items_fiado', 'idx_fiado_combo_items_combo', 'idx_fiado_combo_item_products_product'] as $index) {
+            $pdo->exec("DROP INDEX IF EXISTS {$index}");
+        }
+    }
+}
+
 function initializeSqliteSchema(PDO $pdo): void
 {
     $pdo->exec('PRAGMA foreign_keys = ON');
     migrateFiadoItemsTable($pdo);
+    migrateFiadoComboTables($pdo);
     $pdo->exec('PRAGMA journal_mode = WAL');
     $pdo->exec(<<<'SQL'
         CREATE TABLE IF NOT EXISTS roles (
@@ -1572,6 +1606,7 @@ function initializeSqliteSchema(PDO $pdo): void
 function initializeMysqlSchema(PDO $pdo): void
 {
     migrateFiadoItemsTable($pdo);
+    migrateFiadoComboTables($pdo);
     $tables = [
         <<<'SQL'
             CREATE TABLE IF NOT EXISTS roles (
@@ -1879,7 +1914,7 @@ function databaseBackupTables(PDO $pdo): array
         'roles', 'role_permissions', 'users', 'settings', 'categories', 'suppliers', 'clients', 'products',
         'product_opening_stocks', 'purchases', 'purchase_items', 'purchase_payments', 'fiados', 'fiado_products',
         'fiado_payments', 'productions', 'production_inputs', 'production_recipes', 'production_recipe_inputs',
-        'stock_withdrawals', 'combos', 'combo_products', 'fiado_combo_items', 'fiado_combo_item_products',
+        'stock_withdrawals', 'combos', 'combo_products', 'fiado_combos', 'fiado_combo_products',
         'stock_combo_withdrawals', 'stock_combo_withdrawal_products', 'purchase_combo_items', 'sales',
         'sale_payments', 'sale_items', 'sale_combo_item_products', 'brands',
     ];
@@ -2357,7 +2392,7 @@ function fiadoReceivablesReport(PDO $pdo, array $filters): array
                COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd)
                          FROM fiado_products i WHERE i.fiado_id = f.id), 0) +
                COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd)
-                         FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
+                         FROM fiado_combos i WHERE i.fiado_id = f.id), 0) AS total_usd,
                COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
                          FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
         FROM fiados f
@@ -2584,7 +2619,7 @@ function dashboardData(PDO $pdo): array
                CASE WHEN pt.product_name IS NULL
                           AND prt.product_name IS NULL AND ft.product_name IS NULL AND wth.product_name IS NULL AND pin.product_name IS NULL AND pri.product_name IS NULL
                           AND NOT EXISTS (SELECT 1 FROM combo_products WHERE product_name = p.name)
-                          AND NOT EXISTS (SELECT 1 FROM fiado_combo_item_products WHERE product_name = p.name)
+                          AND NOT EXISTS (SELECT 1 FROM fiado_combo_products WHERE product_name = p.name)
                           AND NOT EXISTS (SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = p.name)
                           AND NOT EXISTS (SELECT 1 FROM sale_items WHERE item_type = 'product' AND product_name = p.name)
                           AND NOT EXISTS (SELECT 1 FROM sale_combo_item_products WHERE product_name = p.name)
@@ -2635,8 +2670,8 @@ function dashboardData(PDO $pdo): array
         ) pin ON pin.product_name = p.name
         LEFT JOIN (
             SELECT snapshot.product_name, SUM(item.quantity * snapshot.quantity) AS quantity
-            FROM fiado_combo_item_products snapshot
-            JOIN fiado_combo_items item ON item.id = snapshot.fiado_combo_item_id
+            FROM fiado_combo_products snapshot
+            JOIN fiado_combos item ON item.id = snapshot.fiado_combo_item_id
             GROUP BY snapshot.product_name
         ) fct ON fct.product_name = p.name
         LEFT JOIN (
@@ -2966,7 +3001,7 @@ function dashboardData(PDO $pdo): array
         $fiados[$fiadoIndex[$fiadoId]]['total_usd'] += $item['subtotal_usd'];
         $fiados[$fiadoIndex[$fiadoId]]['items'][] = $item;
     }
-    foreach ($pdo->query('SELECT id, fiado_id, combo_name AS product_id, combo_name AS description, quantity, combo_fiado_price_usd AS unit_price_usd FROM fiado_combo_items ORDER BY id')->fetchAll() as $item) {
+    foreach ($pdo->query('SELECT id, fiado_id, combo_name AS product_id, combo_name AS description, quantity, combo_fiado_price_usd AS unit_price_usd FROM fiado_combos ORDER BY id')->fetchAll() as $item) {
         $fiadoId = (int)$item['fiado_id'];
         if (!isset($fiadoIndex[$fiadoId])) {
             continue;
@@ -3134,8 +3169,8 @@ function productStockMovements(PDO $pdo, string $productName): array
             SELECT fiado.date, '', 'fiado_combo', fiado.id, item.combo_name, NULL,
                    COALESCE(NULLIF(client.nickname, ''), 'Cliente no disponible'),
                    snapshot.quantity * item.quantity, item.id
-            FROM fiado_combo_item_products snapshot
-            JOIN fiado_combo_items item ON item.id = snapshot.fiado_combo_item_id
+            FROM fiado_combo_products snapshot
+            JOIN fiado_combos item ON item.id = snapshot.fiado_combo_item_id
             JOIN fiados fiado ON fiado.id = item.fiado_id
             LEFT JOIN clients client ON client.nickname = fiado.client_nickname
             WHERE snapshot.product_name = ?
@@ -3234,7 +3269,7 @@ function availableProductStock(PDO $pdo, string $productName): float
                COALESCE((SELECT SUM(quantity) FROM fiado_products WHERE product_name = ?), 0) -
                COALESCE((SELECT SUM(quantity) FROM stock_withdrawals WHERE product_name = ?), 0) -
                COALESCE((SELECT SUM(quantity) FROM production_inputs WHERE product_name = ?), 0) -
-               COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM fiado_combo_item_products snapshot JOIN fiado_combo_items item ON item.id = snapshot.fiado_combo_item_id WHERE snapshot.product_name = ?), 0) -
+               COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM fiado_combo_products snapshot JOIN fiado_combos item ON item.id = snapshot.fiado_combo_item_id WHERE snapshot.product_name = ?), 0) -
                COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM stock_combo_withdrawal_products snapshot JOIN stock_combo_withdrawals item ON item.id = snapshot.withdrawal_id WHERE snapshot.product_name = ?), 0) -
                COALESCE((SELECT SUM(quantity) FROM sale_items WHERE item_type = 'product' AND product_name = ?), 0) -
                COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM sale_combo_item_products snapshot JOIN sale_items item ON item.id = snapshot.sale_item_id WHERE snapshot.product_name = ?), 0)
@@ -3281,7 +3316,7 @@ function updateOpenFiadoProductPrices(PDO $pdo, string $productName, float $pric
     $fiados = $pdo->query(<<<'SQL'
         SELECT f.id,
                COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd) FROM fiado_products i WHERE i.fiado_id = f.id), 0) +
-               COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd) FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
+               COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd) FROM fiado_combos i WHERE i.fiado_id = f.id), 0) AS total_usd,
                COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
                          FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
         FROM fiados f
@@ -3302,12 +3337,12 @@ function updateOpenFiadoComboPrices(PDO $pdo, string $comboName, float $price): 
     $fiados = $pdo->query(<<<'SQL'
         SELECT f.id,
                COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd) FROM fiado_products i WHERE i.fiado_id = f.id), 0) +
-               COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd) FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
+               COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd) FROM fiado_combos i WHERE i.fiado_id = f.id), 0) AS total_usd,
                COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
                          FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
         FROM fiados f
         SQL)->fetchAll();
-    $update = $pdo->prepare('UPDATE fiado_combo_items SET combo_fiado_price_usd = ? WHERE fiado_id = ? AND combo_name = ?');
+    $update = $pdo->prepare('UPDATE fiado_combos SET combo_fiado_price_usd = ? WHERE fiado_id = ? AND combo_name = ?');
 
     foreach ($fiados as $fiado) {
         if (round((float)$fiado['total_usd'] - (float)$fiado['paid_usd'], 2) > 0.005) {
@@ -4278,7 +4313,7 @@ function saveFiado(PDO $pdo, array $data): int
     $id = (int)($data['id'] ?? 0);
     $existingComboNames = [];
     if ($id > 0) {
-        $existingCombos = $pdo->prepare('SELECT combo_name FROM fiado_combo_items WHERE fiado_id = ?');
+        $existingCombos = $pdo->prepare('SELECT combo_name FROM fiado_combos WHERE fiado_id = ?');
         $existingCombos->execute([$id]);
         $existingComboNames = array_map('strval', $existingCombos->fetchAll(PDO::FETCH_COLUMN));
     }
@@ -4337,7 +4372,7 @@ function saveFiado(PDO $pdo, array $data): int
                 }
             }
             $pdo->prepare('DELETE FROM fiado_products WHERE fiado_id = ?')->execute([$id]);
-            $pdo->prepare('DELETE FROM fiado_combo_items WHERE fiado_id = ?')->execute([$id]);
+            $pdo->prepare('DELETE FROM fiado_combos WHERE fiado_id = ?')->execute([$id]);
         } else {
             $stmt = $pdo->prepare('INSERT INTO fiados(client_nickname, date) VALUES (?, ?)');
             $stmt->execute([$clientNickname, $date]);
@@ -4347,8 +4382,8 @@ function saveFiado(PDO $pdo, array $data): int
         $insert = $pdo->prepare('INSERT INTO fiado_products(fiado_id, product_name, quantity, product_fiado_price_usd) VALUES (?, ?, ?, ?)');
         $product = $pdo->prepare('SELECT name, fiado_price_usd FROM products WHERE name = ?');
         $combo = $pdo->prepare('SELECT name, fiado_price_usd FROM combos WHERE name = ?');
-        $insertCombo = $pdo->prepare('INSERT INTO fiado_combo_items(fiado_id, combo_name, quantity, combo_fiado_price_usd) VALUES (?, ?, ?, ?)');
-        $insertComboProduct = $pdo->prepare('INSERT INTO fiado_combo_item_products(fiado_combo_item_id, product_name, quantity) VALUES (?, ?, ?)');
+        $insertCombo = $pdo->prepare('INSERT INTO fiado_combos(fiado_id, combo_name, quantity, combo_fiado_price_usd) VALUES (?, ?, ?, ?)');
+        $insertComboProduct = $pdo->prepare('INSERT INTO fiado_combo_products(fiado_combo_item_id, product_name, quantity) VALUES (?, ?, ?)');
         foreach ($normalizedItems as $item) {
             if ($item['item_type'] === 'combo') {
                 $combo->execute([$item['product_id']]);
@@ -4435,7 +4470,7 @@ function combineFiados(PDO $pdo, array $data): int
         }
 
         $moveItems = $pdo->prepare('UPDATE fiado_products SET fiado_id = ? WHERE fiado_id = ?');
-        $moveComboItems = $pdo->prepare('UPDATE fiado_combo_items SET fiado_id = ? WHERE fiado_id = ?');
+        $moveComboItems = $pdo->prepare('UPDATE fiado_combos SET fiado_id = ? WHERE fiado_id = ?');
         $movePayments = $pdo->prepare('UPDATE fiado_payments SET fiado_id = ? WHERE fiado_id = ?');
         $deleteFiado = $pdo->prepare('DELETE FROM fiados WHERE id = ?');
         foreach ($fiadoIds as $sourceId) {
@@ -4885,7 +4920,7 @@ function saveClientFiadoPayment(PDO $pdo, array $data): int
                    COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd)
                              FROM fiado_products i WHERE i.fiado_id = f.id), 0) +
                    COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd)
-                             FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
+                             FROM fiado_combos i WHERE i.fiado_id = f.id), 0) AS total_usd,
                    COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
                              FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
             FROM fiados f
@@ -5306,7 +5341,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
         if ($comboName === '') {
             throw new ApiException('Selecciona un combo válido.');
         }
-        $usage = $pdo->prepare('SELECT 1 FROM purchase_combo_items WHERE combo_name = ? UNION ALL SELECT 1 FROM fiado_combo_items WHERE combo_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawals WHERE combo_name = ? UNION ALL SELECT 1 FROM sale_items WHERE item_type = \'combo\' AND combo_name = ? LIMIT 1');
+        $usage = $pdo->prepare('SELECT 1 FROM purchase_combo_items WHERE combo_name = ? UNION ALL SELECT 1 FROM fiado_combos WHERE combo_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawals WHERE combo_name = ? UNION ALL SELECT 1 FROM sale_items WHERE item_type = \'combo\' AND combo_name = ? LIMIT 1');
         $usage->execute([$comboName, $comboName, $comboName, $comboName]);
         if ($usage->fetchColumn() !== false) {
             throw new ApiException('No puedes eliminar un combo que ya forma parte del historial de compras, ventas, fiados o retiros.', 409);
@@ -5348,7 +5383,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
     } elseif ($entity === 'client') {
         $table = 'clients';
     } elseif ($entity === 'product') {
-        $usage = $pdo->prepare('SELECT 1 FROM purchase_items WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM production_inputs WHERE product_name = ? UNION ALL SELECT 1 FROM production_recipe_inputs WHERE input_product_name = ? UNION ALL SELECT 1 FROM fiado_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_withdrawals WHERE product_name = ? UNION ALL SELECT 1 FROM combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_combo_item_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_items WHERE item_type = \'product\' AND product_name = ? UNION ALL SELECT 1 FROM sale_combo_item_products WHERE product_name = ? LIMIT 1');
+        $usage = $pdo->prepare('SELECT 1 FROM purchase_items WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM production_inputs WHERE product_name = ? UNION ALL SELECT 1 FROM production_recipe_inputs WHERE input_product_name = ? UNION ALL SELECT 1 FROM fiado_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_withdrawals WHERE product_name = ? UNION ALL SELECT 1 FROM combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_items WHERE item_type = \'product\' AND product_name = ? UNION ALL SELECT 1 FROM sale_combo_item_products WHERE product_name = ? LIMIT 1');
         $usage->execute([$id, $id, $id, $id, $id, $id, $id, $id, $id, $id, $id]);
         if ($usage->fetchColumn() !== false) {
             throw new ApiException('No puedes eliminar un producto relacionado con compras, ventas, producciones, recetas, combos, fiados o retiros.', 409);

@@ -60,8 +60,8 @@ register_shutdown_function(static function (): void {
         ]);
 
         $paymentRows = $pdo->query('SELECT id, fiado_id, amount, currency, exchange_rate, paid_at FROM fiado_payments ORDER BY id')->fetchAll();
-        $comboItems = $pdo->query('SELECT id, fiado_id, combo_name, quantity, combo_fiado_price_usd FROM fiado_combo_items')->fetchAll();
-        $comboSnapshot = $pdo->query('SELECT fiado_combo_item_id, product_name, quantity FROM fiado_combo_item_products')->fetchAll();
+        $comboItems = $pdo->query('SELECT id, fiado_id, combo_name, quantity, combo_fiado_price_usd FROM fiado_combos')->fetchAll();
+        $comboSnapshot = $pdo->query('SELECT fiado_combo_item_id, product_name, quantity FROM fiado_combo_products')->fetchAll();
 
         if (combineFiados($pdo, ['id' => $firstId]) !== $firstId) {
             throw new RuntimeException('La combinación debe conservar el identificador del fiado elegido.');
@@ -76,7 +76,7 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('Los artículos deben moverse a la cuenta combinada sin alterar los otros fiados.');
         }
         if ((int)$pdo->query('SELECT COUNT(*) FROM fiado_products WHERE fiado_id = ' . $firstId)->fetchColumn() !== 2
-            || (int)$pdo->query('SELECT COUNT(*) FROM fiado_combo_items WHERE fiado_id = ' . $firstId)->fetchColumn() !== 1) {
+            || (int)$pdo->query('SELECT COUNT(*) FROM fiado_combos WHERE fiado_id = ' . $firstId)->fetchColumn() !== 1) {
             throw new RuntimeException('La combinación debe conservar todas las líneas de productos y combos.');
         }
         $mergedPayments = $pdo->query('SELECT id, fiado_id, amount, currency, exchange_rate, paid_at FROM fiado_payments ORDER BY id')->fetchAll();
@@ -91,13 +91,13 @@ register_shutdown_function(static function (): void {
                 throw new RuntimeException('Los pagos combinados deben conservar sus importes, tasas, fechas e identificadores.');
             }
         }
-        $mergedComboItems = $pdo->query('SELECT id, fiado_id, combo_name, quantity, combo_fiado_price_usd FROM fiado_combo_items')->fetchAll();
+        $mergedComboItems = $pdo->query('SELECT id, fiado_id, combo_name, quantity, combo_fiado_price_usd FROM fiado_combos')->fetchAll();
         if (count($mergedComboItems) !== count($comboItems) || (int)$mergedComboItems[0]['fiado_id'] !== $firstId
             || (int)$mergedComboItems[0]['id'] !== (int)$comboItems[0]['id']
             || $mergedComboItems[0]['combo_name'] !== $comboItems[0]['combo_name']
             || (float)$mergedComboItems[0]['quantity'] !== (float)$comboItems[0]['quantity']
             || (float)$mergedComboItems[0]['combo_fiado_price_usd'] !== (float)$comboItems[0]['combo_fiado_price_usd']
-            || $pdo->query('SELECT fiado_combo_item_id, product_name, quantity FROM fiado_combo_item_products')->fetchAll() !== $comboSnapshot) {
+            || $pdo->query('SELECT fiado_combo_item_id, product_name, quantity FROM fiado_combo_products')->fetchAll() !== $comboSnapshot) {
             throw new RuntimeException('La combinación debe preservar la línea y la instantánea de componentes del combo.');
         }
         $merged = array_values(array_filter(
