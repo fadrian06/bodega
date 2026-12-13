@@ -42,8 +42,8 @@ register_shutdown_function(static function (): void {
             || abs((float)$legacyProduct['fiado_price_usd'] - 2.5) > 0.0001
             || abs((float)$legacyProduct['sale_price_usd'] - 2.5) > 0.0001
             || $legacyProduct['category_name'] !== 'Abarrotes'
-            || $legacyPdo->query("SELECT is_active FROM categories WHERE name = 'Abarrotes'")->fetchColumn() != 1) {
-            throw new RuntimeException('La actualización debe conservar los precios y convertir la categoría en una referencia activa.');
+            || isset(testTableColumns($legacyPdo, 'categories')['is_active'])) {
+            throw new RuntimeException('La actualización debe conservar los precios y convertir la categoría sin un estado.');
         }
         $legacyProductColumns = testTableColumns($legacyPdo, 'products');
         $legacyMetadata = $legacyPdo->query("SELECT brand, presentation, aliases, code, official_name FROM products WHERE name = 'Producto anterior'")->fetch();

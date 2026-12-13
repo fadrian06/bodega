@@ -373,10 +373,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .form-grid-three > .field { align-self: start; }
 .recipe-product-grid { grid-template-columns: minmax(0, 1fr); }
 .production-meta-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.category-form-grid { align-items: end; }
 .product-decimals-toggle { align-self: start; min-height: 39px; margin: 18px 0 0; }
-.category-active-toggle { min-height: 39px; flex-direction: row; align-items: center; gap: 9px; margin: 0 0 7px; }
-.category-active-toggle input { margin: 0; }
 .production-recipe-select { margin-bottom: 15px; }
 .production-input-section { margin: 4px 0 15px; }
 .production-input-row { width: 100%; max-width: 100%; grid-template-columns: minmax(0, 1.1fr) minmax(200px, 1fr) 25px !important; padding-block: 11px; }

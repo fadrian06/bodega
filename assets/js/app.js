@@ -160,7 +160,7 @@
         withdrawals: { entity: 'withdrawal', title: 'Retiros', singular: 'retiro', icon: 'gift', description: 'Registra productos que salen del inventario por consumo, regalo, extravío o daño.' },
         productions: { entity: 'production', title: 'Producciones', singular: 'producción', icon: 'factory', description: 'Registra lo que produces, los insumos consumidos y sus costos estimados.' },
         recipes: { entity: 'recipe', title: 'Recetas', singular: 'receta', icon: 'receipt', description: 'Guarda y administra recetas para reutilizar insumos en tus producciones.' },
-        categories: { entity: 'category', title: 'Categorías', singular: 'categoría', icon: 'grid', description: 'Organiza los productos con categorías activas o inactivas.' },
+        categories: { entity: 'category', title: 'Categorías', singular: 'categoría', icon: 'grid', description: 'Organiza los productos mediante categorías disponibles al asignarlas.' },
         suppliers: { entity: 'supplier', title: 'Proveedores', singular: 'proveedor', icon: 'store', description: 'Gestiona los proveedores de tu bodega.' },
         clients: { entity: 'client', title: 'Clientes', singular: 'cliente', icon: 'users', description: 'Mantén a la mano los clientes de ventas y fiados.' },
         users: { entity: 'user', title: 'Usuarios', singular: 'usuario', icon: 'shield', description: 'Administra los accesos del equipo de trabajo.' },
@@ -1088,9 +1088,7 @@
             return `Cantidad disponible calculada: ${countText(available, 'combo', 'combos')} en total`;
         }
         if (view === 'categories') {
-            const active = state.data.categories.filter((category) => Number(category.is_active) === 1).length;
-            const inactive = state.data.categories.length - active;
-            return `${countText(active, 'activa', 'activas')} · ${countText(inactive, 'inactiva', 'inactivas')}`;
+            return `${countText(state.data.categories.length, 'categoría', 'categorías')} disponibles para productos`;
         }
         if (view === 'withdrawals') {
             const withdrawals = state.data.withdrawals || [];
@@ -1199,11 +1197,10 @@
     }
 
     function categoryTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>CATEGORÍA</th><th>PRODUCTOS</th><th>ESTADO</th><th></th></tr></thead><tbody>${items.map((item) => {
-            const active = Number(item.is_active) === 1;
+        return `<div class="table-scroll"><table><thead><tr><th>CATEGORÍA</th><th>PRODUCTOS</th><th></th></tr></thead><tbody>${items.map((item) => {
             const productCount = state.data.products.filter((product) => String(product.category_id || '').toLocaleLowerCase('es') === String(item.name).toLocaleLowerCase('es')).length;
             const deleteButton = `<button class="row-action row-action-delete" data-action="delete" data-entity="category" data-id="${escapeHtml(item.id)}" aria-label="Eliminar categoría ${escapeHtml(item.name)}" title="Eliminar categoría">${icon('trash', 16)}</button>`;
-            return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>Categoría de productos</small></span></td><td><span class="count-chip">${number(productCount, 0)} ${productCount === 1 ? 'producto' : 'productos'}</span></td><td><button class="status-pill ${active ? 'status-active' : 'status-pending'}" data-action="toggle-category" data-id="${escapeHtml(item.id)}" aria-label="${active ? 'Desactivar' : 'Activar'} categoría ${escapeHtml(item.name)}"><i></i>${active ? 'Activa' : 'Inactiva'}</button></td><td><div class="row-actions"><button class="row-action" data-action="edit" data-entity="category" data-id="${escapeHtml(item.id)}" aria-label="Editar categoría ${escapeHtml(item.name)}" title="Editar categoría">${icon('edit', 16)}</button>${deleteButton}</div></td></tr>`;
+            return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>Categoría de productos</small></span></td><td><span class="count-chip">${number(productCount, 0)} ${productCount === 1 ? 'producto' : 'productos'}</span></td><td><div class="row-actions"><button class="row-action" data-action="edit" data-entity="category" data-id="${escapeHtml(item.id)}" aria-label="Editar categoría ${escapeHtml(item.name)}" title="Editar categoría">${icon('edit', 16)}</button>${deleteButton}</div></td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -1408,9 +1405,7 @@
 
     function productForm(item) {
         const initialStock = field('initial_stock', 'Cantidad disponible inicial', item?.initial_stock ?? '', 'number', { required: false });
-        const currentCategory = String(item?.category_id || '').toLocaleLowerCase('es');
         const categorySuggestions = (state.data.categories || [])
-            .filter((category) => Number(category.is_active) === 1 || String(category.name).toLocaleLowerCase('es') === currentCategory)
             .map((category) => `<option value="${escapeHtml(category.name)}"></option>`).join('');
         const aliases = (item?.aliases || []).join(', ');
         const inventoryHint = item
@@ -1448,8 +1443,7 @@
     }
 
     function categoryForm(item) {
-        const active = Number(item?.is_active ?? 1) === 1 ? '1' : '0';
-        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid category-form-grid">${field('name', 'Nombre de la categoría', item?.name || '', 'text', { placeholder: 'Ej. Abarrotes', maxLength: 100 })}<input type="hidden" name="is_active" value="0"><label class="checkbox-field category-active-toggle"><input type="checkbox" name="is_active" value="1" ${active === '1' ? 'checked' : ''}><span>Categoría activa</span></label></div><div class="info-callout">${icon('grid', 17)}<span>Las categorías inactivas no aparecen entre las sugerencias de Productos; los productos que ya la usan conservan su categoría.</span></div>`;
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${field('name', 'Nombre de la categoría', item?.name || '', 'text', { placeholder: 'Ej. Abarrotes', maxLength: 100 })}</div><div class="info-callout">${icon('grid', 17)}<span>Las categorías están disponibles al asignarlas a productos.</span></div>`;
     }
 
     function userForm(item) {
@@ -2376,22 +2370,6 @@
         if (action === 'create') return editEntity(entity);
         if (action === 'edit') {
             return editEntity(entity, id);
-        }
-        if (action === 'toggle-category') {
-            const category = state.data.categories.find((item) => String(item.name).toLocaleLowerCase('es') === String(id).toLocaleLowerCase('es'));
-            if (!category) return;
-            try {
-                await request(`${API}?action=save&entity=category`, {
-                    method: 'POST',
-                    body: JSON.stringify({ original_name: category.name, name: category.name, is_active: Number(category.is_active) === 1 ? '0' : '1' }),
-                });
-                await loadData();
-                render();
-                toast('El estado de la categoría se actualizó.');
-            } catch (error) {
-                toast(error.message, 'error');
-            }
-            return;
         }
         if (action === 'toggle-user') {
             const user = state.data.users.find((item) => String(item.email).toLowerCase() === String(id).toLowerCase());

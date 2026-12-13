@@ -13,8 +13,8 @@ register_shutdown_function(static function (): void {
 
     try {
         $pdo = db();
-        saveEntity($pdo, 'category', ['name' => 'Abarrotes', 'is_active' => '1']);
-        saveEntity($pdo, 'category', ['name' => 'Limpieza', 'is_active' => '1']);
+        saveEntity($pdo, 'category', ['name' => 'Abarrotes']);
+        saveEntity($pdo, 'category', ['name' => 'Limpieza']);
         $productName = saveEntity($pdo, 'product', [
             'name' => 'Producto editable de prueba',
             'brand' => 'Marca de prueba',

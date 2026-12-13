@@ -24,7 +24,7 @@ register_shutdown_function(static function (): void {
         if ($initialProducts !== []) {
             throw new RuntimeException('Una base nueva no debe iniciar con productos preinstalados.');
         }
-        $initialCategories = $pdo->query('SELECT name, is_active FROM categories ORDER BY name')->fetchAll();
+        $initialCategories = $pdo->query('SELECT name FROM categories ORDER BY name')->fetchAll();
         if ($initialCategories !== []) {
             throw new RuntimeException('Una base nueva no debe iniciar con categorías preinstaladas.');
         }

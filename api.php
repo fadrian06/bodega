@@ -31,6 +31,22 @@ function respond(array $data, int $status = 200): never
     exit;
 }
 
+function removeCategoryActiveColumn(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $columns = array_column($pdo->query('SHOW COLUMNS FROM categories')->fetchAll(), 'Field');
+        if (in_array('is_active', $columns, true)) {
+            $pdo->exec('ALTER TABLE categories DROP COLUMN is_active');
+        }
+        return;
+    }
+
+    $columns = array_column($pdo->query('PRAGMA table_info(categories)')->fetchAll(), 'name');
+    if (in_array('is_active', $columns, true)) {
+        $pdo->exec('ALTER TABLE categories DROP COLUMN is_active');
+    }
+}
+
 function ensureProductCategoryColumn(PDO $pdo): void
 {
     $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
@@ -38,10 +54,10 @@ function ensureProductCategoryColumn(PDO $pdo): void
         $pdo->exec(<<<'SQL'
             CREATE TABLE IF NOT EXISTS categories (
                 name VARCHAR(100) NOT NULL,
-                is_active TINYINT(1) NOT NULL DEFAULT 1,
                 PRIMARY KEY (name)
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL);
+        removeCategoryActiveColumn($pdo);
         $columns = array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
         $hasCategory = in_array('category', $columns, true);
         if (!in_array('category_name', $columns, true)) {
@@ -49,8 +65,8 @@ function ensureProductCategoryColumn(PDO $pdo): void
         }
         if ($hasCategory) {
             $pdo->exec(<<<'SQL'
-                INSERT IGNORE INTO categories(name, is_active)
-                SELECT DISTINCT TRIM(category), 1
+                INSERT IGNORE INTO categories(name)
+                SELECT DISTINCT TRIM(category)
                 FROM products
                 WHERE TRIM(category) <> ''
                 SQL);
@@ -58,12 +74,11 @@ function ensureProductCategoryColumn(PDO $pdo): void
             $pdo->exec('ALTER TABLE products DROP COLUMN category');
         }
         $pdo->exec(<<<'SQL'
-            INSERT IGNORE INTO categories(name, is_active)
-            SELECT DISTINCT TRIM(category_name), 1
+            INSERT IGNORE INTO categories(name)
+            SELECT DISTINCT TRIM(category_name)
             FROM products
             WHERE category_name IS NOT NULL AND TRIM(category_name) <> ''
             SQL);
-        $pdo->exec("DELETE FROM categories WHERE LOWER(name) IN ('leche', 'quesos') AND is_active = 0 AND NOT EXISTS (SELECT 1 FROM products WHERE products.category_name = categories.name)");
         $index = $pdo->query("SHOW INDEX FROM products WHERE Key_name = 'idx_products_category_name'")->fetch();
         if (!$index) {
             $pdo->exec('ALTER TABLE products ADD KEY idx_products_category_name (category_name)');
@@ -86,10 +101,10 @@ function ensureProductCategoryColumn(PDO $pdo): void
 
     $pdo->exec(<<<'SQL'
         CREATE TABLE IF NOT EXISTS categories (
-            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-            is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1))
+            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
         );
         SQL);
+    removeCategoryActiveColumn($pdo);
     $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
     $hasCategory = in_array('category', $columns, true);
     if (!in_array('category_name', $columns, true)) {
@@ -97,8 +112,8 @@ function ensureProductCategoryColumn(PDO $pdo): void
     }
     if ($hasCategory) {
         $pdo->exec(<<<'SQL'
-            INSERT OR IGNORE INTO categories(name, is_active)
-            SELECT DISTINCT TRIM(category), 1
+            INSERT OR IGNORE INTO categories(name)
+            SELECT DISTINCT TRIM(category)
             FROM products
             WHERE TRIM(category) <> '';
             SQL);
@@ -106,12 +121,11 @@ function ensureProductCategoryColumn(PDO $pdo): void
         $pdo->exec('ALTER TABLE products DROP COLUMN category');
     }
     $pdo->exec(<<<'SQL'
-        INSERT OR IGNORE INTO categories(name, is_active)
-        SELECT DISTINCT TRIM(category_name), 1
+        INSERT OR IGNORE INTO categories(name)
+        SELECT DISTINCT TRIM(category_name)
         FROM products
         WHERE category_name IS NOT NULL AND TRIM(category_name) <> '';
         SQL);
-    $pdo->exec("DELETE FROM categories WHERE LOWER(name) IN ('leche', 'quesos') AND is_active = 0 AND NOT EXISTS (SELECT 1 FROM products WHERE products.category_name = categories.name)");
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name)');
 }
 
@@ -1350,8 +1364,7 @@ function initializeSqliteSchema(PDO $pdo): void
             setting_value TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS categories (
-            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-            is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1))
+            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
         );
         CREATE TABLE IF NOT EXISTS suppliers (
             rif TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
@@ -1531,7 +1544,6 @@ function initializeMysqlSchema(PDO $pdo): void
         <<<'SQL'
             CREATE TABLE IF NOT EXISTS categories (
                 name VARCHAR(100) NOT NULL,
-                is_active TINYINT(1) NOT NULL DEFAULT 1,
                 PRIMARY KEY (name)
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
@@ -2472,7 +2484,7 @@ function dashboardData(PDO $pdo): array
 {
     $suppliers = $pdo->query('SELECT rif AS id, name, rif FROM suppliers ORDER BY name')->fetchAll();
     $clients = $pdo->query('SELECT nickname AS id, nickname FROM clients ORDER BY nickname')->fetchAll();
-    $categories = $pdo->query('SELECT name AS id, name, is_active FROM categories ORDER BY name')->fetchAll();
+    $categories = $pdo->query('SELECT name AS id, name FROM categories ORDER BY name')->fetchAll();
     $brands = $pdo->query(<<<'SQL'
         SELECT b.name AS id, b.name, COUNT(p.name) AS product_count
         FROM brands b
@@ -3511,11 +3523,6 @@ function saveCategory(PDO $pdo, array $data): string
 {
     $originalName = text($data, 'original_name', 100, false);
     $name = text($data, 'name', 100);
-    $activeValue = (string)($data['is_active'] ?? '1');
-    if (!in_array($activeValue, ['0', '1'], true)) {
-        throw new ApiException('Selecciona un estado válido para la categoría.');
-    }
-    $isActive = (int)$activeValue;
     if ($originalName !== '') {
         $exists = $pdo->prepare('SELECT name FROM categories WHERE name = ?');
         $exists->execute([$originalName]);
@@ -3523,10 +3530,10 @@ function saveCategory(PDO $pdo, array $data): string
         if ($current === false) {
             throw new ApiException('La categoría ya no existe.', 404);
         }
-        $stmt = $pdo->prepare('UPDATE categories SET name = ?, is_active = ? WHERE name = ?');
-        $stmt->execute([$name, $isActive, $originalName]);
+        $stmt = $pdo->prepare('UPDATE categories SET name = ? WHERE name = ?');
+        $stmt->execute([$name, $originalName]);
     } else {
-        $pdo->prepare('INSERT INTO categories(name, is_active) VALUES (?, ?)')->execute([$name, $isActive]);
+        $pdo->prepare('INSERT INTO categories(name) VALUES (?)')->execute([$name]);
     }
     return $name;
 }
@@ -3665,7 +3672,7 @@ function saveProduct(PDO $pdo, array $data): string
         $category->execute([$categoryName]);
         $existingCategory = $category->fetchColumn();
         if ($existingCategory === false) {
-            $pdo->prepare('INSERT INTO categories(name, is_active) VALUES (?, 1)')->execute([$categoryName]);
+            $pdo->prepare('INSERT INTO categories(name) VALUES (?)')->execute([$categoryName]);
         } else {
             $categoryName = (string)$existingCategory;
         }

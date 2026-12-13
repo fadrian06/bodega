@@ -17,6 +17,10 @@ register_shutdown_function(static function (): void {
         if ($categories !== []) {
             throw new RuntimeException('Una base nueva no debe iniciar con categorías preinstaladas.');
         }
+        $categoryColumns = array_column($pdo->query('PRAGMA table_info(categories)')->fetchAll(), 'name');
+        if (in_array('is_active', $categoryColumns, true)) {
+            throw new RuntimeException('Las categorías no deben tener un campo de estado.');
+        }
 
         saveEntity($pdo, 'product', [
             'name' => 'Leche categorizada',
@@ -24,12 +28,15 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '1',
             'fiado_price_usd' => '1',
         ]);
+        $pdo->exec('ALTER TABLE categories ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1))');
         $pdo->exec("UPDATE categories SET is_active = 0 WHERE name = 'Leche'");
         $pdo->exec("INSERT INTO categories(name, is_active) VALUES ('Quesos', 0)");
         ensureProductCategoryColumn($pdo);
-        if ((int)$pdo->query("SELECT COUNT(*) FROM categories WHERE name = 'Leche'")->fetchColumn() !== 1
-            || (int)$pdo->query("SELECT COUNT(*) FROM categories WHERE name = 'Quesos'")->fetchColumn() !== 0) {
-            throw new RuntimeException('La migración debe quitar las categorías antiguas sin uso y conservar las asignadas a productos.');
+        $categoryColumns = array_column($pdo->query('PRAGMA table_info(categories)')->fetchAll(), 'name');
+        if (in_array('is_active', $categoryColumns, true)
+            || (int)$pdo->query("SELECT COUNT(*) FROM categories WHERE name IN ('Leche', 'Quesos')")->fetchColumn() !== 2
+            || $pdo->query("SELECT category_name FROM products WHERE name = 'Leche categorizada'")->fetchColumn() !== 'Leche') {
+            throw new RuntimeException('La migración debe quitar el estado y conservar todas las categorías y sus productos.');
         }
 
         saveEntity($pdo, 'product', [
@@ -38,13 +45,12 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '1,20',
             'fiado_price_usd' => '1,10',
         ]);
-        if ($pdo->query("SELECT is_active FROM categories WHERE name = 'Abarrotes'")->fetchColumn() != 1) {
-            throw new RuntimeException('Guardar un producto con una categoría nueva debe crearla activa.');
+        if ((int)$pdo->query("SELECT COUNT(*) FROM categories WHERE name = 'Abarrotes'")->fetchColumn() !== 1) {
+            throw new RuntimeException('Guardar un producto con una categoría nueva debe registrarla.');
         }
         saveEntity($pdo, 'category', [
             'original_name' => 'Abarrotes',
             'name' => 'Alimentos',
-            'is_active' => '1',
         ]);
         if ($pdo->query("SELECT category_name FROM products WHERE name = 'Arroz categoría'")->fetchColumn() !== 'Alimentos') {
             throw new RuntimeException('Renombrar una categoría debe conservar la relación del producto.');
