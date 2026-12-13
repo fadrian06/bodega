@@ -1377,7 +1377,7 @@
             case 'combo':
                 const comboAvailability = `<input type="hidden" name="available_to_customers" value="0"><label class="checkbox-field combo-availability-toggle"><input type="checkbox" name="available_to_customers" value="1" ${Number(item?.available_to_customers ?? 1) === 1 ? 'checked' : ''}><span>Disponible para clientes</span></label>`;
                 const comboContent = comboForm(item);
-                return comboContent.replace('<div class="form-grid combo-prices"', `${comboAvailability}<div class="form-grid combo-prices"`).replace('Los productos nuevos se agregan al catálogo', 'Desactiva la casilla para que el combo solo se pueda usar en Compras. Los productos nuevos se agregan al catálogo').replace('sin existencias', 'sin cantidad disponible');
+                return comboContent.replace('<div class="form-grid combo-prices', `${comboAvailability}<div class="form-grid combo-prices`).replace('Los productos nuevos se agregan al catálogo', 'Desactiva la casilla para que el combo solo se pueda usar en Compras. Los productos nuevos se agregan al catálogo').replace('sin existencias', 'sin cantidad disponible');
             case 'category':
                 return categoryForm(item);
             case 'withdrawal':
