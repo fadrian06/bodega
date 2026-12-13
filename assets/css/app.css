@@ -430,7 +430,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .compound-field select { width: 32px; height: 25px !important; flex: 0 0 auto; padding: 0 4px 0 3px !important; border: 0 !important; border-left: 1px solid #edf0ec !important; border-radius: 0; font-size: 9px !important; box-shadow: none !important; }
 .remove-row { display: grid; width: 26px; height: 31px; place-items: center; border: 0; border-radius: 6px; color: #a7afa9; background: transparent; cursor: pointer; }
 .remove-row:hover { color: #c1665c; background: #fff0ef; }
-.purchase-item-row .remove-row, .purchase-item-row .remove-row-placeholder { align-self: center; }
+.purchase-item-row .remove-row, .purchase-item-row .remove-row-placeholder { align-self: end; margin-bottom: 1px; }
 .payment-input-purchase .remove-row, .payment-input-purchase .remove-row-placeholder { align-self: center; justify-self: center; }
 .payment-input-fiado .remove-row, .payment-input-fiado .remove-row-placeholder { align-self: center; justify-self: center; }
 .remove-row-placeholder { width: 26px; height: 31px; }

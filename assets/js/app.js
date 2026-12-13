@@ -430,7 +430,7 @@
         }
         form.querySelectorAll('.purchase-item-row').forEach((row, index) => {
             const removePlaceholder = row.querySelector(':scope > .remove-row-placeholder');
-            if (removePlaceholder) {
+            if (index > 0 && removePlaceholder) {
                 const removeButton = document.createElement('button');
                 removeButton.type = 'button';
                 removeButton.className = 'remove-row';
@@ -493,9 +493,11 @@
     function updatePurchaseComboPriceFields(row, combo = purchaseCombo(row?.querySelector('[name="description"]')?.value || '')) {
         const priceFields = row?.querySelector('.purchase-price-fields');
         if (!priceFields) return;
-        priceFields.hidden = Boolean(combo && Number(combo.available_to_customers) !== 1);
+        const readOnly = Boolean(combo && Number(combo.available_to_customers) !== 1);
+        priceFields.hidden = false;
         priceFields.querySelectorAll('input').forEach((input) => {
-            input.disabled = priceFields.hidden;
+            input.disabled = false;
+            input.readOnly = readOnly;
         });
     }
 
@@ -1541,10 +1543,9 @@
         const removeButton = removable ? `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button>` : '<span class="remove-row-placeholder" aria-hidden="true"></span>';
         const combo = purchaseCombo(row.description || '');
         const isCombo = Boolean(combo);
-        const priceFieldsHidden = combo && Number(combo.available_to_customers) !== 1 ? ' hidden' : '';
         const unit = isCombo ? 'combo' : productUnit(productByDescription(row.product_id || row.description));
         const newProductFields = `<div class="new-product-fields" hidden><label class="field"><span>Código del producto</span><input name="product_code" type="text" placeholder="Ej. SKU-001" maxlength="80"></label>${field('official_name', 'Nombre oficial', '', 'text', { placeholder: 'Nombre del producto', maxLength: 180, required: false })}${field('brand', 'Marca', '', 'text', { placeholder: 'Marca del producto', maxLength: 100, required: false })}${field('presentation', 'Presentación', '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}</div>`;
-        return `<div class="repeat-row purchase-item-row">${field('description', 'Descripción', row.description || '', 'text', { placeholder: 'Nombre del producto', list: 'purchase-product-suggestions' })}<label class="field"><span data-quantity-label>${quantityLabel(row.description)}</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.001" step="any" required></label><label class="field"><span>Subtotal</span><div class="compound-field"><input name="subtotal" value="${escapeHtml(row.subtotal ?? '')}" type="number" min="0" step="any" required><select name="currency" aria-label="Moneda del subtotal"><option value="USD" ${(row.currency || 'USD') === 'USD' ? 'selected' : ''}>$</option><option value="BS" ${row.currency === 'BS' ? 'selected' : ''}>Bs</option></select></div><small class="unit-cost-preview">Costo por <span data-cost-unit-label>${escapeHtml(unit)}</span> <strong>$0.00</strong></small></label><div class="purchase-price-fields"${priceFieldsHidden}>${field('sale_price_usd', 'Precio de venta ($)', row.sale_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('fiado_price_usd', 'Precio de fiado ($)', row.fiado_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}</div>${removeButton}${newProductFields}</div>`;
+        return `<div class="repeat-row purchase-item-row">${field('description', 'Descripción', row.description || '', 'text', { placeholder: 'Nombre del producto', list: 'purchase-product-suggestions' })}<label class="field"><span data-quantity-label>${quantityLabel(row.description)}</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.001" step="any" required></label><label class="field"><span>Subtotal</span><div class="compound-field"><input name="subtotal" value="${escapeHtml(row.subtotal ?? '')}" type="number" min="0" step="any" required><select name="currency" aria-label="Moneda del subtotal"><option value="USD" ${(row.currency || 'USD') === 'USD' ? 'selected' : ''}>$</option><option value="BS" ${row.currency === 'BS' ? 'selected' : ''}>Bs</option></select></div><small class="unit-cost-preview">Costo por <span data-cost-unit-label>${escapeHtml(unit)}</span> <strong>$0.00</strong></small></label><div class="purchase-price-fields">${field('sale_price_usd', 'Precio de venta ($)', row.sale_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('fiado_price_usd', 'Precio de fiado ($)', row.fiado_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}</div>${removeButton}${newProductFields}</div>`;
     }
 
     function fiadoForm(item) {
@@ -2044,15 +2045,14 @@
         }
         if (form.querySelector('[data-repeat="purchase-items"]')) {
             result.items = [...form.querySelectorAll('.purchase-item-row')].map((row) => {
-                const pricesHidden = row.querySelector('.purchase-price-fields')?.hidden;
                 return {
                     description: row.querySelector('[name="description"]').value,
                     product_code: row.querySelector('[name="product_code"]')?.value || '',
                     official_name: row.querySelector('[name="official_name"]')?.value || '',
                     brand: row.querySelector('[name="brand"]')?.value || '',
                     presentation: row.querySelector('[name="presentation"]')?.value || '',
-                    sale_price_usd: pricesHidden ? '' : decimalNumber(row.querySelector('[name="sale_price_usd"]').value),
-                    fiado_price_usd: pricesHidden ? '' : decimalNumber(row.querySelector('[name="fiado_price_usd"]').value),
+                    sale_price_usd: decimalNumber(row.querySelector('[name="sale_price_usd"]').value),
+                    fiado_price_usd: decimalNumber(row.querySelector('[name="fiado_price_usd"]').value),
                     quantity: row.querySelector('[name="quantity"]').value,
                     subtotal: row.querySelector('[name="subtotal"]').value,
                     currency: row.querySelector('[name="currency"]').value,

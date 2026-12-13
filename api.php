@@ -1728,9 +1728,16 @@ function db(): PDO
 
     $config = localConfig();
     $database = is_array($config['database'] ?? null) ? $config['database'] : [];
-    $dsn = trim((string)(getenv('BODEGA_DB_DSN') ?: ($database['dsn'] ?? '')));
-    $configuredDriver = trim((string)(getenv('BODEGA_DB_DRIVER') ?: ($database['driver'] ?? '')));
-    $driver = strtolower($configuredDriver !== '' ? $configuredDriver : ($dsn !== '' ? (string)strstr($dsn, ':', true) : 'sqlite'));
+    $environmentDsn = trim((string)(getenv('BODEGA_DB_DSN') ?: ''));
+    $environmentDriver = trim((string)(getenv('BODEGA_DB_DRIVER') ?: ''));
+    $configuredPath = trim((string)(getenv('BODEGA_DB_PATH') ?: ''));
+    $configuredDsn = trim((string)($database['dsn'] ?? ''));
+    $dsn = $environmentDsn !== '' ? $environmentDsn : $configuredDsn;
+    $driver = strtolower($environmentDriver !== ''
+        ? $environmentDriver
+        : ($environmentDsn !== ''
+            ? (string)strstr($environmentDsn, ':', true)
+            : ($configuredPath !== '' ? 'sqlite' : ($configuredDsn !== '' ? (string)strstr($configuredDsn, ':', true) : ($database['driver'] ?? 'sqlite')))));
 
     if ($driver === 'mysql') {
         if ($dsn === '') {
@@ -1746,7 +1753,7 @@ function db(): PDO
         $username = (string)(getenv('BODEGA_DB_USER') ?: ($database['username'] ?? ''));
         $password = (string)(getenv('BODEGA_DB_PASSWORD') ?: ($database['password'] ?? ''));
     } elseif ($driver === 'sqlite') {
-        $databasePath = getenv('BODEGA_DB_PATH') ?: ($database['path'] ?? __DIR__ . '/storage/bodega.sqlite');
+        $databasePath = $configuredPath !== '' ? $configuredPath : ($database['path'] ?? __DIR__ . '/storage/bodega.sqlite');
         $dsn = $dsn !== '' ? $dsn : 'sqlite:' . $databasePath;
         $username = null;
         $password = null;
