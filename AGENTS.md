@@ -10,6 +10,7 @@
 ## Security and data integrity
 
 - Validate all input on the server and use prepared SQL statements. Preserve CSRF checks, authentication, and authorization on API actions; hiding a control in the interface is not a security boundary.
+- Keep business rules and their side effects explicit in the backend, not in SQL triggers. Use the database for persistence and integrity constraints.
 - Preserve existing data when changing schemas. Keep foreign keys, unique keys, and query behavior consistent across SQLite and MySQL.
 - Never include `storage/bodega.sqlite`, its journal files, or `storage/config.local.php` in commits or deployment changes. Do not overwrite or delete unrelated user files or pre-existing working-tree changes.
 
