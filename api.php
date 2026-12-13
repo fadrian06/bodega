@@ -246,21 +246,21 @@ function ensureProductionInputs(PDO $pdo): void
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL);
         $pdo->exec(<<<'SQL'
-            CREATE TABLE IF NOT EXISTS production_recipes (
+            CREATE TABLE IF NOT EXISTS recipes (
                 product_name VARCHAR(180) NOT NULL,
                 PRIMARY KEY (product_name),
-                CONSTRAINT fk_production_recipes_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
+                CONSTRAINT fk_recipes_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL);
         $pdo->exec(<<<'SQL'
-            CREATE TABLE IF NOT EXISTS production_recipe_inputs (
-                production_product_name VARCHAR(180) NOT NULL,
+            CREATE TABLE IF NOT EXISTS recipe_inputs (
+                recipe_product_name VARCHAR(180) NOT NULL,
                 input_product_name VARCHAR(180) NOT NULL,
                 quantity DOUBLE NOT NULL,
-                PRIMARY KEY (production_product_name, input_product_name),
-                KEY idx_production_recipe_inputs_product (input_product_name),
-                CONSTRAINT fk_production_recipe_inputs_recipe FOREIGN KEY (production_product_name) REFERENCES production_recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
-                CONSTRAINT fk_production_recipe_inputs_product FOREIGN KEY (input_product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
+                PRIMARY KEY (recipe_product_name, input_product_name),
+                KEY idx_recipe_inputs_product (input_product_name),
+                CONSTRAINT fk_recipe_inputs_recipe FOREIGN KEY (recipe_product_name) REFERENCES recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
+                CONSTRAINT fk_recipe_inputs_product FOREIGN KEY (input_product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL);
         $legacyColumn = $pdo->query("SHOW COLUMNS FROM productions LIKE 'milk_quantity'")->fetch();
@@ -284,16 +284,16 @@ function ensureProductionInputs(PDO $pdo): void
             PRIMARY KEY (production_id, product_name)
         );
         CREATE INDEX IF NOT EXISTS idx_production_inputs_product ON production_inputs(product_name);
-        CREATE TABLE IF NOT EXISTS production_recipes (
+        CREATE TABLE IF NOT EXISTS recipes (
             product_name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
         );
-        CREATE TABLE IF NOT EXISTS production_recipe_inputs (
-            production_product_name TEXT NOT NULL REFERENCES production_recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
+        CREATE TABLE IF NOT EXISTS recipe_inputs (
+            recipe_product_name TEXT NOT NULL REFERENCES recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
             input_product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             quantity REAL NOT NULL CHECK(quantity > 0),
-            PRIMARY KEY (production_product_name, input_product_name)
+            PRIMARY KEY (recipe_product_name, input_product_name)
         );
-        CREATE INDEX IF NOT EXISTS idx_production_recipe_inputs_product ON production_recipe_inputs(input_product_name);
+        CREATE INDEX IF NOT EXISTS idx_recipe_inputs_product ON recipe_inputs(input_product_name);
         SQL);
     $columns = array_column($pdo->query('PRAGMA table_info(productions)')->fetchAll(), 'name');
     if (in_array('milk_quantity', $columns, true)) {
@@ -1518,11 +1518,79 @@ function migrateFiadoComboTables(PDO $pdo): void
     }
 }
 
+function migrateProductionRecipeTables(PDO $pdo): void
+{
+    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    if ($mysql) {
+        $stmt = $pdo->prepare('SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?, ?, ?)');
+    } else {
+        $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?, ?)");
+    }
+    $stmt->execute(['production_recipes', 'recipes', 'production_recipe_inputs', 'recipe_inputs']);
+    $tables = array_fill_keys(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true);
+    $stmt->closeCursor();
+
+    $renames = [
+        'production_recipes' => 'recipes',
+        'production_recipe_inputs' => 'recipe_inputs',
+    ];
+    foreach ($renames as $legacyTable => $currentTable) {
+        if (isset($tables[$legacyTable], $tables[$currentTable])) {
+            throw new RuntimeException("Existen las tablas {$legacyTable} y {$currentTable}; no se puede migrar sin arriesgar datos.");
+        }
+    }
+    foreach ($renames as $legacyTable => $currentTable) {
+        if (isset($tables[$legacyTable])) {
+            $pdo->exec("ALTER TABLE {$legacyTable} RENAME TO {$currentTable}");
+            unset($tables[$legacyTable]);
+            $tables[$currentTable] = true;
+        }
+    }
+
+    if (isset($tables['recipe_inputs'])) {
+        if ($mysql) {
+            $columns = array_fill_keys(array_map('strval', array_column($pdo->query('SHOW COLUMNS FROM recipe_inputs')->fetchAll(), 'Field')), true);
+        } else {
+            $columns = array_fill_keys(array_map('strval', array_column($pdo->query('PRAGMA table_info(recipe_inputs)')->fetchAll(), 'name')), true);
+        }
+        if (isset($columns['production_product_name'], $columns['recipe_product_name'])) {
+            throw new RuntimeException('recipe_inputs contiene production_product_name y recipe_product_name; no se puede migrar sin arriesgar datos.');
+        }
+        if (isset($columns['production_product_name'])) {
+            if ($mysql) {
+                $pdo->exec('ALTER TABLE recipe_inputs CHANGE COLUMN production_product_name recipe_product_name VARCHAR(180) NOT NULL');
+            } else {
+                $pdo->exec('ALTER TABLE recipe_inputs RENAME COLUMN production_product_name TO recipe_product_name');
+            }
+        }
+    }
+
+    if (!$mysql) {
+        $pdo->exec('DROP INDEX IF EXISTS idx_production_recipe_inputs_product');
+        return;
+    }
+    if (!isset($tables['recipe_inputs'])) {
+        return;
+    }
+
+    $indexes = array_fill_keys(array_map('strval', array_column($pdo->query('SHOW INDEX FROM recipe_inputs')->fetchAll(), 'Key_name')), true);
+    $hasLegacyIndex = isset($indexes['idx_production_recipe_inputs_product']);
+    $hasCurrentIndex = isset($indexes['idx_recipe_inputs_product']);
+    if ($hasLegacyIndex && $hasCurrentIndex) {
+        $pdo->exec('ALTER TABLE recipe_inputs DROP INDEX idx_production_recipe_inputs_product');
+    } elseif ($hasLegacyIndex) {
+        $pdo->exec('ALTER TABLE recipe_inputs DROP INDEX idx_production_recipe_inputs_product, ADD KEY idx_recipe_inputs_product (input_product_name)');
+    } elseif (!$hasCurrentIndex) {
+        $pdo->exec('ALTER TABLE recipe_inputs ADD KEY idx_recipe_inputs_product (input_product_name)');
+    }
+}
+
 function initializeSqliteSchema(PDO $pdo): void
 {
     $pdo->exec('PRAGMA foreign_keys = ON');
     migrateFiadoItemsTable($pdo);
     migrateFiadoComboTables($pdo);
+    migrateProductionRecipeTables($pdo);
     $pdo->exec('PRAGMA journal_mode = WAL');
     $pdo->exec(<<<'SQL'
         CREATE TABLE IF NOT EXISTS roles (
@@ -1627,14 +1695,14 @@ function initializeSqliteSchema(PDO $pdo): void
             unit_cost_usd REAL NOT NULL DEFAULT 0,
             PRIMARY KEY (production_id, product_name)
         );
-        CREATE TABLE IF NOT EXISTS production_recipes (
+        CREATE TABLE IF NOT EXISTS recipes (
             product_name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
         );
-        CREATE TABLE IF NOT EXISTS production_recipe_inputs (
-            production_product_name TEXT NOT NULL REFERENCES production_recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
+        CREATE TABLE IF NOT EXISTS recipe_inputs (
+            recipe_product_name TEXT NOT NULL REFERENCES recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
             input_product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             quantity REAL NOT NULL CHECK(quantity > 0),
-            PRIMARY KEY (production_product_name, input_product_name)
+            PRIMARY KEY (recipe_product_name, input_product_name)
         );
         CREATE TABLE IF NOT EXISTS stock_withdrawals (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1676,6 +1744,7 @@ function initializeMysqlSchema(PDO $pdo): void
 {
     migrateFiadoItemsTable($pdo);
     migrateFiadoComboTables($pdo);
+    migrateProductionRecipeTables($pdo);
     $tables = [
         <<<'SQL'
             CREATE TABLE IF NOT EXISTS roles (
@@ -1854,21 +1923,21 @@ function initializeMysqlSchema(PDO $pdo): void
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
-            CREATE TABLE IF NOT EXISTS production_recipes (
+            CREATE TABLE IF NOT EXISTS recipes (
                 product_name VARCHAR(180) NOT NULL,
                 PRIMARY KEY (product_name),
-                CONSTRAINT fk_production_recipes_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
+                CONSTRAINT fk_recipes_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
-            CREATE TABLE IF NOT EXISTS production_recipe_inputs (
-                production_product_name VARCHAR(180) NOT NULL,
+            CREATE TABLE IF NOT EXISTS recipe_inputs (
+                recipe_product_name VARCHAR(180) NOT NULL,
                 input_product_name VARCHAR(180) NOT NULL,
                 quantity DOUBLE NOT NULL,
-                PRIMARY KEY (production_product_name, input_product_name),
-                KEY idx_production_recipe_inputs_product (input_product_name),
-                CONSTRAINT fk_production_recipe_inputs_recipe FOREIGN KEY (production_product_name) REFERENCES production_recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
-                CONSTRAINT fk_production_recipe_inputs_product FOREIGN KEY (input_product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
+                PRIMARY KEY (recipe_product_name, input_product_name),
+                KEY idx_recipe_inputs_product (input_product_name),
+                CONSTRAINT fk_recipe_inputs_recipe FOREIGN KEY (recipe_product_name) REFERENCES recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
+                CONSTRAINT fk_recipe_inputs_product FOREIGN KEY (input_product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
@@ -1980,7 +2049,7 @@ function databaseBackupTables(PDO $pdo): array
     $applicationTables = [
         'roles', 'role_permissions', 'users', 'settings', 'categories', 'suppliers', 'clients', 'products',
         'product_opening_stocks', 'purchases', 'purchase_items', 'purchase_payments', 'fiados', 'fiado_products',
-        'fiado_payments', 'productions', 'production_inputs', 'production_recipes', 'production_recipe_inputs',
+        'fiado_payments', 'productions', 'production_inputs', 'recipes', 'recipe_inputs',
         'stock_withdrawals', 'combos', 'combo_products', 'fiado_combos', 'fiado_combo_products',
         'stock_combo_withdrawals', 'stock_combo_withdrawal_products', 'purchase_combo_items', 'sales',
         'sale_payments', 'sale_items', 'sale_combo_item_products', 'brands',
@@ -2768,7 +2837,7 @@ function dashboardData(PDO $pdo): array
             GROUP BY snapshot.product_name
         ) sct ON sct.product_name = p.name
         LEFT JOIN (
-            SELECT DISTINCT input_product_name AS product_name FROM production_recipe_inputs
+            SELECT DISTINCT input_product_name AS product_name FROM recipe_inputs
         ) pri ON pri.product_name = p.name
         ORDER BY p.name
         SQL)->fetchAll();
@@ -3025,12 +3094,12 @@ function dashboardData(PDO $pdo): array
         SELECT r.product_name AS id, r.product_name AS product_id, p.name AS product_key, p.code, p.name AS product_name,
                p.official_name,
                p.brand, p.presentation
-        FROM production_recipes r JOIN products p ON p.name = r.product_name
+        FROM recipes r JOIN products p ON p.name = r.product_name
         ORDER BY p.official_name, p.brand, p.presentation
         SQL)->fetchAll();
     foreach ($productionRecipes as &$recipe) {
         $recipe['product_display'] = implode(' → ', array_values(array_filter([$recipe['brand'], $recipe['official_name'], $recipe['presentation']], static fn(string $part): bool => $part !== '')));
-        $stmt = $pdo->prepare('SELECT input_product_name AS product_name, quantity FROM production_recipe_inputs WHERE production_product_name = ? ORDER BY input_product_name');
+        $stmt = $pdo->prepare('SELECT input_product_name AS product_name, quantity FROM recipe_inputs WHERE recipe_product_name = ? ORDER BY input_product_name');
         $stmt->execute([$recipe['product_name']]);
         $recipe['inputs'] = $stmt->fetchAll();
         foreach ($recipe['inputs'] as &$input) {
@@ -3461,12 +3530,12 @@ function updateProductPrices(PDO $pdo, string $productName, float $salePrice, fl
 function storeProductionRecipe(PDO $pdo, string $productName, array $inputs): void
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $pdo->prepare('INSERT IGNORE INTO production_recipes(product_name) VALUES (?)')->execute([$productName]);
+        $pdo->prepare('INSERT IGNORE INTO recipes(product_name) VALUES (?)')->execute([$productName]);
     } else {
-        $pdo->prepare('INSERT OR IGNORE INTO production_recipes(product_name) VALUES (?)')->execute([$productName]);
+        $pdo->prepare('INSERT OR IGNORE INTO recipes(product_name) VALUES (?)')->execute([$productName]);
     }
-    $pdo->prepare('DELETE FROM production_recipe_inputs WHERE production_product_name = ?')->execute([$productName]);
-    $insert = $pdo->prepare('INSERT INTO production_recipe_inputs(production_product_name, input_product_name, quantity) VALUES (?, ?, ?)');
+    $pdo->prepare('DELETE FROM recipe_inputs WHERE recipe_product_name = ?')->execute([$productName]);
+    $insert = $pdo->prepare('INSERT INTO recipe_inputs(recipe_product_name, input_product_name, quantity) VALUES (?, ?, ?)');
     foreach ($inputs as $input) {
         $insert->execute([$productName, $input['product_name'], $input['quantity']]);
     }
@@ -4372,7 +4441,7 @@ function savePurchase(PDO $pdo, array $data): string
               AND NOT EXISTS (SELECT 1 FROM purchase_items WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM productions WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM production_inputs WHERE product_name = ?)
-              AND NOT EXISTS (SELECT 1 FROM production_recipe_inputs WHERE input_product_name = ?)
+              AND NOT EXISTS (SELECT 1 FROM recipe_inputs WHERE input_product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM stock_withdrawals WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM fiado_products WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM sale_items WHERE item_type = 'product' AND product_name = ?)
@@ -5449,7 +5518,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
         if ($productName === '') {
             throw new ApiException('Selecciona una receta válida.');
         }
-        $stmt = $pdo->prepare('DELETE FROM production_recipes WHERE product_name = ?');
+        $stmt = $pdo->prepare('DELETE FROM recipes WHERE product_name = ?');
         $stmt->execute([$productName]);
         if ($stmt->rowCount() === 0) {
             throw new ApiException('La receta ya no existe.', 404);
@@ -5504,7 +5573,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
     } elseif ($entity === 'client') {
         $table = 'clients';
     } elseif ($entity === 'product') {
-        $usage = $pdo->prepare('SELECT 1 FROM purchase_items WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM production_inputs WHERE product_name = ? UNION ALL SELECT 1 FROM production_recipe_inputs WHERE input_product_name = ? UNION ALL SELECT 1 FROM fiado_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_withdrawals WHERE product_name = ? UNION ALL SELECT 1 FROM combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_items WHERE item_type = \'product\' AND product_name = ? UNION ALL SELECT 1 FROM sale_combo_item_products WHERE product_name = ? LIMIT 1');
+        $usage = $pdo->prepare('SELECT 1 FROM purchase_items WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM production_inputs WHERE product_name = ? UNION ALL SELECT 1 FROM recipe_inputs WHERE input_product_name = ? UNION ALL SELECT 1 FROM fiado_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_withdrawals WHERE product_name = ? UNION ALL SELECT 1 FROM combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_items WHERE item_type = \'product\' AND product_name = ? UNION ALL SELECT 1 FROM sale_combo_item_products WHERE product_name = ? LIMIT 1');
         $usage->execute([$id, $id, $id, $id, $id, $id, $id, $id, $id, $id, $id]);
         if ($usage->fetchColumn() !== false) {
             throw new ApiException('No puedes eliminar un producto relacionado con compras, ventas, producciones, recetas, combos, fiados o retiros.', 409);

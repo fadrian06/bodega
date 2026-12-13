@@ -194,13 +194,13 @@ register_shutdown_function(static function (): void {
             'product_name' => 'Queso',
             'inputs' => [['product_name' => 'Leche', 'quantity' => '3']],
         ]);
-        $updatedRecipeInputs = $pdo->query("SELECT input_product_name, quantity FROM production_recipe_inputs WHERE production_product_name = 'Queso'")->fetchAll();
+        $updatedRecipeInputs = $pdo->query("SELECT input_product_name, quantity FROM recipe_inputs WHERE recipe_product_name = 'Queso'")->fetchAll();
         if (count($updatedRecipeInputs) !== 1 || $updatedRecipeInputs[0]['input_product_name'] !== 'Leche') {
             throw new RuntimeException('Editar una receta debe reemplazar sus insumos.');
         }
         $assertNear((float)$updatedRecipeInputs[0]['quantity'], 3, 'Cantidad editada en la receta');
         deleteEntity($pdo, 'recipe', 'Queso');
-        if ((int)$pdo->query("SELECT COUNT(*) FROM production_recipes WHERE product_name = 'Queso'")->fetchColumn() !== 0) {
+        if ((int)$pdo->query("SELECT COUNT(*) FROM recipes WHERE product_name = 'Queso'")->fetchColumn() !== 0) {
             throw new RuntimeException('Eliminar una receta no debe dejarla disponible en Producciones.');
         }
 
@@ -270,19 +270,45 @@ register_shutdown_function(static function (): void {
         $legacy->exec('PRAGMA foreign_keys = ON');
         $legacy->exec("CREATE TABLE products (name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL, fiado_price_usd REAL NOT NULL DEFAULT 0, sale_price_usd REAL NOT NULL DEFAULT 0, category TEXT NOT NULL DEFAULT '')");
         $legacy->exec("CREATE TABLE productions (id INTEGER PRIMARY KEY AUTOINCREMENT, product_name TEXT NOT NULL, date TEXT NOT NULL, quantity REAL NOT NULL, cost REAL NOT NULL, currency TEXT NOT NULL, exchange_rate REAL NOT NULL DEFAULT 0, milk_quantity REAL NOT NULL DEFAULT 0)");
-        $legacy->exec("INSERT INTO products(name) VALUES ('Queso')");
+        $legacy->exec("INSERT INTO products(name) VALUES ('Queso'), ('Leche')");
         $legacy->exec("INSERT INTO productions(product_name, date, quantity, cost, currency, exchange_rate, milk_quantity) VALUES ('Queso', '2026-11-27', 2, 4, 'USD', 0, 3)");
+        $legacy->exec("CREATE TABLE production_recipes (product_name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE)");
+        $legacy->exec("CREATE TABLE production_recipe_inputs (production_product_name TEXT NOT NULL REFERENCES production_recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE, input_product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT, quantity REAL NOT NULL CHECK(quantity > 0), PRIMARY KEY (production_product_name, input_product_name))");
+        $legacy->exec('CREATE INDEX idx_production_recipe_inputs_product ON production_recipe_inputs(input_product_name)');
+        $legacy->exec("INSERT INTO production_recipes(product_name) VALUES ('Queso')");
+        $legacy->exec("INSERT INTO production_recipe_inputs(production_product_name, input_product_name, quantity) VALUES ('Queso', 'Leche', 2)");
         initializeSqliteSchema($legacy);
+        migrateProductionRecipeTables($legacy);
         $legacyProduction = $legacy->query('SELECT quantity FROM productions')->fetch();
         $legacyInputs = $legacy->query("SELECT product_name, quantity, unit_cost_usd FROM production_inputs WHERE production_id = 1")->fetch();
         $legacyProductionColumns = testTableColumns($legacy, 'productions');
+        $legacyRecipeColumns = testTableColumns($legacy, 'recipe_inputs');
+        $legacyRecipeInput = $legacy->query("SELECT input_product_name, quantity FROM recipe_inputs WHERE recipe_product_name = 'Queso'")->fetch();
+        $legacyRecipeForeignKeys = $legacy->query('PRAGMA foreign_key_list(recipe_inputs)')->fetchAll();
+        $hasRecipeForeignKey = false;
+        foreach ($legacyRecipeForeignKeys as $foreignKey) {
+            if ($foreignKey['table'] === 'recipes' && $foreignKey['from'] === 'recipe_product_name' && $foreignKey['to'] === 'product_name') {
+                $hasRecipeForeignKey = true;
+                break;
+            }
+        }
+        $recipeTableNames = array_map('strval', $legacy->query("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('production_recipes', 'production_recipe_inputs', 'recipes', 'recipe_inputs')")->fetchAll(PDO::FETCH_COLUMN));
+        sort($recipeTableNames, SORT_STRING);
+        $recipeIndexes = array_map('strval', $legacy->query('PRAGMA index_list(recipe_inputs)')->fetchAll(PDO::FETCH_COLUMN, 1));
         if (!$legacyProduction || (float)$legacyProduction['quantity'] !== 2.0
             || !$legacyInputs || $legacyInputs['product_name'] !== 'Leche' || (float)$legacyInputs['quantity'] !== 3.0
             || abs((float)$legacyInputs['unit_cost_usd'] - (4 / 3)) > 0.0001
+            || !$legacyRecipeInput || $legacyRecipeInput['input_product_name'] !== 'Leche' || (float)$legacyRecipeInput['quantity'] !== 2.0
+            || !isset($legacyRecipeColumns['recipe_product_name']) || isset($legacyRecipeColumns['production_product_name'])
+            || !$hasRecipeForeignKey
+            || $recipeTableNames !== ['recipe_inputs', 'recipes']
+            || !in_array('idx_recipe_inputs_product', $recipeIndexes, true)
+            || in_array('idx_production_recipe_inputs_product', $recipeIndexes, true)
+            || $legacy->query('PRAGMA foreign_key_check')->fetch()
             || isset($legacyProductionColumns['cost']) || isset($legacyProductionColumns['currency']) || isset($legacyProductionColumns['exchange_rate'])
             || isset(testTableColumns($legacy, 'productions')['milk_quantity'])
             || isset(testTableColumns($legacy, 'products')['category'])) {
-            throw new RuntimeException('La migración debe conservar los lotes y trasladar su costo histórico al costo unitario del insumo.');
+            throw new RuntimeException('La migración debe conservar los lotes, sus costos históricos y las recetas con sus relaciones.');
         }
 
         $ambiguousLegacy = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);

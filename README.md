@@ -92,6 +92,8 @@ La aplicación crea las tablas que falten con el esquema SQL vigente; no importa
 
 La tabla histórica `fiado_items` se renombra automáticamente a `fiado_products` al iniciar la aplicación, conservando sus datos.
 
+Las tablas históricas `production_recipes` y `production_recipe_inputs` se renombran automáticamente a `recipes` y `recipe_inputs`, conservando sus datos y relaciones.
+
 ## Desarrollo y pruebas
 
 - `api.php` contiene la API, el esquema y las reglas de negocio; `index.php` prepara la aplicación y sus encabezados; la interfaz vive en `assets/js/app.js` y `assets/css/app.css`.
