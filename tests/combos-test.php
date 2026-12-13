@@ -76,11 +76,24 @@ register_shutdown_function(static function (): void {
             ]],
         ]);
         if ((int)$pdo->query("SELECT COUNT(*) FROM clients WHERE nickname = 'Cliente combo'")->fetchColumn() !== 1) {
-            throw new RuntimeException('Anotar un fiao debe crear el cliente escrito si aún no existe.');
+            throw new RuntimeException('Anotar un fiado debe crear el cliente escrito si aún no existe.');
         }
-        $assertNear(availableProductStock($pdo, 'Desodorante'), 8, 'El fiao de un combo descuenta sus componentes');
-        $assertNear(availableProductStock($pdo, 'Jabón'), 4, 'El fiao de un combo descuenta todos sus componentes');
+        $assertNear(availableProductStock($pdo, 'Desodorante'), 8, 'El fiado de un combo descuenta sus componentes');
+        $assertNear(availableProductStock($pdo, 'Jabón'), 4, 'El fiado de un combo descuenta todos sus componentes');
         $assertNear((float)dashboardData($pdo)['combos'][0]['available'], 4, 'Disponibilidad después de fiar un combo');
+
+        $partiallyPaidComboFiadoId = saveFiado($pdo, [
+            'client_id' => 'Cliente combo',
+            'fiado_date' => '2026-11-29',
+            'items' => [['item_type' => 'combo', 'product_id' => 'Combo limpieza', 'quantity' => '2']],
+        ]);
+        savePayment($pdo, 'fiado', ['fiado_id' => $partiallyPaidComboFiadoId, 'amount' => '4', 'currency' => 'USD']);
+        $paidComboFiadoId = saveFiado($pdo, [
+            'client_id' => 'Cliente combo',
+            'fiado_date' => '2026-11-29',
+            'items' => [['item_type' => 'combo', 'product_id' => 'Combo limpieza', 'quantity' => '1']],
+        ]);
+        savePayment($pdo, 'fiado', ['fiado_id' => $paidComboFiadoId, 'amount' => '4', 'currency' => 'USD']);
 
         saveEntity($pdo, 'combo', [
             'original_name' => 'Combo limpieza',
@@ -94,10 +107,21 @@ register_shutdown_function(static function (): void {
         ]);
         $fiado = array_values(array_filter(dashboardData($pdo)['fiados'], static fn(array $item): bool => (int)$item['id'] === $fiadoId))[0] ?? null;
         if (!$fiado || count($fiado['items']) !== 1 || $fiado['items'][0]['item_type'] !== 'combo') {
-            throw new RuntimeException('El detalle del fiao debe conservar el combo como artículo.');
+            throw new RuntimeException('El detalle del fiado debe conservar el combo como artículo.');
         }
-        $assertNear((float)$fiado['items'][0]['unit_price_usd'], 6, 'Actualizar el precio del combo en los fiados pendientes');
-        $assertNear(availableProductStock($pdo, 'Desodorante'), 8, 'Editar componentes no debe cambiar la instantánea del fiao anterior');
+        $assertNear((float)$fiado['items'][0]['unit_price_usd'], 6, 'Editar el precio del combo debe actualizar el precio de los fiados pendientes');
+        $partiallyPaidFiado = array_values(array_filter(dashboardData($pdo)['fiados'], static fn(array $item): bool => (int)$item['id'] === $partiallyPaidComboFiadoId))[0] ?? null;
+        $paidFiado = array_values(array_filter(dashboardData($pdo)['fiados'], static fn(array $item): bool => (int)$item['id'] === $paidComboFiadoId))[0] ?? null;
+        if (!$partiallyPaidFiado || !$paidFiado) {
+            throw new RuntimeException('Los fiados de combos deben conservarse después del cambio de precio.');
+        }
+        $assertNear((float)$partiallyPaidFiado['items'][0]['unit_price_usd'], 6, 'Actualizar el precio debe ajustar también los fiados parcialmente pagados');
+        $assertNear((float)$partiallyPaidFiado['balance_usd'], 8, 'El saldo debe recalcularse con el nuevo precio y conservar los pagos registrados');
+        $assertNear((float)$paidFiado['items'][0]['unit_price_usd'], 4, 'Actualizar el precio no debe modificar los fiados pagados');
+        $assertNear((float)$paidFiado['payments'][0]['amount'], 4, 'Actualizar el precio no debe alterar los pagos registrados');
+        deleteEntity($pdo, 'fiado', $partiallyPaidComboFiadoId);
+        deleteEntity($pdo, 'fiado', $paidComboFiadoId);
+        $assertNear(availableProductStock($pdo, 'Desodorante'), 8, 'Editar componentes no debe cambiar la instantánea del fiado anterior');
         $assertNear((float)dashboardData($pdo)['combos'][0]['available'], 2, 'Disponibilidad con la nueva composición del combo');
 
         try {
@@ -149,13 +173,68 @@ register_shutdown_function(static function (): void {
         $assertNear(availableProductStock($pdo, 'Desodorante'), 8, 'Eliminar un retiro devuelve las existencias de sus componentes');
 
         deleteEntity($pdo, 'fiado', $fiadoId);
-        $assertNear(availableProductStock($pdo, 'Desodorante'), 10, 'Eliminar el fiao devuelve las existencias de sus componentes');
+        $assertNear(availableProductStock($pdo, 'Desodorante'), 10, 'Eliminar el fiado devuelve las existencias de sus componentes');
 
         deleteEntity($pdo, 'purchase', 'COMBO-TEST-PURCHASE');
         deleteEntity($pdo, 'combo', 'Combo limpieza');
         if ((int)$pdo->query("SELECT COUNT(*) FROM combos WHERE name = 'Combo limpieza'")->fetchColumn() !== 0) {
             throw new RuntimeException('El combo debe poder eliminarse cuando ya no queda historial asociado.');
         }
+
+        saveEntity($pdo, 'combo', [
+            'name' => 'Combo precio histórico',
+            'sale_price_usd' => '3',
+            'fiado_price_usd' => '3',
+            'items' => [['product_name' => 'Desodorante', 'quantity' => '1']],
+        ]);
+        savePurchase($pdo, [
+            'id' => 'COMBO-PRICE-SYNC',
+            'supplier_id' => 'J-COMBO-1',
+            'purchase_date' => '2026-11-29',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => 'Combo precio histórico',
+                'sale_price_usd' => '3',
+                'fiado_price_usd' => '3',
+                'quantity' => '5',
+                'subtotal' => '5',
+                'currency' => 'USD',
+            ]],
+        ]);
+        $purchaseUpdatedFiadoId = saveFiado($pdo, [
+            'client_id' => 'Cliente combo',
+            'fiado_date' => '2026-11-29',
+            'items' => [[
+                'item_type' => 'combo',
+                'product_id' => 'Combo precio histórico',
+                'quantity' => '1',
+                'unit_price_usd' => '3',
+            ]],
+        ]);
+        savePurchase($pdo, [
+            'original_id' => 'COMBO-PRICE-SYNC',
+            'id' => 'COMBO-PRICE-SYNC',
+            'supplier_id' => 'J-COMBO-1',
+            'purchase_date' => '2026-11-30',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => 'Combo precio histórico',
+                'sale_price_usd' => '5',
+                'fiado_price_usd' => '5',
+                'quantity' => '5',
+                'subtotal' => '5',
+                'currency' => 'USD',
+            ]],
+        ]);
+        $purchaseUpdatedFiado = array_values(array_filter(dashboardData($pdo)['fiados'], static fn(array $item): bool => (int)$item['id'] === $purchaseUpdatedFiadoId))[0] ?? null;
+        if (!$purchaseUpdatedFiado) {
+            throw new RuntimeException('El fiado anterior debe conservarse después de editar la compra del combo.');
+        }
+        $assertNear((float)$purchaseUpdatedFiado['items'][0]['unit_price_usd'], 5, 'Editar una compra debe actualizar el precio de los fiados pendientes del combo');
+        $assertNear((float)$pdo->query("SELECT fiado_price_usd FROM combos WHERE name = 'Combo precio histórico'")->fetchColumn(), 5, 'Editar una compra debe actualizar el precio vigente del combo');
+        deleteEntity($pdo, 'fiado', $purchaseUpdatedFiadoId);
+        deleteEntity($pdo, 'purchase', 'COMBO-PRICE-SYNC');
+        deleteEntity($pdo, 'combo', 'Combo precio histórico');
 
         saveEntity($pdo, 'combo', [
             'name' => 'Combo de productos nuevos',

@@ -3273,6 +3273,25 @@ function updateOpenFiadoProductPrices(PDO $pdo, string $productName, float $pric
     }
 }
 
+function updateOpenFiadoComboPrices(PDO $pdo, string $comboName, float $price): void
+{
+    $fiados = $pdo->query(<<<'SQL'
+        SELECT f.id,
+               COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd) FROM fiado_items i WHERE i.fiado_id = f.id), 0) +
+               COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd) FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
+               COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
+                         FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
+        FROM fiados f
+        SQL)->fetchAll();
+    $update = $pdo->prepare('UPDATE fiado_combo_items SET combo_fiado_price_usd = ? WHERE fiado_id = ? AND combo_name = ?');
+
+    foreach ($fiados as $fiado) {
+        if (round((float)$fiado['total_usd'] - (float)$fiado['paid_usd'], 2) > 0.005) {
+            $update->execute([$price, (int)$fiado['id'], $comboName]);
+        }
+    }
+}
+
 function updateProductSalePrice(PDO $pdo, string $productName, float $price): void
 {
     $current = $pdo->prepare('SELECT sale_price_usd FROM products WHERE name = ?');
@@ -3308,24 +3327,6 @@ function updateProductPrices(PDO $pdo, string $productName, float $salePrice, fl
 {
     updateProductSalePrice($pdo, $productName, $salePrice);
     updateProductFiadoPrice($pdo, $productName, $fiadoPrice);
-}
-
-function updateOpenFiadoComboPrices(PDO $pdo, string $comboName, float $price): void
-{
-    $fiados = $pdo->query(<<<'SQL'
-        SELECT f.id,
-               COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd) FROM fiado_items i WHERE i.fiado_id = f.id), 0) +
-               COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd) FROM fiado_combo_items i WHERE i.fiado_id = f.id), 0) AS total_usd,
-               COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
-                         FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
-        FROM fiados f
-        SQL)->fetchAll();
-    $update = $pdo->prepare('UPDATE fiado_combo_items SET combo_fiado_price_usd = ? WHERE fiado_id = ? AND combo_name = ?');
-    foreach ($fiados as $fiado) {
-        if (round((float)$fiado['total_usd'] - (float)$fiado['paid_usd'], 2) > 0.005) {
-            $update->execute([$price, (int)$fiado['id'], $comboName]);
-        }
-    }
 }
 
 function storeProductionRecipe(PDO $pdo, string $productName, array $inputs): void
@@ -3519,14 +3520,18 @@ function saveCombo(PDO $pdo, array $data): string
             $productInsert->execute([$newProduct['code'], $newProduct['key'], $newProduct['official_name'], $brand, $newProduct['presentation'], json_encode($newProduct['aliases'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
         }
         if ($originalName !== '') {
-            $exists = $pdo->prepare('SELECT name FROM combos WHERE name = ?');
+            $exists = $pdo->prepare('SELECT name, fiado_price_usd FROM combos WHERE name = ?');
             $exists->execute([$originalName]);
-            if ($exists->fetchColumn() === false) {
+            $currentCombo = $exists->fetch(PDO::FETCH_ASSOC);
+            if (!$currentCombo) {
                 throw new ApiException('El combo ya no existe.', 404);
             }
             if ($availableToCustomers) {
                 $pdo->prepare('UPDATE combos SET name = ?, sale_price_usd = ?, fiado_price_usd = ?, available_to_customers = ? WHERE name = ?')
                     ->execute([$name, $salePrice, $fiadoPrice, $availableToCustomers, $originalName]);
+                if (abs((float)$currentCombo['fiado_price_usd'] - $fiadoPrice) > 0.0000001) {
+                    updateOpenFiadoComboPrices($pdo, $name, $fiadoPrice);
+                }
             } else {
                 $pdo->prepare('UPDATE combos SET name = ?, available_to_customers = ? WHERE name = ?')
                     ->execute([$name, $availableToCustomers, $originalName]);
@@ -3544,9 +3549,6 @@ function saveCombo(PDO $pdo, array $data): string
         $insert = $pdo->prepare('INSERT INTO combo_products(combo_name, product_name, quantity) VALUES (?, ?, ?)');
         foreach ($normalized as $component) {
             $insert->execute([$name, $component['product_name'], $component['quantity']]);
-        }
-        if ($availableToCustomers) {
-            updateOpenFiadoComboPrices($pdo, $name, $fiadoPrice);
         }
         $pdo->commit();
         return $name;
@@ -4096,7 +4098,7 @@ function savePurchase(PDO $pdo, array $data): string
             }
         }
         $productInsert = $pdo->prepare('INSERT INTO products(code, name, official_name, fiado_price_usd, sale_price_usd, brand, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?, ?)');
-        $comboLookup = $pdo->prepare('SELECT name, available_to_customers FROM combos WHERE name = ?');
+        $comboLookup = $pdo->prepare('SELECT name, available_to_customers, fiado_price_usd FROM combos WHERE name = ?');
         $comboItemInsert = $pdo->prepare('INSERT INTO purchase_combo_items(purchase_id, combo_name, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?)');
         $insert = $pdo->prepare('INSERT INTO purchase_items(purchase_id, product_name, purchase_name, quantity, subtotal, currency, combo_item_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
         $itemsTotalBs = 0.0;
@@ -4125,7 +4127,9 @@ function savePurchase(PDO $pdo, array $data): string
                     $fiadoPrice = numberValue(['fiado_price_usd' => decimalInput($item['fiado_price_usd'] ?? null)], 'fiado_price_usd', 0);
                     $pdo->prepare('UPDATE combos SET sale_price_usd = ?, fiado_price_usd = ? WHERE name = ?')
                         ->execute([$salePrice, $fiadoPrice, $comboName]);
-                    updateOpenFiadoComboPrices($pdo, $comboName, $fiadoPrice);
+                    if (abs((float)$combo['fiado_price_usd'] - $fiadoPrice) > 0.0000001) {
+                        updateOpenFiadoComboPrices($pdo, $comboName, $fiadoPrice);
+                    }
                 }
                 $comboItemInsert->execute([$id, $comboName, $quantity, $subtotal, $itemCurrency]);
                 $comboItemId = (int)$pdo->lastInsertId();

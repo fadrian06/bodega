@@ -19,7 +19,7 @@
 - Display product identity in the order brand → official name → presentation. Brand entry remains text with a datalist so authorized product workflows can register a new brand alongside a product; brand CRUD must not delete brands that are still assigned.
 - Product stock is derived from opening stock, purchases, and production outputs, less sales, production inputs, fiados, and withdrawals. Keep all movement types in stock validation and calculations.
 - Combos do not have independent stock: availability is derived from the limiting included product quantity. A combo can be restricted to purchases; enforce that restriction in the API as well as the interface, while preserving historical combo snapshots. For purchase-only combos, customer sale and fiado prices are optional and must remain unchanged when the combo is purchased.
-- Sale price and fiado price are separate. A product or combo fiado-price change updates only unpaid fiados; paid fiados and their recorded payments remain unchanged.
+- Sale price and fiado price are separate. A product or combo fiado-price change updates only fiados with an outstanding balance; paid fiados and their recorded payments remain unchanged. Combo composition snapshots stay unchanged.
 - Products with movement or recipe/combo/sale/fiado/withdrawal references cannot be deleted. A product with only opening stock and no other relationship may be deleted; its opening-stock record must be removed too.
 - Enforce role permissions in the API and keep the built-in Administrator role protected.
 
