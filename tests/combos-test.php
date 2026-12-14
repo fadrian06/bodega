@@ -50,7 +50,7 @@ register_shutdown_function(static function (): void {
             ]],
         ]);
 
-        $purchaseItems = $pdo->query("SELECT product_name, quantity, subtotal FROM purchase_items WHERE purchase_id = 'COMBO-TEST-PURCHASE' ORDER BY product_name")->fetchAll();
+        $purchaseItems = $pdo->query("SELECT product_name, quantity, subtotal FROM purchase_products WHERE purchase_id = 'COMBO-TEST-PURCHASE' ORDER BY product_name")->fetchAll();
         if (count($purchaseItems) !== 2 || $purchaseItems[0]['product_name'] !== 'Desodorante' || $purchaseItems[1]['product_name'] !== 'Jabón') {
             throw new RuntimeException('La compra de un combo debe convertirse en movimientos de sus productos componentes.');
         }

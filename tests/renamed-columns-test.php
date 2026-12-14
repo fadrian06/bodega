@@ -17,7 +17,7 @@ register_shutdown_function(static function (): void {
         $pdo = db();
         $expectedColumns = [
             'purchases' => ['supplier_rif', 'date', 'time'],
-            'purchase_items' => ['product_name'],
+            'purchase_products' => ['product_name', 'purchase_combo_id'],
             'fiados' => ['client_nickname', 'date'],
             'fiado_products' => ['product_name', 'product_fiado_price_usd'],
             'fiado_combos' => ['combo_fiado_price_usd'],
@@ -27,7 +27,7 @@ register_shutdown_function(static function (): void {
         ];
         $removedColumns = [
             'purchases' => ['supplier_id', 'purchases_supplier_rif', 'purchase_date', 'purchase_time'],
-            'purchase_items' => ['product_id'],
+            'purchase_products' => ['product_id', 'combo_item_id'],
             'fiados' => ['client_id', 'fiado_date', 'note', 'created_at'],
             'fiado_products' => ['product_id', 'unit_price_usd', 'product_price_usd'],
             'fiado_combos' => ['product_fiado_price_usd'],
@@ -36,7 +36,9 @@ register_shutdown_function(static function (): void {
             'production_inputs' => [],
         ];
         $tableNames = array_map('strval', $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN));
-        if (in_array('fiado_items', $tableNames, true) || !in_array('fiado_products', $tableNames, true)
+        if (in_array('purchase_items', $tableNames, true) || in_array('purchase_combo_items', $tableNames, true)
+            || !in_array('purchase_products', $tableNames, true) || !in_array('purchase_combos', $tableNames, true)
+            || in_array('fiado_items', $tableNames, true) || !in_array('fiado_products', $tableNames, true)
             || in_array('fiado_combo_items', $tableNames, true) || in_array('fiado_combo_item_products', $tableNames, true)
             || !in_array('fiado_combos', $tableNames, true) || !in_array('fiado_combo_products', $tableNames, true)) {
             throw new RuntimeException('El esquema debe usar los nombres actuales de las tablas de fiados.');
@@ -102,6 +104,51 @@ register_shutdown_function(static function (): void {
             || !in_array('idx_fiado_combo_products_product', $comboIndexes, true)
             || $legacyPdo->query('PRAGMA foreign_key_check')->fetchAll()) {
             throw new RuntimeException('La migración debe renombrar las tablas de combos fiados conservando sus datos y relaciones.');
+        }
+
+        $purchaseMigrationPdo = new PDO('sqlite::memory:');
+        initializeSqliteSchema($purchaseMigrationPdo);
+        $purchaseMigrationPdo->prepare('INSERT INTO suppliers(rif, name) VALUES (?, ?)')->execute(['J-PURCHASE-MIGRATION', 'Proveedor migración compra']);
+        $purchaseMigrationPdo->prepare('INSERT INTO products(code, name) VALUES (?, ?)')->execute(['MIG-PURCHASE-001', 'Producto compra migración']);
+        $purchaseMigrationPdo->prepare('INSERT INTO combos(name) VALUES (?)')->execute(['Combo compra migración']);
+        $purchaseMigrationPdo->prepare('INSERT INTO purchases(id, supplier_rif, date, time, exchange_rate, customer_name) VALUES (?, ?, ?, ?, ?, ?)')
+            ->execute(['PURCHASE-MIGRATION-1', 'J-PURCHASE-MIGRATION', '2026-12-01', '10:00', 1, 'Bodega']);
+        $purchaseMigrationPdo->prepare('INSERT INTO purchase_combos(purchase_id, combo_name, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?)')
+            ->execute(['PURCHASE-MIGRATION-1', 'Combo compra migración', 2, 12, 'USD']);
+        $purchaseComboId = (int)$purchaseMigrationPdo->lastInsertId();
+        $purchaseMigrationPdo->exec('ALTER TABLE purchase_products RENAME COLUMN purchase_combo_id TO combo_item_id');
+        $purchaseMigrationPdo->exec('DROP INDEX idx_purchase_products_purchase_combo');
+        $purchaseMigrationPdo->exec('CREATE INDEX idx_purchase_products_combo_item ON purchase_products(combo_item_id)');
+        $purchaseMigrationPdo->exec("ALTER TABLE purchase_products ADD COLUMN purchase_name TEXT NOT NULL DEFAULT ''");
+        $purchaseProductInsert = $purchaseMigrationPdo->prepare('INSERT INTO purchase_products(purchase_id, product_name, purchase_name, quantity, subtotal, currency, combo_item_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
+        $purchaseProductInsert->execute(['PURCHASE-MIGRATION-1', 'Producto compra migración', 'Componente combo', 4, 12, 'USD', $purchaseComboId]);
+        $purchaseProductInsert->execute(['PURCHASE-MIGRATION-1', 'Producto compra migración', 'Producto independiente', 1, 3, 'USD', null]);
+        $purchaseMigrationPdo->exec('ALTER TABLE purchase_combos RENAME TO purchase_combo_items');
+        $purchaseMigrationPdo->exec('ALTER TABLE purchase_products RENAME TO purchase_items');
+        initializeSqliteSchema($purchaseMigrationPdo);
+        initializeSqliteSchema($purchaseMigrationPdo);
+        $purchaseProductForeignKeys = $purchaseMigrationPdo->query('PRAGMA foreign_key_list(purchase_products)')->fetchAll();
+        $purchaseIndexes = array_map('strval', $purchaseMigrationPdo->query("SELECT name FROM sqlite_master WHERE type = 'index'")->fetchAll(PDO::FETCH_COLUMN));
+        $purchaseProductColumns = array_column($purchaseMigrationPdo->query('PRAGMA table_info(purchase_products)')->fetchAll(), 'name');
+        $purchaseRows = $purchaseMigrationPdo->query('SELECT product_name, purchase_combo_id FROM purchase_products ORDER BY id')->fetchAll(PDO::FETCH_ASSOC);
+        if ((int)$purchaseMigrationPdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('purchase_items', 'purchase_combo_items')")->fetchColumn() !== 0
+            || (int)$purchaseMigrationPdo->query('SELECT id FROM purchase_combos')->fetchColumn() !== $purchaseComboId
+            || count($purchaseRows) !== 2
+            || in_array('purchase_name', $purchaseProductColumns, true)
+            || $purchaseRows[0]['product_name'] !== 'Producto compra migración'
+            || (int)$purchaseRows[0]['purchase_combo_id'] !== $purchaseComboId
+            || $purchaseRows[1]['product_name'] !== 'Producto compra migración'
+            || $purchaseRows[1]['purchase_combo_id'] !== null
+            || !in_array('purchase_combos', array_column($purchaseProductForeignKeys, 'table'), true)
+            || in_array('idx_purchase_products_combo_item', $purchaseIndexes, true)
+            || in_array('idx_purchase_items_combo_item', $purchaseIndexes, true)
+            || in_array('idx_purchase_combo_items_purchase', $purchaseIndexes, true)
+            || in_array('idx_purchase_combo_items_combo', $purchaseIndexes, true)
+            || !in_array('idx_purchase_products_purchase_combo', $purchaseIndexes, true)
+            || !in_array('idx_purchase_combos_purchase', $purchaseIndexes, true)
+            || !in_array('idx_purchase_combos_combo', $purchaseIndexes, true)
+            || $purchaseMigrationPdo->query('PRAGMA foreign_key_check')->fetchAll()) {
+            throw new RuntimeException('La migración debe renombrar las tablas y columnas de compras conservando los datos y las relaciones de combos.');
         }
 
         $legacyPdo = new PDO('sqlite::memory:');

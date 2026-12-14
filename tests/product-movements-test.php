@@ -38,12 +38,12 @@ register_shutdown_function(static function (): void {
         $pdo->prepare('INSERT INTO combo_products(combo_name, product_name, quantity) VALUES (?, ?, 2)')->execute([$comboName, $productName]);
 
         $pdo->prepare("INSERT INTO purchases(id, supplier_rif, date, time, exchange_rate, customer_name) VALUES ('FAC-MOV-1', 'J-MOV-HISTORY', '2026-01-02', '08:00', 1, 'Bodega')")->execute();
-        $pdo->prepare('INSERT INTO purchase_combo_items(purchase_id, combo_name, quantity, subtotal, currency) VALUES (?, ?, 1, 4, ?)')
+        $pdo->prepare('INSERT INTO purchase_combos(purchase_id, combo_name, quantity, subtotal, currency) VALUES (?, ?, 1, 4, ?)')
             ->execute(['FAC-MOV-1', $comboName, 'USD']);
         $purchaseComboId = (int)$pdo->lastInsertId();
-        $purchaseItem = $pdo->prepare('INSERT INTO purchase_items(purchase_id, product_name, purchase_name, quantity, subtotal, currency, combo_item_id) VALUES (?, ?, ?, ?, ?, ?, ?)');
-        $purchaseItem->execute(['FAC-MOV-1', $productName, 'Producto historial', 5, 5, 'USD', null]);
-        $purchaseItem->execute(['FAC-MOV-1', $productName, 'Producto del combo', 2, 4, 'USD', $purchaseComboId]);
+        $purchaseItem = $pdo->prepare('INSERT INTO purchase_products(purchase_id, product_name, quantity, subtotal, currency, purchase_combo_id) VALUES (?, ?, ?, ?, ?, ?)');
+        $purchaseItem->execute(['FAC-MOV-1', $productName, 5, 5, 'USD', null]);
+        $purchaseItem->execute(['FAC-MOV-1', $productName, 2, 4, 'USD', $purchaseComboId]);
 
         $pdo->prepare('INSERT INTO productions(product_name, date, quantity) VALUES (?, ?, ?)')
             ->execute([$productName, '2026-01-03', 4]);

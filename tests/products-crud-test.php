@@ -202,8 +202,12 @@ register_shutdown_function(static function (): void {
                 'currency' => 'USD',
             ]],
         ]);
-        $aliasPurchaseProduct = $pdo->query("SELECT product_name FROM purchase_items WHERE purchase_id = 'PRODUCT-ALIAS-PURCHASE'")->fetchColumn();
-        if ($aliasPurchaseProduct !== $unitProductName) {
+        $aliasPurchaseProduct = $pdo->query("SELECT product_name FROM purchase_products WHERE purchase_id = 'PRODUCT-ALIAS-PURCHASE'")->fetchColumn();
+        $aliasPurchase = array_values(array_filter(
+            dashboardData($pdo)['purchases'],
+            static fn(array $purchase): bool => $purchase['id'] === 'PRODUCT-ALIAS-PURCHASE'
+        ))[0] ?? null;
+        if ($aliasPurchaseProduct !== $unitProductName || ($aliasPurchase['items'][0]['description'] ?? null) !== $unitProductName) {
             throw new RuntimeException('Registrar una compra usando un alias debe asociarla al producto original.');
         }
         savePurchase($pdo, [
@@ -224,11 +228,9 @@ register_shutdown_function(static function (): void {
             dashboardData($pdo)['products'],
             static fn(array $item): bool => $item['name'] === 'Producto creado desde compra'
         ))[0] ?? null;
-        $invoiceDescription = $pdo->query("SELECT purchase_name FROM purchase_items WHERE purchase_id = 'PRODUCT-GENERATED-CODE-PURCHASE'")->fetchColumn();
         if (($purchaseCreatedProduct['code'] ?? null) !== 'PRODUCTO-CREADO-DESDE-COMPRA'
-            || !in_array('Descripción exacta de factura', $purchaseCreatedProduct['aliases'] ?? [], true)
-            || $invoiceDescription !== 'Descripción exacta de factura') {
-            throw new RuntimeException('Una compra debe generar el código del producto, añadir la descripción como alias y conservarla en la factura.');
+            || !in_array('Descripción exacta de factura', $purchaseCreatedProduct['aliases'] ?? [], true)) {
+            throw new RuntimeException('Una compra debe generar el código del producto y añadir la descripción como alias.');
         }
         $stockEditName = saveEntity($pdo, 'product', [
             'name' => 'Producto para editar stock inicial',
@@ -319,7 +321,7 @@ register_shutdown_function(static function (): void {
         }
 
         foreach ([
-            ['SELECT product_name FROM purchase_items WHERE purchase_id = ?', $purchaseId],
+            ['SELECT product_name FROM purchase_products WHERE purchase_id = ?', $purchaseId],
             ['SELECT product_name FROM productions WHERE id = ?', $productionId],
             ['SELECT product_name FROM fiado_products WHERE fiado_id = ?', $fiadoId],
         ] as [$query, $id]) {

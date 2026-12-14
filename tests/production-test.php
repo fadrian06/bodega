@@ -126,7 +126,7 @@ register_shutdown_function(static function (): void {
         $correctedMilkCost->execute([$productionId, 'Leche']);
         $assertNear((float)$correctedMilkCost->fetchColumn(), 2, 'La corrección de compra actualiza el costo unitario histórico del insumo');
 
-        $pdo->prepare('UPDATE purchase_items SET subtotal = 1500 WHERE purchase_id = ? AND product_name = ?')
+        $pdo->prepare('UPDATE purchase_products SET subtotal = 1500 WHERE purchase_id = ? AND product_name = ?')
             ->execute(['PRODUCTION-TEST-NEWER-COST-PURCHASE', 'Leche']);
         saveProduction($pdo, [
             'id' => $productionId,

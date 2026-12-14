@@ -16,7 +16,7 @@
 
 ## Inventory rules
 
-- Product identity uses the manually entered `products.code` primary key. Keep `products.name` as the stable internal reference used by historical foreign keys; preserve the exact invoice description per purchase item and keep purchase names distinguishable from product names and aliases.
+- Product identity uses the manually entered `products.code` primary key. Keep `products.name` as the stable internal reference used by historical foreign keys. Purchase rows reference that stable product name; descriptions used when creating products from purchases may be retained as product aliases, not as per-purchase snapshots.
 - Display product identity in the order `brand_name` → `name` → presentation. `brand_name` is a nullable reference to `brands.name` with `ON DELETE SET NULL`; brand entry remains text with a datalist so authorized product workflows can register a new brand alongside a product.
 - Product stock is derived from `products.initial_stock`, purchases, and production outputs, less sales, production inputs, fiados, and withdrawals. Keep all movement types in stock validation and calculations.
 - Combos do not have independent stock: availability is derived from the limiting included product quantity. A combo can be restricted to purchases; enforce that restriction in the API as well as the interface, while preserving historical combo snapshots. For purchase-only combos, customer sale and fiado prices are optional and must remain unchanged when the combo is purchased.

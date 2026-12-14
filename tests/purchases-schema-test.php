@@ -16,7 +16,7 @@ register_shutdown_function(static function (): void {
     try {
         $pdo = db();
         $purchaseColumns = testTableColumns($pdo, 'purchases');
-        $purchaseItemColumns = testTableColumns($pdo, 'purchase_items');
+        $purchaseItemColumns = testTableColumns($pdo, 'purchase_products');
         $purchasePaymentColumns = testTableColumns($pdo, 'purchase_payments');
         if (($purchaseColumns['id']['type'] ?? '') !== 'TEXT' || !isset($purchaseColumns['supplier_rif'])
             || ($purchaseColumns['supplier_rif']['type'] ?? '') !== 'TEXT'
@@ -25,6 +25,7 @@ register_shutdown_function(static function (): void {
             || isset($purchaseColumns['supplier_id']) || isset($purchaseColumns['purchase_date']) || isset($purchaseColumns['purchase_time'])
             || isset($purchaseColumns['code']) || isset($purchaseColumns['business_id']) || isset($purchaseColumns['created_at'])
             || !isset($purchaseItemColumns['product_name']) || isset($purchaseItemColumns['product_id'])
+            || isset($purchaseItemColumns['purchase_name'])
             || ($purchaseItemColumns['purchase_id']['type'] ?? '') !== 'TEXT'
             || ($purchasePaymentColumns['purchase_id']['type'] ?? '') !== 'TEXT') {
             throw new RuntimeException('El esquema nuevo debe usar las columnas renombradas para compras y artículos.');
@@ -47,7 +48,7 @@ register_shutdown_function(static function (): void {
                 'currency' => 'USD',
             ]],
         ]);
-        $quantity = $pdo->prepare('SELECT quantity FROM purchase_items WHERE purchase_id = ?');
+        $quantity = $pdo->prepare('SELECT quantity FROM purchase_products WHERE purchase_id = ?');
         $quantity->execute([$purchaseId]);
         if (abs((float)$quantity->fetchColumn() - 1.145) > 0.000001) {
             throw new RuntimeException('La cantidad de compra debe conservar tres decimales.');
@@ -84,7 +85,7 @@ register_shutdown_function(static function (): void {
         ]);
         $purchasePaymentsQuery->execute(['FACT-101']);
         $updatedPayments = $purchasePaymentsQuery->fetchAll(PDO::FETCH_ASSOC);
-        if ((string)$pdo->query('SELECT purchase_id FROM purchase_items')->fetchColumn() !== 'FACT-101'
+        if ((string)$pdo->query('SELECT purchase_id FROM purchase_products')->fetchColumn() !== 'FACT-101'
             || count($updatedPayments) !== 2
             || (int)$updatedPayments[0]['id'] !== (int)$originalPayments[0]['id']
             || $updatedPayments[0]['paid_at'] !== $originalPayments[0]['paid_at']

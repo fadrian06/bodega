@@ -19,8 +19,8 @@ register_shutdown_function(static function (): void {
         $pdo->prepare('INSERT INTO purchases(id, supplier_rif, date, time, exchange_rate, customer_name, vat_usd) VALUES (?, ?, ?, ?, ?, ?, ?)')
             ->execute(['TEST-1', 'J-12345678-9', '2026-11-27', '', 0, '', 0]);
         $purchaseId = 'TEST-1';
-        $pdo->prepare('INSERT INTO purchase_items(purchase_id, product_name, purchase_name, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?, ?)')
-            ->execute([$purchaseId, 'Producto de prueba', 'Producto de prueba', 10, 12.4, 'USD']);
+        $pdo->prepare('INSERT INTO purchase_products(purchase_id, product_name, quantity, subtotal, currency) VALUES (?, ?, ?, ?, ?)')
+            ->execute([$purchaseId, 'Producto de prueba', 10, 12.4, 'USD']);
 
         $fiadoId = saveFiado($pdo, [
             'client_id' => 'Cliente de prueba',

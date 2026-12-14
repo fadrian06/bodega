@@ -98,7 +98,7 @@ register_shutdown_function(static function (): void {
             ]);
         }
 
-        $allocatedCosts = $pdo->prepare('SELECT product_name, subtotal FROM purchase_items WHERE purchase_id = ? AND combo_item_id IS NOT NULL');
+        $allocatedCosts = $pdo->prepare('SELECT product_name, subtotal FROM purchase_products WHERE purchase_id = ? AND purchase_combo_id IS NOT NULL');
         $allocatedCosts->execute(['COMBO-DIRECT-USD']);
         $allocations = array_column($allocatedCosts->fetchAll(PDO::FETCH_ASSOC), 'subtotal', 'product_name');
         $assertNear((float)($allocations['Materia prima A'] ?? 0), 20 * 8 / 17, 'Distribución del costo de compra ponderada por la compra más reciente del componente A');
