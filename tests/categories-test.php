@@ -28,16 +28,6 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '1',
             'fiado_price_usd' => '1',
         ]);
-        $pdo->exec('ALTER TABLE categories ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1))');
-        $pdo->exec("UPDATE categories SET is_active = 0 WHERE name = 'Leche'");
-        $pdo->exec("INSERT INTO categories(name, is_active) VALUES ('Quesos', 0)");
-        ensureProductCategoryColumn($pdo);
-        $categoryColumns = array_column($pdo->query('PRAGMA table_info(categories)')->fetchAll(), 'name');
-        if (in_array('is_active', $categoryColumns, true)
-            || (int)$pdo->query("SELECT COUNT(*) FROM categories WHERE name IN ('Leche', 'Quesos')")->fetchColumn() !== 2
-            || $pdo->query("SELECT category_name FROM products WHERE name = 'Leche categorizada'")->fetchColumn() !== 'Leche') {
-            throw new RuntimeException('La migración debe quitar el estado y conservar todas las categorías y sus productos.');
-        }
 
         saveEntity($pdo, 'product', [
             'name' => 'Arroz categoría',

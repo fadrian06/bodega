@@ -24,19 +24,6 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('La tabla users no contiene la asignación del rol.');
         }
 
-        $legacy = new PDO('sqlite::memory:');
-        $legacy->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $legacy->exec('PRAGMA foreign_keys = ON');
-        $legacy->exec('CREATE TABLE roles (name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL, is_system INTEGER NOT NULL DEFAULT 0)');
-        $legacy->exec('CREATE TABLE role_permissions (role_name TEXT NOT NULL REFERENCES roles(name) ON UPDATE CASCADE ON DELETE CASCADE, permission TEXT NOT NULL, PRIMARY KEY (role_name, permission))');
-        $legacy->exec('CREATE TABLE users (email TEXT PRIMARY KEY COLLATE NOCASE NOT NULL)');
-        $legacy->exec("INSERT INTO users(email) VALUES ('anterior@gmail.com')");
-        ensureRoleSchema($legacy);
-        ensureRoleSchema($legacy);
-        if ($legacy->query('SELECT role_name FROM users')->fetchColumn() !== 'Administrador'
-            || $legacy->query('PRAGMA foreign_key_check')->fetchAll() !== []) {
-            throw new RuntimeException('La migración no asignó Administrador a las cuentas anteriores de forma idempotente.');
-        }
 
         $permissions = rolePermissionCatalog();
         $adminRole = $pdo->query("SELECT name, is_system FROM roles WHERE name = 'Administrador'")->fetch();

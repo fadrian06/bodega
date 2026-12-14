@@ -31,207 +31,6 @@ function respond(array $data, int $status = 200): never
     exit;
 }
 
-function removeCategoryActiveColumn(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM categories')->fetchAll(), 'Field');
-        if (in_array('is_active', $columns, true)) {
-            $pdo->exec('ALTER TABLE categories DROP COLUMN is_active');
-        }
-        return;
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(categories)')->fetchAll(), 'name');
-    if (in_array('is_active', $columns, true)) {
-        $pdo->exec('ALTER TABLE categories DROP COLUMN is_active');
-    }
-}
-
-function ensureProductCategoryColumn(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    if ($mysql) {
-        $pdo->exec(<<<'SQL'
-            CREATE TABLE IF NOT EXISTS categories (
-                name VARCHAR(100) NOT NULL,
-                PRIMARY KEY (name)
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL);
-        removeCategoryActiveColumn($pdo);
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
-        $hasCategory = in_array('category', $columns, true);
-        if (!in_array('category_name', $columns, true)) {
-            $pdo->exec('ALTER TABLE products ADD COLUMN category_name VARCHAR(100) NULL');
-        }
-        if ($hasCategory) {
-            $pdo->exec(<<<'SQL'
-                INSERT IGNORE INTO categories(name)
-                SELECT DISTINCT TRIM(category)
-                FROM products
-                WHERE TRIM(category) <> ''
-                SQL);
-            $pdo->exec("UPDATE products SET category_name = NULLIF(TRIM(category), '') WHERE category_name IS NULL");
-            $pdo->exec('ALTER TABLE products DROP COLUMN category');
-        }
-        $pdo->exec(<<<'SQL'
-            INSERT IGNORE INTO categories(name)
-            SELECT DISTINCT TRIM(category_name)
-            FROM products
-            WHERE category_name IS NOT NULL AND TRIM(category_name) <> ''
-            SQL);
-        $index = $pdo->query("SHOW INDEX FROM products WHERE Key_name = 'idx_products_category_name'")->fetch();
-        if (!$index) {
-            $pdo->exec('ALTER TABLE products ADD KEY idx_products_category_name (category_name)');
-        }
-        $foreignKey = $pdo->prepare(<<<'SQL'
-            SELECT CONSTRAINT_NAME
-            FROM information_schema.KEY_COLUMN_USAGE
-            WHERE CONSTRAINT_SCHEMA = DATABASE()
-              AND TABLE_NAME = 'products'
-              AND COLUMN_NAME = 'category_name'
-              AND REFERENCED_TABLE_NAME = 'categories'
-              AND REFERENCED_COLUMN_NAME = 'name'
-            SQL);
-        $foreignKey->execute();
-        if (!$foreignKey->fetchColumn()) {
-            $pdo->exec('ALTER TABLE products ADD CONSTRAINT fk_products_category FOREIGN KEY (category_name) REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL');
-        }
-        return;
-    }
-
-    $pdo->exec(<<<'SQL'
-        CREATE TABLE IF NOT EXISTS categories (
-            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS brands (
-            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
-        );
-        SQL);
-    removeCategoryActiveColumn($pdo);
-    $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    $hasCategory = in_array('category', $columns, true);
-    if (!in_array('category_name', $columns, true)) {
-        $pdo->exec('ALTER TABLE products ADD COLUMN category_name TEXT NULL REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL');
-    }
-    if ($hasCategory) {
-        $pdo->exec(<<<'SQL'
-            INSERT OR IGNORE INTO categories(name)
-            SELECT DISTINCT TRIM(category)
-            FROM products
-            WHERE TRIM(category) <> '';
-            SQL);
-        $pdo->exec("UPDATE products SET category_name = NULLIF(TRIM(category), '') WHERE category_name IS NULL");
-        $pdo->exec('ALTER TABLE products DROP COLUMN category');
-    }
-    $pdo->exec(<<<'SQL'
-        INSERT OR IGNORE INTO categories(name)
-        SELECT DISTINCT TRIM(category_name)
-        FROM products
-        WHERE category_name IS NOT NULL AND TRIM(category_name) <> '';
-        SQL);
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name)');
-}
-
-function removeUserNameColumn(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM users')->fetchAll(), 'Field');
-        if (in_array('name', $columns, true)) {
-            $pdo->exec('ALTER TABLE users DROP COLUMN name');
-        }
-        return;
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
-    if (in_array('name', $columns, true)) {
-        $pdo->exec('ALTER TABLE users DROP COLUMN name');
-    }
-}
-
-function ensureUserActiveColumn(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM users')->fetchAll(), 'Field');
-        if (!in_array('is_active', $columns, true)) {
-            $pdo->exec('ALTER TABLE users ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1');
-        }
-        return;
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
-    if (!in_array('is_active', $columns, true)) {
-        $pdo->exec('ALTER TABLE users ADD COLUMN is_active INTEGER NOT NULL DEFAULT 1');
-    }
-}
-
-function migrateProductionInputCosts(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    $inputColumns = $mysql
-        ? array_column($pdo->query('SHOW COLUMNS FROM production_inputs')->fetchAll(), 'Field')
-        : array_column($pdo->query('PRAGMA table_info(production_inputs)')->fetchAll(), 'name');
-    if (!in_array('unit_cost_usd', $inputColumns, true)) {
-        $pdo->exec($mysql
-            ? 'ALTER TABLE production_inputs ADD COLUMN unit_cost_usd DOUBLE NOT NULL DEFAULT 0'
-            : 'ALTER TABLE production_inputs ADD COLUMN unit_cost_usd REAL NOT NULL DEFAULT 0');
-    }
-
-    $productionColumns = $mysql
-        ? array_column($pdo->query('SHOW COLUMNS FROM productions')->fetchAll(), 'Field')
-        : array_column($pdo->query('PRAGMA table_info(productions)')->fetchAll(), 'name');
-    if (in_array('cost', $productionColumns, true)) {
-        $currencyColumn = in_array('currency', $productionColumns, true) ? 'pr.currency' : "'USD'";
-        $rateColumn = in_array('exchange_rate', $productionColumns, true) ? 'pr.exchange_rate' : '0';
-        $query = $pdo->query("SELECT pr.id, pr.cost, {$currencyColumn} AS currency, {$rateColumn} AS exchange_rate, pi.product_name, pi.quantity FROM productions pr LEFT JOIN production_inputs pi ON pi.production_id = pr.id ORDER BY pr.id");
-        $productions = [];
-        foreach ($query->fetchAll() as $row) {
-            $productionId = (int)$row['id'];
-            $productions[$productionId]['cost'] = (float)$row['cost'];
-            $productions[$productionId]['currency'] = (string)$row['currency'];
-            $productions[$productionId]['exchange_rate'] = (float)$row['exchange_rate'];
-            if ($row['product_name'] !== null) {
-                $productions[$productionId]['inputs'][] = [
-                    'product_name' => (string)$row['product_name'],
-                    'quantity' => (float)$row['quantity'],
-                ];
-            }
-        }
-
-        $updateInputCost = $pdo->prepare('UPDATE production_inputs SET unit_cost_usd = ? WHERE production_id = ? AND product_name = ?');
-        foreach ($productions as $productionId => $production) {
-            $inputs = $production['inputs'] ?? [];
-            $currency = $production['currency'];
-            $costUsd = match ($currency) {
-                'USD' => $production['cost'],
-                'BS' => $production['exchange_rate'] > 0
-                    ? $production['cost'] / $production['exchange_rate']
-                    : (abs($production['cost']) < 0.0000001
-                        ? 0.0
-                        : throw new RuntimeException('No se puede migrar el costo de una producción en bolívares sin una tasa válida.')),
-                default => throw new RuntimeException('No se puede migrar una producción con una moneda desconocida.'),
-            };
-            if (count($inputs) > 1 && abs($costUsd) > 0.0000001) {
-                throw new RuntimeException('No se puede migrar el costo histórico de una producción con varios insumos; se conservó el campo cost para evitar perder datos.');
-            }
-            if (!$inputs && abs($costUsd) > 0.0000001) {
-                throw new RuntimeException('No se puede migrar el costo histórico de una producción sin insumos; se conservó el campo cost para evitar perder datos.');
-            }
-            foreach ($inputs as $input) {
-                if ($input['quantity'] <= 0) {
-                    throw new RuntimeException('No se puede migrar una producción con una cantidad de insumo inválida.');
-                }
-                $updateInputCost->execute([$costUsd / $input['quantity'], $productionId, $input['product_name']]);
-            }
-        }
-    }
-
-    foreach (['cost', 'currency', 'exchange_rate', 'milk_quantity'] as $obsoleteColumn) {
-        if (!in_array($obsoleteColumn, $productionColumns, true)) {
-            continue;
-        }
-        $pdo->exec('ALTER TABLE productions DROP COLUMN ' . $obsoleteColumn);
-    }
-}
 
 function ensureProductionInputs(PDO $pdo): void
 {
@@ -266,15 +65,6 @@ function ensureProductionInputs(PDO $pdo): void
                 CONSTRAINT fk_recipe_inputs_product FOREIGN KEY (input_product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL);
-        $legacyColumn = $pdo->query("SHOW COLUMNS FROM productions LIKE 'milk_quantity'")->fetch();
-        if ($legacyColumn) {
-            $legacyInputs = $pdo->query('SELECT COALESCE(SUM(milk_quantity), 0) FROM productions')->fetchColumn();
-            if ((float)$legacyInputs > 0) {
-                $pdo->exec("INSERT IGNORE INTO products(code, name, fiado_price_usd, sale_price_usd) VALUES ('LEGACY-MILK', 'Leche', 0, 0)");
-                $pdo->exec("INSERT IGNORE INTO production_inputs(production_id, product_name, quantity) SELECT id, 'Leche', milk_quantity FROM productions WHERE milk_quantity > 0");
-            }
-        }
-        migrateProductionInputCosts($pdo);
         return;
     }
 
@@ -298,43 +88,6 @@ function ensureProductionInputs(PDO $pdo): void
         );
         CREATE INDEX IF NOT EXISTS idx_recipe_inputs_product ON recipe_inputs(input_product_name);
         SQL);
-    $columns = array_column($pdo->query('PRAGMA table_info(productions)')->fetchAll(), 'name');
-    if (in_array('milk_quantity', $columns, true)) {
-        $legacyInputs = (float)$pdo->query('SELECT COALESCE(SUM(milk_quantity), 0) FROM productions')->fetchColumn();
-        if ($legacyInputs > 0) {
-            $pdo->exec("INSERT OR IGNORE INTO products(code, name, fiado_price_usd, sale_price_usd) VALUES ('LEGACY-MILK', 'Leche', 0, 0)");
-            $pdo->exec("INSERT OR IGNORE INTO production_inputs(production_id, product_name, quantity) SELECT id, 'Leche', milk_quantity FROM productions WHERE milk_quantity > 0");
-        }
-    }
-    migrateProductionInputCosts($pdo);
-}
-
-function ensureFiadoComboPriceColumn(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM fiado_combos')->fetchAll(), 'Field');
-        if (!in_array('product_fiado_price_usd', $columns, true)) {
-            return;
-        }
-        if (in_array('combo_fiado_price_usd', $columns, true)) {
-            $pdo->exec('UPDATE fiado_combos SET combo_fiado_price_usd = product_fiado_price_usd');
-            $pdo->exec('ALTER TABLE fiado_combos DROP COLUMN product_fiado_price_usd');
-        } else {
-            $pdo->exec('ALTER TABLE fiado_combos CHANGE COLUMN product_fiado_price_usd combo_fiado_price_usd DOUBLE NOT NULL');
-        }
-        return;
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(fiado_combos)')->fetchAll(), 'name');
-    if (!in_array('product_fiado_price_usd', $columns, true)) {
-        return;
-    }
-    if (in_array('combo_fiado_price_usd', $columns, true)) {
-        $pdo->exec('UPDATE fiado_combos SET combo_fiado_price_usd = product_fiado_price_usd');
-        $pdo->exec('ALTER TABLE fiado_combos DROP COLUMN product_fiado_price_usd');
-    } else {
-        $pdo->exec('ALTER TABLE fiado_combos RENAME COLUMN product_fiado_price_usd TO combo_fiado_price_usd');
-    }
 }
 
 function ensureComboSchema(PDO $pdo): void
@@ -390,11 +143,6 @@ function ensureComboSchema(PDO $pdo): void
         foreach ($tables as $table) {
             $pdo->exec($table);
         }
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM combos')->fetchAll(), 'Field');
-        if (!in_array('available_to_customers', $columns, true)) {
-            $pdo->exec('ALTER TABLE combos ADD COLUMN available_to_customers TINYINT(1) NOT NULL DEFAULT 1');
-        }
-        ensureFiadoComboPriceColumn($pdo);
         return;
     }
 
@@ -429,20 +177,11 @@ function ensureComboSchema(PDO $pdo): void
         );
         CREATE INDEX IF NOT EXISTS idx_fiado_combo_products_product ON fiado_combo_products(product_name);
         SQL);
-    $columns = array_column($pdo->query('PRAGMA table_info(combos)')->fetchAll(), 'name');
-    if (!in_array('available_to_customers', $columns, true)) {
-        $pdo->exec('ALTER TABLE combos ADD COLUMN available_to_customers INTEGER NOT NULL DEFAULT 1 CHECK(available_to_customers IN (0, 1))');
-    }
-    ensureFiadoComboPriceColumn($pdo);
 }
 
 function ensurePurchaseComboSchema(PDO $pdo): void
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM purchase_products')->fetchAll(), 'Field');
-        if (in_array('purchase_name', $columns, true)) {
-            $pdo->exec('ALTER TABLE purchase_products DROP COLUMN purchase_name');
-        }
         $pdo->exec(<<<'SQL'
             CREATE TABLE IF NOT EXISTS purchase_combos (
                 id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
@@ -458,60 +197,26 @@ function ensurePurchaseComboSchema(PDO $pdo): void
                 CONSTRAINT fk_purchase_combos_combo FOREIGN KEY (combo_name) REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL);
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM purchase_products')->fetchAll(), 'Field');
-        $hasLegacyColumn = in_array('combo_item_id', $columns, true);
-        $hasCurrentColumn = in_array('purchase_combo_id', $columns, true);
-        if ($hasLegacyColumn && $hasCurrentColumn) {
-            throw new RuntimeException('Existen las columnas combo_item_id y purchase_combo_id; no se puede migrar sin arriesgar datos.');
-        }
-        if ($hasLegacyColumn) {
-            $foreignKeys = $pdo->prepare(<<<'SQL'
-                SELECT DISTINCT CONSTRAINT_NAME
-                FROM information_schema.KEY_COLUMN_USAGE
-                WHERE CONSTRAINT_SCHEMA = DATABASE()
-                  AND TABLE_NAME = 'purchase_products'
-                  AND COLUMN_NAME = 'combo_item_id'
-                  AND REFERENCED_TABLE_NAME IS NOT NULL
-                SQL);
-            $foreignKeys->execute();
-            foreach ($foreignKeys->fetchAll(PDO::FETCH_COLUMN) as $constraintName) {
-                $constraintName = str_replace('`', '``', (string)$constraintName);
-                $pdo->exec("ALTER TABLE purchase_products DROP FOREIGN KEY `{$constraintName}`");
-            }
-            foreach (['idx_purchase_products_combo_item', 'idx_purchase_items_combo_item'] as $indexName) {
-                if ($pdo->query("SHOW INDEX FROM purchase_products WHERE Key_name = '{$indexName}'")->fetch()) {
-                    $pdo->exec("ALTER TABLE purchase_products DROP INDEX {$indexName}");
-                }
-            }
-            $pdo->exec('ALTER TABLE purchase_products CHANGE COLUMN combo_item_id purchase_combo_id BIGINT UNSIGNED NULL');
-        } elseif (!$hasCurrentColumn) {
-            $pdo->exec('ALTER TABLE purchase_products ADD COLUMN purchase_combo_id BIGINT UNSIGNED NULL');
-        }
-        $index = $pdo->query("SHOW INDEX FROM purchase_products WHERE Column_name = 'purchase_combo_id'")->fetch();
-        if (!$index) {
-            $pdo->exec('ALTER TABLE purchase_products ADD KEY idx_purchase_products_purchase_combo (purchase_combo_id)');
-        }
-        $foreignKey = $pdo->prepare(<<<'SQL'
-            SELECT CONSTRAINT_NAME
-            FROM information_schema.KEY_COLUMN_USAGE
-            WHERE CONSTRAINT_SCHEMA = DATABASE()
-              AND TABLE_NAME = 'purchase_products'
-              AND COLUMN_NAME = 'purchase_combo_id'
-              AND REFERENCED_TABLE_NAME = 'purchase_combos'
-              AND REFERENCED_COLUMN_NAME = 'id'
-            LIMIT 1
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS purchase_products (
+                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                purchase_id VARCHAR(60) NOT NULL,
+                product_name VARCHAR(180) NOT NULL,
+                quantity DOUBLE NOT NULL,
+                subtotal DOUBLE NOT NULL,
+                currency VARCHAR(3) NOT NULL,
+                purchase_combo_id BIGINT UNSIGNED NULL,
+                PRIMARY KEY (id),
+                KEY idx_purchase_products_purchase (purchase_id),
+                KEY idx_purchase_products_purchase_combo (purchase_combo_id),
+                CONSTRAINT fk_purchase_products_purchase FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON UPDATE CASCADE ON DELETE CASCADE,
+                CONSTRAINT fk_purchase_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+                CONSTRAINT fk_purchase_products_purchase_combo FOREIGN KEY (purchase_combo_id) REFERENCES purchase_combos(id) ON DELETE CASCADE
+            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL);
-        $foreignKey->execute();
-        if (!$foreignKey->fetchColumn()) {
-            $pdo->exec('ALTER TABLE purchase_products ADD CONSTRAINT fk_purchase_products_purchase_combo FOREIGN KEY (purchase_combo_id) REFERENCES purchase_combos(id) ON DELETE CASCADE');
-        }
         return;
     }
 
-    $columns = array_column($pdo->query('PRAGMA table_info(purchase_products)')->fetchAll(), 'name');
-    if (in_array('purchase_name', $columns, true)) {
-        $pdo->exec('ALTER TABLE purchase_products DROP COLUMN purchase_name');
-    }
     $pdo->exec(<<<'SQL'
         CREATE TABLE IF NOT EXISTS purchase_combos (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -523,20 +228,18 @@ function ensurePurchaseComboSchema(PDO $pdo): void
         );
         CREATE INDEX IF NOT EXISTS idx_purchase_combos_purchase ON purchase_combos(purchase_id);
         CREATE INDEX IF NOT EXISTS idx_purchase_combos_combo ON purchase_combos(combo_name);
+        CREATE TABLE IF NOT EXISTS purchase_products (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            purchase_id TEXT NOT NULL REFERENCES purchases(id) ON UPDATE CASCADE ON DELETE CASCADE,
+            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+            quantity REAL NOT NULL,
+            subtotal REAL NOT NULL,
+            currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS')),
+            purchase_combo_id INTEGER NULL REFERENCES purchase_combos(id) ON DELETE CASCADE
+        );
+        CREATE INDEX IF NOT EXISTS idx_purchase_products_purchase ON purchase_products(purchase_id);
+        CREATE INDEX IF NOT EXISTS idx_purchase_products_purchase_combo ON purchase_products(purchase_combo_id);
         SQL);
-    $columns = array_column($pdo->query('PRAGMA table_info(purchase_products)')->fetchAll(), 'name');
-    $hasLegacyColumn = in_array('combo_item_id', $columns, true);
-    $hasCurrentColumn = in_array('purchase_combo_id', $columns, true);
-    if ($hasLegacyColumn && $hasCurrentColumn) {
-        throw new RuntimeException('Existen las columnas combo_item_id y purchase_combo_id; no se puede migrar sin arriesgar datos.');
-    }
-    if ($hasLegacyColumn) {
-        $pdo->exec('ALTER TABLE purchase_products RENAME COLUMN combo_item_id TO purchase_combo_id');
-    } elseif (!$hasCurrentColumn) {
-        $pdo->exec('ALTER TABLE purchase_products ADD COLUMN purchase_combo_id INTEGER NULL REFERENCES purchase_combos(id) ON DELETE CASCADE');
-    }
-    $pdo->exec('DROP INDEX IF EXISTS idx_purchase_products_combo_item');
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchase_products_purchase_combo ON purchase_products(purchase_combo_id)');
 }
 
 function ensureSalesSchema(PDO $pdo): void
@@ -610,31 +313,6 @@ function ensureSalesSchema(PDO $pdo): void
         foreach ($tables as $table) {
             $pdo->exec($table);
         }
-        $clientColumn = $pdo->query("SHOW COLUMNS FROM sales LIKE 'client_nickname'")->fetch();
-        if (!$clientColumn) {
-            $pdo->exec('ALTER TABLE sales ADD COLUMN client_nickname VARCHAR(80) NULL AFTER date');
-        }
-        $pdo->exec("INSERT IGNORE INTO clients(nickname) SELECT 'Cliente histórico' WHERE EXISTS (SELECT 1 FROM sales WHERE client_nickname IS NULL OR client_nickname = '')");
-        $pdo->exec("UPDATE sales SET client_nickname = 'Cliente histórico' WHERE client_nickname IS NULL OR client_nickname = ''");
-        $clientIndex = $pdo->query("SHOW INDEX FROM sales WHERE Key_name = 'idx_sales_client'")->fetch();
-        if (!$clientIndex) {
-            $pdo->exec('ALTER TABLE sales ADD KEY idx_sales_client (client_nickname)');
-        }
-        $clientForeignKey = $pdo->prepare(<<<'SQL'
-            SELECT CONSTRAINT_NAME
-            FROM information_schema.KEY_COLUMN_USAGE
-            WHERE CONSTRAINT_SCHEMA = DATABASE()
-              AND TABLE_NAME = 'sales'
-              AND COLUMN_NAME = 'client_nickname'
-              AND REFERENCED_TABLE_NAME = 'clients'
-            LIMIT 1
-            SQL);
-        $clientForeignKey->execute();
-        if (!$clientForeignKey->fetchColumn()) {
-            $pdo->exec('ALTER TABLE sales ADD CONSTRAINT fk_sales_client FOREIGN KEY (client_nickname) REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT');
-        }
-        migrateLegacySaleItems($pdo);
-        ensureLegacySalesPayments($pdo);
         return;
     }
 
@@ -645,6 +323,7 @@ function ensureSalesSchema(PDO $pdo): void
             client_nickname TEXT NOT NULL REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT
         );
         CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(date);
+        CREATE INDEX IF NOT EXISTS idx_sales_client ON sales(client_nickname);
         CREATE TABLE IF NOT EXISTS sale_payments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
@@ -680,160 +359,6 @@ function ensureSalesSchema(PDO $pdo): void
         );
         CREATE INDEX IF NOT EXISTS idx_sale_combo_products_product ON sale_combo_products(product_name);
         SQL);
-    $saleColumns = array_column($pdo->query('PRAGMA table_info(sales)')->fetchAll(), 'name');
-    if (!in_array('client_nickname', $saleColumns, true)) {
-        $pdo->exec('ALTER TABLE sales ADD COLUMN client_nickname TEXT NULL REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT');
-    }
-    $pdo->exec("INSERT OR IGNORE INTO clients(nickname) SELECT 'Cliente histórico' WHERE EXISTS (SELECT 1 FROM sales WHERE client_nickname IS NULL OR client_nickname = '')");
-    $pdo->exec("UPDATE sales SET client_nickname = 'Cliente histórico' WHERE client_nickname IS NULL OR client_nickname = ''");
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_sales_client ON sales(client_nickname)');
-    migrateLegacySaleItems($pdo);
-    ensureLegacySalesPayments($pdo);
-}
-
-function migrateLegacySaleItems(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    if ($mysql) {
-        $tableExists = $pdo->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?');
-        $tableExists->execute(['sale_items']);
-        $hasLegacyItems = (int)$tableExists->fetchColumn() > 0;
-        $tableExists->closeCursor();
-        $tableExists->execute(['sale_combo_item_products']);
-        $hasLegacyComponents = (int)$tableExists->fetchColumn() > 0;
-        $tableExists->closeCursor();
-    } else {
-        $tableExists = $pdo->prepare("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?");
-        $tableExists->execute(['sale_items']);
-        $hasLegacyItems = (int)$tableExists->fetchColumn() > 0;
-        $tableExists->closeCursor();
-        $tableExists->execute(['sale_combo_item_products']);
-        $hasLegacyComponents = (int)$tableExists->fetchColumn() > 0;
-        $tableExists->closeCursor();
-    }
-    if (!$hasLegacyItems) {
-        if ($hasLegacyComponents) {
-            throw new RuntimeException('Existe sale_combo_item_products sin sale_items; no se puede migrar sin arriesgar datos.');
-        }
-        return;
-    }
-
-    $invalidItems = (int)$pdo->query("SELECT COUNT(*) FROM sale_items WHERE item_type IS NULL OR item_type NOT IN ('product', 'combo')")->fetchColumn();
-    if ($invalidItems > 0) {
-        throw new RuntimeException('Hay artículos de venta históricos con un tipo desconocido; se conservaron las tablas antiguas.');
-    }
-
-    if ($hasLegacyComponents) {
-        $invalidComponents = (int)$pdo->query(<<<'SQL'
-            SELECT COUNT(*)
-            FROM sale_combo_item_products snapshot
-            LEFT JOIN sale_items item ON item.id = snapshot.sale_item_id
-            WHERE item.id IS NULL OR item.item_type <> 'combo'
-            SQL)->fetchColumn();
-        if ($invalidComponents > 0) {
-            throw new RuntimeException('Hay componentes históricos de combos enlazados a artículos que no son combos; corrige esas relaciones antes de migrar las ventas.');
-        }
-    }
-
-    $pdo->exec(<<<'SQL'
-        INSERT INTO sale_products(id, sale_id, product_name, quantity, unit_price_usd)
-        SELECT legacy.id, legacy.sale_id, legacy.product_name, legacy.quantity, legacy.unit_price_usd
-        FROM sale_items legacy
-        WHERE legacy.item_type = 'product'
-          AND NOT EXISTS (SELECT 1 FROM sale_products current WHERE current.id = legacy.id)
-        SQL);
-    $pdo->exec(<<<'SQL'
-        INSERT INTO sale_combos(id, sale_id, combo_name, quantity, unit_price_usd)
-        SELECT legacy.id, legacy.sale_id, legacy.combo_name, legacy.quantity, legacy.unit_price_usd
-        FROM sale_items legacy
-        WHERE legacy.item_type = 'combo'
-          AND NOT EXISTS (SELECT 1 FROM sale_combos current WHERE current.id = legacy.id)
-        SQL);
-
-    $invalidProducts = (int)$pdo->query(<<<'SQL'
-        SELECT COUNT(*)
-        FROM sale_items legacy
-        LEFT JOIN sale_products current ON current.id = legacy.id
-        WHERE legacy.item_type = 'product'
-          AND (current.id IS NULL OR current.sale_id <> legacy.sale_id OR current.product_name <> legacy.product_name
-               OR current.quantity <> legacy.quantity OR current.unit_price_usd <> legacy.unit_price_usd)
-        SQL)->fetchColumn();
-    $invalidCombos = (int)$pdo->query(<<<'SQL'
-        SELECT COUNT(*)
-        FROM sale_items legacy
-        LEFT JOIN sale_combos current ON current.id = legacy.id
-        WHERE legacy.item_type = 'combo'
-          AND (current.id IS NULL OR current.sale_id <> legacy.sale_id OR current.combo_name <> legacy.combo_name
-               OR current.quantity <> legacy.quantity OR current.unit_price_usd <> legacy.unit_price_usd)
-        SQL)->fetchColumn();
-    if ($invalidProducts > 0 || $invalidCombos > 0) {
-        throw new RuntimeException('No se pudieron verificar los artículos migrados de ventas; se conservaron las tablas antiguas.');
-    }
-
-    if ($hasLegacyComponents) {
-        $pdo->exec(<<<'SQL'
-            INSERT INTO sale_combo_products(sale_combo_id, product_name, quantity)
-            SELECT snapshot.sale_item_id, snapshot.product_name, snapshot.quantity
-            FROM sale_combo_item_products snapshot
-            WHERE NOT EXISTS (
-                SELECT 1 FROM sale_combo_products current
-                WHERE current.sale_combo_id = snapshot.sale_item_id AND current.product_name = snapshot.product_name
-            )
-            SQL);
-        $invalidSnapshots = (int)$pdo->query(<<<'SQL'
-            SELECT COUNT(*)
-            FROM sale_combo_item_products legacy
-            LEFT JOIN sale_combo_products current
-              ON current.sale_combo_id = legacy.sale_item_id AND current.product_name = legacy.product_name
-            WHERE current.sale_combo_id IS NULL OR current.quantity <> legacy.quantity
-            SQL)->fetchColumn();
-        if ($invalidSnapshots > 0) {
-            throw new RuntimeException('No se pudieron verificar las instantáneas de combos vendidos; se conservaron las tablas antiguas.');
-        }
-        $pdo->exec('DROP TABLE sale_combo_item_products');
-    }
-    $pdo->exec('DROP TABLE sale_items');
-}
-
-function ensureLegacySalesPayments(PDO $pdo): void
-{
-    $pdo->exec(<<<'SQL'
-        INSERT INTO sale_payments(sale_id, amount, currency, exchange_rate)
-        SELECT totals.sale_id, totals.total_usd, 'USD', 1
-        FROM (
-            SELECT sale_lines.sale_id, SUM(sale_lines.subtotal_usd) AS total_usd
-            FROM (
-                SELECT sale_id, quantity * unit_price_usd AS subtotal_usd FROM sale_products
-                UNION ALL
-                SELECT sale_id, quantity * unit_price_usd AS subtotal_usd FROM sale_combos
-            ) sale_lines
-            GROUP BY sale_lines.sale_id
-        ) totals
-        WHERE totals.total_usd > 0
-          AND NOT EXISTS (SELECT 1 FROM sale_payments p WHERE p.sale_id = totals.sale_id)
-        SQL);
-}
-
-function databaseTableExists(PDO $pdo, string $table): bool
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $stmt = $pdo->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?');
-        $stmt->execute([$table]);
-        return $stmt->fetchColumn() !== false;
-    }
-
-    $stmt = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
-    $stmt->execute([$table]);
-    return $stmt->fetchColumn() !== false;
-}
-
-function databaseTableColumns(PDO $pdo, string $table): array
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        return array_map('strval', array_column($pdo->query("SHOW COLUMNS FROM {$table}")->fetchAll(), 'Field'));
-    }
-
-    return array_map('strval', array_column($pdo->query("PRAGMA table_info({$table})")->fetchAll(), 'name'));
 }
 
 function ensureWithdrawalSchema(PDO $pdo): void
@@ -933,411 +458,9 @@ function ensureWithdrawalSchema(PDO $pdo): void
             SQL);
     }
 
-    migrateLegacyWithdrawals($pdo);
 }
 
-function migrateLegacyWithdrawals(PDO $pdo): void
-{
-    $hasProducts = databaseTableExists($pdo, 'stock_withdrawals');
-    $hasCombos = databaseTableExists($pdo, 'stock_combo_withdrawals');
-    $hasComboProducts = databaseTableExists($pdo, 'stock_combo_withdrawal_products');
-    if (!$hasProducts && !$hasCombos) {
-        if ($hasComboProducts) {
-            throw new RuntimeException('Existe stock_combo_withdrawal_products sin stock_combo_withdrawals; no se puede migrar sin arriesgar datos.');
-        }
-        return;
-    }
-    if ($hasComboProducts && !$hasCombos) {
-        throw new RuntimeException('Existe stock_combo_withdrawal_products sin stock_combo_withdrawals; no se puede migrar sin arriesgar datos.');
-    }
 
-    $productColumns = $hasProducts ? databaseTableColumns($pdo, 'stock_withdrawals') : [];
-    $comboColumns = $hasCombos ? databaseTableColumns($pdo, 'stock_combo_withdrawals') : [];
-    $componentColumns = $hasComboProducts ? databaseTableColumns($pdo, 'stock_combo_withdrawal_products') : [];
-    foreach ([
-        'stock_withdrawals' => [$hasProducts, $productColumns, ['id', 'product_name', 'date', 'quantity', 'reason']],
-        'stock_combo_withdrawals' => [$hasCombos, $comboColumns, ['id', 'combo_name', 'date', 'quantity', 'reason']],
-        'stock_combo_withdrawal_products' => [$hasComboProducts, $componentColumns, ['withdrawal_id', 'product_name', 'quantity']],
-    ] as [$exists, $columns, $required]) {
-        if ($exists && array_diff($required, $columns)) {
-            throw new RuntimeException('Una tabla histórica de retiros no tiene las columnas esperadas; se conservaron los datos originales.');
-        }
-    }
-
-    if ($hasComboProducts) {
-        $invalidComponents = (int)$pdo->query(<<<'SQL'
-            SELECT COUNT(*)
-            FROM stock_combo_withdrawal_products snapshot
-            LEFT JOIN stock_combo_withdrawals legacy ON legacy.id = snapshot.withdrawal_id
-            WHERE legacy.id IS NULL OR legacy.quantity <= 0 OR snapshot.quantity <= 0
-            SQL)->fetchColumn();
-        if ($invalidComponents > 0) {
-            throw new RuntimeException('Hay componentes históricos de retiros de combos sin una línea válida; se conservaron las tablas antiguas.');
-        }
-    }
-
-    $productSalePrice = in_array('sale_price_usd', $productColumns, true) ? 'legacy.sale_price_usd' : 'NULL';
-    $productUserEmail = in_array('user_email', $productColumns, true) ? 'legacy.user_email' : 'NULL';
-    $comboSalePrice = in_array('sale_price_usd', $comboColumns, true) ? 'legacy.sale_price_usd' : 'NULL';
-    $comboUserEmail = in_array('user_email', $comboColumns, true) ? 'legacy.user_email' : 'NULL';
-    $productIdOffset = $hasProducts ? (int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM stock_withdrawals')->fetchColumn() : 0;
-    $ownsTransaction = !$pdo->inTransaction();
-    if ($ownsTransaction) {
-        $pdo->beginTransaction();
-    }
-
-    try {
-        if ($hasProducts) {
-            $pdo->exec(<<<SQL
-                INSERT INTO withdrawals(id, date, reason, user_email)
-                SELECT legacy.id, legacy.date, legacy.reason, {$productUserEmail}
-                FROM stock_withdrawals legacy
-                WHERE NOT EXISTS (SELECT 1 FROM withdrawals migrated WHERE migrated.id = legacy.id)
-                SQL);
-            $pdo->exec(<<<SQL
-                INSERT INTO withdrawal_products(id, withdrawal_id, product_name, quantity, sale_price_usd)
-                SELECT legacy.id, legacy.id, legacy.product_name, legacy.quantity, {$productSalePrice}
-                FROM stock_withdrawals legacy
-                WHERE NOT EXISTS (SELECT 1 FROM withdrawal_products migrated WHERE migrated.id = legacy.id)
-                SQL);
-            $invalidProducts = (int)$pdo->query(<<<SQL
-                SELECT COUNT(*)
-                FROM stock_withdrawals legacy
-                LEFT JOIN withdrawals header ON header.id = legacy.id
-                LEFT JOIN withdrawal_products item ON item.id = legacy.id
-                WHERE header.id IS NULL OR item.id IS NULL OR item.withdrawal_id <> legacy.id
-                   OR item.product_name <> legacy.product_name OR item.quantity <> legacy.quantity
-                   OR COALESCE(item.sale_price_usd, -1) <> COALESCE({$productSalePrice}, -1)
-                   OR header.date <> legacy.date OR header.reason <> legacy.reason
-                   OR NOT ((header.user_email = {$productUserEmail}) OR (header.user_email IS NULL AND {$productUserEmail} IS NULL))
-                SQL)->fetchColumn();
-            if ($invalidProducts > 0) {
-                throw new RuntimeException('No se pudieron verificar los retiros históricos de productos; se conservaron las tablas antiguas.');
-            }
-        }
-
-        if ($hasCombos) {
-            $insertHeaders = $pdo->prepare(<<<SQL
-                INSERT INTO withdrawals(id, date, reason, user_email)
-                SELECT ? + legacy.id, legacy.date, legacy.reason, {$comboUserEmail}
-                FROM stock_combo_withdrawals legacy
-                WHERE NOT EXISTS (SELECT 1 FROM withdrawals migrated WHERE migrated.id = ? + legacy.id)
-                SQL);
-            $insertHeaders->execute([$productIdOffset, $productIdOffset]);
-            $insertHeaders->closeCursor();
-
-            $insertCombos = $pdo->prepare(<<<SQL
-                INSERT INTO withdrawal_combos(id, withdrawal_id, combo_name, quantity, sale_price_usd)
-                SELECT legacy.id, ? + legacy.id, legacy.combo_name, legacy.quantity, {$comboSalePrice}
-                FROM stock_combo_withdrawals legacy
-                WHERE NOT EXISTS (SELECT 1 FROM withdrawal_combos migrated WHERE migrated.id = legacy.id)
-                SQL);
-            $insertCombos->execute([$productIdOffset]);
-            $insertCombos->closeCursor();
-
-            $invalidCombos = (int)$pdo->query(<<<SQL
-                SELECT COUNT(*)
-                FROM stock_combo_withdrawals legacy
-                LEFT JOIN withdrawals header ON header.id = {$productIdOffset} + legacy.id
-                LEFT JOIN withdrawal_combos item ON item.id = legacy.id
-                WHERE header.id IS NULL OR item.id IS NULL OR item.withdrawal_id <> {$productIdOffset} + legacy.id
-                   OR item.combo_name <> legacy.combo_name OR item.quantity <> legacy.quantity
-                   OR COALESCE(item.sale_price_usd, -1) <> COALESCE({$comboSalePrice}, -1)
-                   OR header.date <> legacy.date OR header.reason <> legacy.reason
-                   OR NOT ((header.user_email = {$comboUserEmail}) OR (header.user_email IS NULL AND {$comboUserEmail} IS NULL))
-                SQL)->fetchColumn();
-            if ($invalidCombos > 0) {
-                throw new RuntimeException('No se pudieron verificar los retiros históricos de combos; se conservaron las tablas antiguas.');
-            }
-        }
-
-        if ($hasComboProducts) {
-            $pdo->exec(<<<'SQL'
-                INSERT INTO withdrawal_combo_products(withdrawal_combo_id, product_name, quantity)
-                SELECT snapshot.withdrawal_id, snapshot.product_name, snapshot.quantity / legacy.quantity
-                FROM stock_combo_withdrawal_products snapshot
-                JOIN stock_combo_withdrawals legacy ON legacy.id = snapshot.withdrawal_id
-                WHERE NOT EXISTS (
-                    SELECT 1 FROM withdrawal_combo_products migrated
-                    WHERE migrated.withdrawal_combo_id = snapshot.withdrawal_id
-                      AND migrated.product_name = snapshot.product_name
-                )
-                SQL);
-            $invalidSnapshots = (int)$pdo->query(<<<'SQL'
-                SELECT COUNT(*)
-                FROM stock_combo_withdrawal_products legacy
-                JOIN stock_combo_withdrawals old_combo ON old_combo.id = legacy.withdrawal_id
-                LEFT JOIN withdrawal_combo_products migrated
-                  ON migrated.withdrawal_combo_id = legacy.withdrawal_id AND migrated.product_name = legacy.product_name
-                WHERE migrated.withdrawal_combo_id IS NULL
-                   OR ABS(migrated.quantity * old_combo.quantity - legacy.quantity) > 0.000001
-                SQL)->fetchColumn();
-            if ($invalidSnapshots > 0) {
-                throw new RuntimeException('No se pudieron verificar las instantáneas de combos retirados; se conservaron las tablas antiguas.');
-            }
-        }
-
-        if ($ownsTransaction) {
-            $pdo->commit();
-        }
-    } catch (Throwable $error) {
-        if ($ownsTransaction && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $error;
-    }
-
-    if ($hasComboProducts) {
-        $pdo->exec('DROP TABLE stock_combo_withdrawal_products');
-    }
-    if ($hasCombos) {
-        $pdo->exec('DROP TABLE stock_combo_withdrawals');
-    }
-    if ($hasProducts) {
-        $pdo->exec('DROP TABLE stock_withdrawals');
-    }
-}
-
-function ensureProductPricingColumns(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
-        $hasLegacyPrice = in_array('price_usd', $columns, true);
-        $hasFiadoPrice = in_array('fiado_price_usd', $columns, true);
-        $copyLegacySalePrice = $hasLegacyPrice;
-        if ($hasLegacyPrice && !$hasFiadoPrice) {
-            $pdo->exec('ALTER TABLE products CHANGE COLUMN price_usd fiado_price_usd DOUBLE NOT NULL DEFAULT 0');
-            $hasFiadoPrice = true;
-            $hasLegacyPrice = false;
-            $copyLegacySalePrice = true;
-        }
-        if (!$hasFiadoPrice) {
-            $pdo->exec('ALTER TABLE products ADD COLUMN fiado_price_usd DOUBLE NOT NULL DEFAULT 0');
-        }
-        if (!in_array('sale_price_usd', $columns, true)) {
-            $pdo->exec('ALTER TABLE products ADD COLUMN sale_price_usd DOUBLE NOT NULL DEFAULT 0');
-        }
-        if (!in_array('unit', $columns, true)) {
-            $pdo->exec("ALTER TABLE products ADD COLUMN unit VARCHAR(8) NOT NULL DEFAULT 'unit'");
-        }
-        if (!in_array('allow_decimals', $columns, true)) {
-            $pdo->exec('ALTER TABLE products ADD COLUMN allow_decimals TINYINT(1) NOT NULL DEFAULT 1');
-        }
-        if ($copyLegacySalePrice) {
-            $sourceColumn = $hasLegacyPrice ? 'price_usd' : 'fiado_price_usd';
-            $pdo->exec("UPDATE products SET sale_price_usd = {$sourceColumn}");
-        }
-        if ($hasLegacyPrice) {
-            $pdo->exec('ALTER TABLE products DROP COLUMN price_usd');
-        }
-
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM fiado_products')->fetchAll(), 'Field');
-        if (in_array('product_price_usd', $columns, true)) {
-            if (in_array('product_fiado_price_usd', $columns, true)) {
-                $pdo->exec('UPDATE fiado_products SET product_fiado_price_usd = product_price_usd');
-                $pdo->exec('ALTER TABLE fiado_products DROP COLUMN product_price_usd');
-            } else {
-                $pdo->exec('ALTER TABLE fiado_products CHANGE COLUMN product_price_usd product_fiado_price_usd DOUBLE NOT NULL');
-            }
-        }
-        return;
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    $hasLegacyPrice = in_array('price_usd', $columns, true);
-    $hasFiadoPrice = in_array('fiado_price_usd', $columns, true);
-    $copyLegacySalePrice = $hasLegacyPrice;
-    if ($hasLegacyPrice && !$hasFiadoPrice) {
-        $pdo->exec('ALTER TABLE products RENAME COLUMN price_usd TO fiado_price_usd');
-        $hasFiadoPrice = true;
-        $hasLegacyPrice = false;
-        $copyLegacySalePrice = true;
-    }
-    if (!$hasFiadoPrice) {
-        $pdo->exec('ALTER TABLE products ADD COLUMN fiado_price_usd REAL NOT NULL DEFAULT 0');
-    }
-    if (!in_array('sale_price_usd', $columns, true)) {
-        $pdo->exec('ALTER TABLE products ADD COLUMN sale_price_usd REAL NOT NULL DEFAULT 0');
-    }
-    if (!in_array('unit', $columns, true)) {
-        $pdo->exec("ALTER TABLE products ADD COLUMN unit TEXT NOT NULL DEFAULT 'unit' CHECK(unit IN ('unit', 'kg', 'l'))");
-    }
-    if (!in_array('allow_decimals', $columns, true)) {
-        $pdo->exec('ALTER TABLE products ADD COLUMN allow_decimals INTEGER NOT NULL DEFAULT 1 CHECK(allow_decimals IN (0, 1))');
-    }
-    if ($copyLegacySalePrice) {
-        $sourceColumn = $hasLegacyPrice ? 'price_usd' : 'fiado_price_usd';
-        $pdo->exec("UPDATE products SET sale_price_usd = {$sourceColumn}");
-    }
-    if ($hasLegacyPrice) {
-        $pdo->exec('ALTER TABLE products DROP COLUMN price_usd');
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(fiado_products)')->fetchAll(), 'name');
-    if (in_array('product_price_usd', $columns, true)) {
-        if (in_array('product_fiado_price_usd', $columns, true)) {
-            $pdo->exec('UPDATE fiado_products SET product_fiado_price_usd = product_price_usd');
-            $pdo->exec('ALTER TABLE fiado_products DROP COLUMN product_price_usd');
-        } else {
-            $pdo->exec('ALTER TABLE fiado_products RENAME COLUMN product_price_usd TO product_fiado_price_usd');
-        }
-    }
-}
-
-function ensureProductMetadataColumns(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
-        if (!in_array('presentation', $columns, true)) {
-            $pdo->exec("ALTER TABLE products ADD COLUMN presentation VARCHAR(80) NOT NULL DEFAULT ''");
-        }
-        if (!in_array('aliases', $columns, true)) {
-            $pdo->exec('ALTER TABLE products ADD COLUMN aliases TEXT NULL');
-        }
-        migrateProductPurchaseNamesToAliases($pdo);
-        return;
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    if (!in_array('presentation', $columns, true)) {
-        $pdo->exec("ALTER TABLE products ADD COLUMN presentation TEXT NOT NULL DEFAULT ''");
-    }
-    if (!in_array('aliases', $columns, true)) {
-        $pdo->exec("ALTER TABLE products ADD COLUMN aliases TEXT NOT NULL DEFAULT '[]'");
-    }
-    migrateProductPurchaseNamesToAliases($pdo);
-}
-
-function migrateProductPurchaseNamesToAliases(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    $columns = $mysql
-        ? array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field')
-        : array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    if (!in_array('purchase_name', $columns, true)) {
-        return;
-    }
-
-    $products = $pdo->query('SELECT name, purchase_name, aliases FROM products')->fetchAll();
-    $update = $pdo->prepare('UPDATE products SET aliases = ? WHERE name = ?');
-    foreach ($products as $product) {
-        $purchaseName = trim((string)$product['purchase_name']);
-        $productName = (string)$product['name'];
-        $aliases = productAliasesFromStorage($product['aliases'] ?? null);
-        if ($purchaseName !== '') {
-            array_unshift($aliases, $purchaseName);
-        }
-        $aliases = productAliasesFromInput($aliases, $productName);
-        $update->execute([json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $product['name']]);
-    }
-    $pdo->exec('ALTER TABLE products DROP COLUMN purchase_name');
-}
-
-function migrateOfficialNamesToAliases(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    $columns = $mysql
-        ? array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field')
-        : array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    if (!in_array('official_name', $columns, true)) {
-        return;
-    }
-
-    $products = $pdo->query('SELECT name, official_name, aliases FROM products')->fetchAll();
-    $update = $pdo->prepare('UPDATE products SET aliases = ? WHERE name = ?');
-    foreach ($products as $product) {
-        $officialName = trim((string)$product['official_name']);
-        if ($officialName === '' || mb_strtolower($officialName, 'UTF-8') === mb_strtolower((string)$product['name'], 'UTF-8')) {
-            continue;
-        }
-        $aliases = productAliasesFromStorage($product['aliases'] ?? null);
-        $seenAliases = array_fill_keys(array_map(static fn(string $alias): string => mb_strtolower($alias, 'UTF-8'), $aliases), true);
-        if (!isset($seenAliases[mb_strtolower($officialName, 'UTF-8')])) {
-            $aliases[] = $officialName;
-        }
-        $update->execute([json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $product['name']]);
-    }
-    $pdo->exec('ALTER TABLE products DROP COLUMN official_name');
-}
-
-function ensureProductIdentityColumns(PDO $pdo): void
-{
-    migrateOfficialNamesToAliases($pdo);
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
-        if (!in_array('code', $columns, true)) {
-            $pdo->exec('ALTER TABLE products ADD COLUMN code VARCHAR(80) NULL');
-        }
-        $codeRows = $pdo->query("SELECT name FROM products WHERE code IS NULL OR code = '' ORDER BY name")->fetchAll(PDO::FETCH_COLUMN);
-        $updateCode = $pdo->prepare('UPDATE products SET code = ? WHERE name = ?');
-        foreach ($codeRows as $index => $productKey) {
-            $updateCode->execute([sprintf('LEGACY-%06d', $index + 1), $productKey]);
-        }
-        $primary = $pdo->query("SHOW INDEX FROM products WHERE Key_name = 'PRIMARY'")->fetch();
-        if (($primary['Column_name'] ?? '') !== 'code') {
-            $productKeyIndex = $pdo->query("SHOW INDEX FROM products WHERE Key_name = 'uq_products_product_key'")->fetch();
-            if (!$productKeyIndex) {
-                $pdo->exec('ALTER TABLE products ADD UNIQUE KEY uq_products_product_key (name)');
-            }
-            $pdo->exec('ALTER TABLE products DROP PRIMARY KEY, MODIFY code VARCHAR(80) NOT NULL, ADD PRIMARY KEY (code)');
-        }
-        return;
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    if (in_array('code', $columns, true)) {
-        return;
-    }
-
-    $products = $pdo->query('SELECT * FROM products ORDER BY name')->fetchAll();
-    $pdo->exec('PRAGMA foreign_keys = OFF');
-    try {
-        $pdo->beginTransaction();
-        $pdo->exec(<<<'SQL'
-            CREATE TABLE products_new (
-                code TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-                name TEXT NOT NULL COLLATE NOCASE UNIQUE,
-                fiado_price_usd REAL NOT NULL DEFAULT 0,
-                sale_price_usd REAL NOT NULL DEFAULT 0,
-                category_name TEXT REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
-                brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
-                presentation TEXT NOT NULL DEFAULT '',
-                aliases TEXT NOT NULL DEFAULT '[]',
-                unit TEXT NOT NULL DEFAULT 'unit' CHECK(unit IN ('unit', 'kg', 'l')),
-                allow_decimals INTEGER NOT NULL DEFAULT 1 CHECK(allow_decimals IN (0, 1))
-            )
-            SQL);
-        $insert = $pdo->prepare('INSERT INTO products_new(code, name, fiado_price_usd, sale_price_usd, category_name, brand_name, presentation, aliases, unit, allow_decimals) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-        foreach ($products as $index => $product) {
-            $insert->execute([
-                sprintf('LEGACY-%06d', $index + 1),
-                $product['name'],
-                $product['fiado_price_usd'],
-                $product['sale_price_usd'],
-                $product['category_name'] ?? null,
-                $product['brand_name'] ?? $product['brand'] ?? null,
-                $product['presentation'] ?? '',
-                $product['aliases'] ?? '[]',
-                $product['unit'] ?? 'unit',
-                $product['allow_decimals'] ?? 1,
-            ]);
-        }
-        $pdo->exec('DROP TABLE products');
-        $pdo->exec('ALTER TABLE products_new RENAME TO products');
-        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name)');
-        $pdo->commit();
-    } catch (Throwable $error) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $error;
-    } finally {
-        $pdo->exec('PRAGMA foreign_keys = ON');
-    }
-    if ($pdo->query('PRAGMA foreign_key_check')->fetch()) {
-        throw new RuntimeException('La migración de códigos dejó referencias de productos inválidas.');
-    }
-}
 
 function productAliasesFromStorage(mixed $value): array
 {
@@ -1507,212 +630,6 @@ function productStorageKey(PDO $pdo, string $officialName, string $code): string
     return $key;
 }
 
-function ensureBrandSchema(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    if ($mysql) {
-        $pdo->exec('CREATE TABLE IF NOT EXISTS brands (name VARCHAR(100) NOT NULL PRIMARY KEY) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci');
-        $columns = array_fill_keys(array_map('strval', array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field')), true);
-    } else {
-        $pdo->exec('CREATE TABLE IF NOT EXISTS brands (name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL)');
-        $columns = array_fill_keys(array_map('strval', array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name')), true);
-    }
-
-    foreach (['brand', 'brand_name'] as $column) {
-        if (!isset($columns[$column])) {
-            continue;
-        }
-        $insertMode = $mysql ? 'INSERT IGNORE' : 'INSERT OR IGNORE';
-        $pdo->exec("{$insertMode} INTO brands(name) SELECT DISTINCT TRIM({$column}) FROM products WHERE TRIM({$column}) <> ''");
-    }
-    ensureProductBrandNameColumn($pdo);
-}
-
-function ensureProductBrandNameColumn(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    if ($mysql) {
-        $columns = array_fill_keys(array_map('strval', array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field')), true);
-        if (!isset($columns['brand_name'])) {
-            $pdo->exec('ALTER TABLE products ADD COLUMN brand_name VARCHAR(100) NULL');
-        }
-        if (isset($columns['brand'])) {
-            if (isset($columns['brand_name'])) {
-                $conflicts = (int)$pdo->query("SELECT COUNT(*) FROM products WHERE TRIM(brand) <> '' AND brand_name IS NOT NULL AND TRIM(brand_name) <> '' AND LOWER(TRIM(brand)) <> LOWER(TRIM(brand_name))")->fetchColumn();
-                if ($conflicts > 0) {
-                    throw new RuntimeException('products contiene brand y brand_name con valores distintos; no se puede migrar sin arriesgar datos.');
-                }
-                $pdo->exec("UPDATE products SET brand_name = COALESCE(NULLIF(TRIM(brand_name), ''), NULLIF(TRIM(brand), ''))");
-            } else {
-                $pdo->exec("UPDATE products SET brand_name = NULLIF(TRIM(brand), '')");
-            }
-            $pdo->exec('ALTER TABLE products DROP COLUMN brand');
-        }
-        $index = $pdo->query("SHOW INDEX FROM products WHERE Key_name = 'idx_products_brand_name'")->fetch();
-        if (!$index) {
-            $pdo->exec('ALTER TABLE products ADD KEY idx_products_brand_name (brand_name)');
-        }
-        $foreignKey = $pdo->prepare(<<<'SQL'
-            SELECT column_usage.CONSTRAINT_NAME, referential_constraint.DELETE_RULE
-            FROM information_schema.KEY_COLUMN_USAGE column_usage
-            JOIN information_schema.REFERENTIAL_CONSTRAINTS referential_constraint
-              ON referential_constraint.CONSTRAINT_SCHEMA = column_usage.CONSTRAINT_SCHEMA
-             AND referential_constraint.TABLE_NAME = column_usage.TABLE_NAME
-             AND referential_constraint.CONSTRAINT_NAME = column_usage.CONSTRAINT_NAME
-            WHERE column_usage.CONSTRAINT_SCHEMA = DATABASE()
-              AND column_usage.TABLE_NAME = 'products'
-              AND column_usage.COLUMN_NAME = 'brand_name'
-              AND column_usage.REFERENCED_TABLE_NAME = 'brands'
-              AND column_usage.REFERENCED_COLUMN_NAME = 'name'
-            SQL);
-        $foreignKey->execute();
-        $brandForeignKey = $foreignKey->fetch();
-        if ($brandForeignKey && strtoupper((string)$brandForeignKey['DELETE_RULE']) !== 'SET NULL') {
-            $constraintName = str_replace('`', '``', (string)$brandForeignKey['CONSTRAINT_NAME']);
-            $pdo->exec("ALTER TABLE products DROP FOREIGN KEY `{$constraintName}`");
-            $brandForeignKey = false;
-        }
-        if (!$brandForeignKey) {
-            $pdo->exec('ALTER TABLE products ADD CONSTRAINT fk_products_brand FOREIGN KEY (brand_name) REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL');
-        }
-        return;
-    }
-
-    $columns = array_fill_keys(array_map('strval', array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name')), true);
-    if (!isset($columns['brand_name'])) {
-        $pdo->exec('ALTER TABLE products ADD COLUMN brand_name TEXT NULL REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL');
-    }
-    if (isset($columns['brand'])) {
-        if (isset($columns['brand_name'])) {
-            $conflicts = (int)$pdo->query("SELECT COUNT(*) FROM products WHERE TRIM(brand) <> '' AND brand_name IS NOT NULL AND TRIM(brand_name) <> '' AND LOWER(TRIM(brand)) <> LOWER(TRIM(brand_name))")->fetchColumn();
-            if ($conflicts > 0) {
-                throw new RuntimeException('products contiene brand y brand_name con valores distintos; no se puede migrar sin arriesgar datos.');
-            }
-            $pdo->exec("UPDATE products SET brand_name = COALESCE(NULLIF(TRIM(brand_name), ''), NULLIF(TRIM(brand), ''))");
-        } else {
-            $pdo->exec("UPDATE products SET brand_name = NULLIF(TRIM(brand), '')");
-        }
-        $pdo->exec('ALTER TABLE products DROP COLUMN brand');
-    }
-    ensureSqliteProductBrandForeignKey($pdo);
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name)');
-}
-
-function ensureSqliteProductBrandForeignKey(PDO $pdo): void
-{
-    $foreignKeys = $pdo->query('PRAGMA foreign_key_list(products)')->fetchAll();
-    $brandForeignKey = array_values(array_filter(
-        $foreignKeys,
-        static fn(array $key): bool => $key['table'] === 'brands' && $key['from'] === 'brand_name' && $key['to'] === 'name'
-    ))[0] ?? null;
-    if ($brandForeignKey && strtoupper((string)$brandForeignKey['on_delete']) === 'SET NULL') {
-        return;
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    if (!in_array('code', $columns, true)) {
-        ensureProductIdentityColumns($pdo);
-    }
-
-    $pdo->exec('PRAGMA foreign_keys = OFF');
-    try {
-        $pdo->beginTransaction();
-        $pdo->exec(<<<'SQL'
-            CREATE TABLE products_brand_name_new (
-                code TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-                name TEXT UNIQUE COLLATE NOCASE NOT NULL,
-                fiado_price_usd REAL NOT NULL DEFAULT 0,
-                sale_price_usd REAL NOT NULL DEFAULT 0,
-                category_name TEXT REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
-                brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
-                presentation TEXT NOT NULL DEFAULT '',
-                aliases TEXT NOT NULL DEFAULT '[]',
-                unit TEXT NOT NULL DEFAULT 'unit' CHECK(unit IN ('unit', 'kg', 'l')),
-                allow_decimals INTEGER NOT NULL DEFAULT 1 CHECK(allow_decimals IN (0, 1))
-            );
-            INSERT INTO products_brand_name_new(code, name, fiado_price_usd, sale_price_usd, category_name, brand_name, presentation, aliases, unit, allow_decimals)
-            SELECT code, name, fiado_price_usd, sale_price_usd, category_name, brand_name, presentation, aliases, unit, allow_decimals FROM products;
-            DROP TABLE products;
-            ALTER TABLE products_brand_name_new RENAME TO products;
-            CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name);
-            CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name);
-            SQL);
-        $pdo->commit();
-    } catch (Throwable $error) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $error;
-    } finally {
-        $pdo->exec('PRAGMA foreign_keys = ON');
-    }
-
-    if ($pdo->query('PRAGMA foreign_key_check')->fetch()) {
-        throw new RuntimeException('La migración de marca dejó referencias de productos inválidas.');
-    }
-}
-
-function ensureProductInitialStockColumn(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM products')->fetchAll(), 'Field');
-        if (!in_array('initial_stock', $columns, true)) {
-            $pdo->exec('ALTER TABLE products ADD COLUMN initial_stock DOUBLE NOT NULL DEFAULT 0');
-        }
-        $legacyTable = $pdo->prepare(<<<'SQL'
-            SELECT COUNT(*)
-            FROM information_schema.TABLES
-            WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'product_opening_stocks'
-            SQL);
-        $legacyTable->execute();
-        if ((int)$legacyTable->fetchColumn() > 0) {
-            $pdo->exec(<<<'SQL'
-                UPDATE products product
-                JOIN product_opening_stocks opening ON opening.product_name = product.name
-                SET product.initial_stock = opening.quantity
-                SQL);
-            $pdo->exec('DROP TABLE product_opening_stocks');
-        }
-        return;
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(products)')->fetchAll(), 'name');
-    $legacyTableExists = $pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product_opening_stocks'")->fetchColumn() !== false;
-    $ownsTransaction = !$pdo->inTransaction();
-    try {
-        if ($ownsTransaction) {
-            $pdo->beginTransaction();
-        }
-        if (!in_array('initial_stock', $columns, true)) {
-            $pdo->exec('ALTER TABLE products ADD COLUMN initial_stock REAL NOT NULL DEFAULT 0 CHECK(initial_stock >= 0)');
-        }
-        if ($legacyTableExists) {
-            $pdo->exec(<<<'SQL'
-                UPDATE products
-                SET initial_stock = (
-                    SELECT opening.quantity
-                    FROM product_opening_stocks opening
-                    WHERE opening.product_name = products.name
-                )
-                WHERE EXISTS (
-                    SELECT 1
-                    FROM product_opening_stocks opening
-                    WHERE opening.product_name = products.name
-                )
-                SQL);
-            $pdo->exec('DROP TABLE product_opening_stocks');
-        }
-        if ($ownsTransaction) {
-            $pdo->commit();
-        }
-    } catch (Throwable $error) {
-        if ($ownsTransaction && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $error;
-    }
-}
-
 function localConfig(?string $configPath = null): array
 {
     $configPath ??= __DIR__ . '/storage/config.local.php';
@@ -1748,37 +665,11 @@ function rolePermissionCatalog(): array
 
 function ensureRoleSchema(PDO $pdo): void
 {
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    if ($mysql) {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM users')->fetchAll(), 'Field');
-        if (!in_array('role_name', $columns, true)) {
-            $pdo->exec('ALTER TABLE users ADD COLUMN role_name VARCHAR(80) NULL');
-        }
-        $index = $pdo->query("SHOW INDEX FROM users WHERE Key_name = 'idx_users_role_name'")->fetch();
-        if (!$index) {
-            $pdo->exec('ALTER TABLE users ADD KEY idx_users_role_name (role_name)');
-        }
-        $foreignKey = $pdo->prepare(<<<'SQL'
-            SELECT CONSTRAINT_NAME
-            FROM information_schema.KEY_COLUMN_USAGE
-            WHERE CONSTRAINT_SCHEMA = DATABASE()
-              AND TABLE_NAME = 'users'
-              AND COLUMN_NAME = 'role_name'
-              AND REFERENCED_TABLE_NAME = 'roles'
-              AND REFERENCED_COLUMN_NAME = 'name'
-            SQL);
-        $foreignKey->execute();
-        if (!$foreignKey->fetchColumn()) {
-            $pdo->exec('ALTER TABLE users ADD CONSTRAINT fk_users_role FOREIGN KEY (role_name) REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT');
-        }
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
         $pdo->exec("INSERT IGNORE INTO roles(name, is_system) VALUES ('Administrador', 1)");
         $pdo->exec("UPDATE roles SET is_system = 1 WHERE name = 'Administrador'");
         $insertPermission = $pdo->prepare('INSERT IGNORE INTO role_permissions(role_name, permission) VALUES (?, ?)');
     } else {
-        $columns = array_column($pdo->query('PRAGMA table_info(users)')->fetchAll(), 'name');
-        if (!in_array('role_name', $columns, true)) {
-            $pdo->exec('ALTER TABLE users ADD COLUMN role_name TEXT NULL REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT');
-        }
         $pdo->exec('CREATE INDEX IF NOT EXISTS idx_users_role_name ON users(role_name)');
         $pdo->exec("INSERT OR IGNORE INTO roles(name, is_system) VALUES ('Administrador', 1)");
         $pdo->exec("UPDATE roles SET is_system = 1 WHERE name = 'Administrador'");
@@ -1788,7 +679,6 @@ function ensureRoleSchema(PDO $pdo): void
     foreach (array_keys(rolePermissionCatalog()) as $permission) {
         $insertPermission->execute(['Administrador', $permission]);
     }
-    $pdo->exec("UPDATE users SET role_name = 'Administrador' WHERE role_name IS NULL OR role_name = ''");
 }
 
 function getRolePermissions(PDO $pdo, string $roleName): array
@@ -1897,196 +787,10 @@ function ensureDelegatedPermissions(PDO $pdo, array $permissions): void
     }
 }
 
-function migrateAppSettingsSchema(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $stmt = $pdo->prepare("SELECT 1 FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'app_settings'");
-    } else {
-        $stmt = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'app_settings'");
-    }
-    $stmt->execute();
-    $hasLegacyTable = $stmt->fetchColumn() !== false;
-    $stmt->closeCursor();
-    if (!$hasLegacyTable) {
-        return;
-    }
-
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $pdo->exec('INSERT IGNORE INTO settings(name, `value`) SELECT setting_key, setting_value FROM app_settings');
-    } else {
-        $pdo->exec('INSERT OR IGNORE INTO settings(name, `value`) SELECT setting_key, setting_value FROM app_settings');
-    }
-    $pdo->exec('DROP TABLE app_settings');
-}
-
-function migrateFiadoItemsTable(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    if ($mysql) {
-        $stmt = $pdo->prepare("SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?)");
-    } else {
-        $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?)");
-    }
-    $stmt->execute(['fiado_items', 'fiado_products']);
-    $tables = array_fill_keys(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true);
-    $stmt->closeCursor();
-    $hasLegacyTable = isset($tables['fiado_items']);
-    $hasCurrentTable = isset($tables['fiado_products']);
-
-    if ($hasLegacyTable && $hasCurrentTable) {
-        throw new RuntimeException('Existen las tablas fiado_items y fiado_products; no se puede migrar sin arriesgar datos.');
-    }
-    if ($hasLegacyTable) {
-        $pdo->exec('ALTER TABLE fiado_items RENAME TO fiado_products');
-    }
-}
-
-function migrateFiadoComboTables(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    if ($mysql) {
-        $stmt = $pdo->prepare('SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?, ?, ?)');
-    } else {
-        $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?, ?)");
-    }
-    $stmt->execute(['fiado_combo_items', 'fiado_combos', 'fiado_combo_item_products', 'fiado_combo_products']);
-    $tables = array_fill_keys(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true);
-    $stmt->closeCursor();
-
-    $renames = [
-        'fiado_combo_items' => 'fiado_combos',
-        'fiado_combo_item_products' => 'fiado_combo_products',
-    ];
-    foreach ($renames as $legacyTable => $currentTable) {
-        if (isset($tables[$legacyTable], $tables[$currentTable])) {
-            throw new RuntimeException("Existen las tablas {$legacyTable} y {$currentTable}; no se puede migrar sin arriesgar datos.");
-        }
-    }
-    foreach ($renames as $legacyTable => $currentTable) {
-        if (isset($tables[$legacyTable])) {
-            $pdo->exec("ALTER TABLE {$legacyTable} RENAME TO {$currentTable}");
-        }
-    }
-    if (!$mysql) {
-        foreach (['idx_fiado_combo_items_fiado', 'idx_fiado_combo_items_combo', 'idx_fiado_combo_item_products_product'] as $index) {
-            $pdo->exec("DROP INDEX IF EXISTS {$index}");
-        }
-    }
-}
-
-function migrateProductionRecipeTables(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    if ($mysql) {
-        $stmt = $pdo->prepare('SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?, ?, ?)');
-    } else {
-        $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?, ?)");
-    }
-    $stmt->execute(['production_recipes', 'recipes', 'production_recipe_inputs', 'recipe_inputs']);
-    $tables = array_fill_keys(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true);
-    $stmt->closeCursor();
-
-    $renames = [
-        'production_recipes' => 'recipes',
-        'production_recipe_inputs' => 'recipe_inputs',
-    ];
-    foreach ($renames as $legacyTable => $currentTable) {
-        if (isset($tables[$legacyTable], $tables[$currentTable])) {
-            throw new RuntimeException("Existen las tablas {$legacyTable} y {$currentTable}; no se puede migrar sin arriesgar datos.");
-        }
-    }
-    foreach ($renames as $legacyTable => $currentTable) {
-        if (isset($tables[$legacyTable])) {
-            $pdo->exec("ALTER TABLE {$legacyTable} RENAME TO {$currentTable}");
-            unset($tables[$legacyTable]);
-            $tables[$currentTable] = true;
-        }
-    }
-
-    if (isset($tables['recipe_inputs'])) {
-        if ($mysql) {
-            $columns = array_fill_keys(array_map('strval', array_column($pdo->query('SHOW COLUMNS FROM recipe_inputs')->fetchAll(), 'Field')), true);
-        } else {
-            $columns = array_fill_keys(array_map('strval', array_column($pdo->query('PRAGMA table_info(recipe_inputs)')->fetchAll(), 'name')), true);
-        }
-        if (isset($columns['production_product_name'], $columns['recipe_product_name'])) {
-            throw new RuntimeException('recipe_inputs contiene production_product_name y recipe_product_name; no se puede migrar sin arriesgar datos.');
-        }
-        if (isset($columns['production_product_name'])) {
-            if ($mysql) {
-                $pdo->exec('ALTER TABLE recipe_inputs CHANGE COLUMN production_product_name recipe_product_name VARCHAR(180) NOT NULL');
-            } else {
-                $pdo->exec('ALTER TABLE recipe_inputs RENAME COLUMN production_product_name TO recipe_product_name');
-            }
-        }
-    }
-
-    if (!$mysql) {
-        $pdo->exec('DROP INDEX IF EXISTS idx_production_recipe_inputs_product');
-        return;
-    }
-    if (!isset($tables['recipe_inputs'])) {
-        return;
-    }
-
-    $indexes = array_fill_keys(array_map('strval', array_column($pdo->query('SHOW INDEX FROM recipe_inputs')->fetchAll(), 'Key_name')), true);
-    $hasLegacyIndex = isset($indexes['idx_production_recipe_inputs_product']);
-    $hasCurrentIndex = isset($indexes['idx_recipe_inputs_product']);
-    if ($hasLegacyIndex && $hasCurrentIndex) {
-        $pdo->exec('ALTER TABLE recipe_inputs DROP INDEX idx_production_recipe_inputs_product');
-    } elseif ($hasLegacyIndex) {
-        $pdo->exec('ALTER TABLE recipe_inputs DROP INDEX idx_production_recipe_inputs_product, ADD KEY idx_recipe_inputs_product (input_product_name)');
-    } elseif (!$hasCurrentIndex) {
-        $pdo->exec('ALTER TABLE recipe_inputs ADD KEY idx_recipe_inputs_product (input_product_name)');
-    }
-}
-
-function migratePurchaseTables(PDO $pdo): void
-{
-    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-    if ($mysql) {
-        $stmt = $pdo->prepare('SELECT TABLE_NAME FROM information_schema.tables WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?, ?, ?)');
-    } else {
-        $stmt = $pdo->prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name IN (?, ?, ?, ?)");
-    }
-    $stmt->execute(['purchase_combo_items', 'purchase_combos', 'purchase_items', 'purchase_products']);
-    $tables = array_fill_keys(array_map('strval', $stmt->fetchAll(PDO::FETCH_COLUMN)), true);
-    $stmt->closeCursor();
-
-    $renames = [
-        'purchase_combo_items' => 'purchase_combos',
-        'purchase_items' => 'purchase_products',
-    ];
-    foreach ($renames as $legacyTable => $currentTable) {
-        if (isset($tables[$legacyTable], $tables[$currentTable])) {
-            throw new RuntimeException("Existen las tablas {$legacyTable} y {$currentTable}; no se puede migrar sin arriesgar datos.");
-        }
-    }
-    foreach ($renames as $legacyTable => $currentTable) {
-        if (isset($tables[$legacyTable])) {
-            $pdo->exec("ALTER TABLE {$legacyTable} RENAME TO {$currentTable}");
-        }
-    }
-
-    if (!$mysql) {
-        foreach ([
-            'idx_purchase_combo_items_purchase',
-            'idx_purchase_combo_items_combo',
-            'idx_purchase_items_purchase',
-            'idx_purchase_items_combo_item',
-        ] as $index) {
-            $pdo->exec("DROP INDEX IF EXISTS {$index}");
-        }
-    }
-}
 
 function initializeSqliteSchema(PDO $pdo): void
 {
     $pdo->exec('PRAGMA foreign_keys = ON');
-    migrateFiadoItemsTable($pdo);
-    migrateFiadoComboTables($pdo);
-    migrateProductionRecipeTables($pdo);
-    migratePurchaseTables($pdo);
     $pdo->exec('PRAGMA journal_mode = WAL');
     $pdo->exec(<<<'SQL'
         CREATE TABLE IF NOT EXISTS roles (
@@ -2110,6 +814,9 @@ function initializeSqliteSchema(PDO $pdo): void
         CREATE TABLE IF NOT EXISTS categories (
             name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS brands (
+            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS suppliers (
             rif TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
             name TEXT NOT NULL
@@ -2126,7 +833,9 @@ function initializeSqliteSchema(PDO $pdo): void
             category_name TEXT REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
             brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
             presentation TEXT NOT NULL DEFAULT '',
-            aliases TEXT NOT NULL DEFAULT '[]'
+            aliases TEXT NOT NULL DEFAULT '[]',
+            unit TEXT NOT NULL DEFAULT 'unit' CHECK(unit IN ('unit', 'kg', 'l')),
+            allow_decimals INTEGER NOT NULL DEFAULT 1 CHECK(allow_decimals IN (0, 1))
         );
         CREATE TABLE IF NOT EXISTS purchases (
             id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
@@ -2136,14 +845,6 @@ function initializeSqliteSchema(PDO $pdo): void
             exchange_rate REAL NOT NULL,
             customer_name TEXT NOT NULL,
             vat_usd REAL NOT NULL DEFAULT 0
-        );
-        CREATE TABLE IF NOT EXISTS purchase_products (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            purchase_id TEXT NOT NULL REFERENCES purchases(id) ON UPDATE CASCADE ON DELETE CASCADE,
-            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            quantity REAL NOT NULL,
-            subtotal REAL NOT NULL,
-            currency TEXT NOT NULL CHECK(currency IN ('USD', 'BS'))
         );
         CREATE TABLE IF NOT EXISTS purchase_payments (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -2179,39 +880,15 @@ function initializeSqliteSchema(PDO $pdo): void
             date TEXT NOT NULL,
             quantity REAL NOT NULL
         );
-        CREATE TABLE IF NOT EXISTS production_inputs (
-            production_id INTEGER NOT NULL REFERENCES productions(id) ON DELETE CASCADE,
-            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            quantity REAL NOT NULL CHECK(quantity > 0),
-            unit_cost_usd REAL NOT NULL DEFAULT 0,
-            PRIMARY KEY (production_id, product_name)
-        );
-        CREATE TABLE IF NOT EXISTS recipes (
-            product_name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
-        );
-        CREATE TABLE IF NOT EXISTS recipe_inputs (
-            recipe_product_name TEXT NOT NULL REFERENCES recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
-            input_product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            quantity REAL NOT NULL CHECK(quantity > 0),
-            PRIMARY KEY (recipe_product_name, input_product_name)
-        );
         SQL);
-    migrateAppSettingsSchema($pdo);
     $pdo->exec("INSERT OR IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
-    ensureProductPricingColumns($pdo);
-    ensureProductCategoryColumn($pdo);
-    ensureProductMetadataColumns($pdo);
-    ensureProductIdentityColumns($pdo);
-    ensureBrandSchema($pdo);
-    ensureProductInitialStockColumn($pdo);
-    removeUserNameColumn($pdo);
-    ensureUserActiveColumn($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
-    ensureWithdrawalSchema($pdo);
     ensurePurchaseComboSchema($pdo);
     ensureSalesSchema($pdo);
+    ensureWithdrawalSchema($pdo);
     ensureRoleSchema($pdo);
+    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_fiados_date ON fiados(date)');
@@ -2221,10 +898,6 @@ function initializeSqliteSchema(PDO $pdo): void
 
 function initializeMysqlSchema(PDO $pdo): void
 {
-    migrateFiadoItemsTable($pdo);
-    migrateFiadoComboTables($pdo);
-    migrateProductionRecipeTables($pdo);
-    migratePurchaseTables($pdo);
     $tables = [
         <<<'SQL'
             CREATE TABLE IF NOT EXISTS roles (
@@ -2294,9 +967,13 @@ function initializeMysqlSchema(PDO $pdo): void
                 brand_name VARCHAR(100) NULL,
                 presentation VARCHAR(80) NOT NULL DEFAULT '',
                 aliases TEXT NULL,
+                unit VARCHAR(8) NOT NULL DEFAULT 'unit',
+                allow_decimals TINYINT(1) NOT NULL DEFAULT 1,
                 PRIMARY KEY (code),
                 UNIQUE KEY uq_products_product_key (name),
+                KEY idx_products_category_name (category_name),
                 KEY idx_products_brand_name (brand_name),
+                CONSTRAINT fk_products_category FOREIGN KEY (category_name) REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
                 CONSTRAINT fk_products_brand FOREIGN KEY (brand_name) REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
@@ -2312,20 +989,6 @@ function initializeMysqlSchema(PDO $pdo): void
                 PRIMARY KEY (id),
                 KEY idx_purchases_date (date),
                 CONSTRAINT fk_purchases_supplier FOREIGN KEY (supplier_rif) REFERENCES suppliers(rif) ON UPDATE CASCADE ON DELETE RESTRICT
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS purchase_products (
-                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-                purchase_id VARCHAR(60) NOT NULL,
-                product_name VARCHAR(180) NOT NULL,
-                quantity DOUBLE NOT NULL,
-                subtotal DOUBLE NOT NULL,
-                currency VARCHAR(3) NOT NULL,
-                PRIMARY KEY (id),
-                KEY idx_purchase_products_purchase (purchase_id),
-                CONSTRAINT fk_purchase_products_purchase FOREIGN KEY (purchase_id) REFERENCES purchases(id) ON UPDATE CASCADE ON DELETE CASCADE,
-                CONSTRAINT fk_purchase_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
@@ -2389,51 +1052,12 @@ function initializeMysqlSchema(PDO $pdo): void
                 CONSTRAINT fk_productions_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS production_inputs (
-                production_id BIGINT UNSIGNED NOT NULL,
-                product_name VARCHAR(180) NOT NULL,
-                quantity DOUBLE NOT NULL,
-                unit_cost_usd DOUBLE NOT NULL DEFAULT 0,
-                PRIMARY KEY (production_id, product_name),
-                KEY idx_production_inputs_product (product_name),
-                CONSTRAINT fk_production_inputs_production FOREIGN KEY (production_id) REFERENCES productions(id) ON DELETE CASCADE,
-                CONSTRAINT fk_production_inputs_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS recipes (
-                product_name VARCHAR(180) NOT NULL,
-                PRIMARY KEY (product_name),
-                CONSTRAINT fk_recipes_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS recipe_inputs (
-                recipe_product_name VARCHAR(180) NOT NULL,
-                input_product_name VARCHAR(180) NOT NULL,
-                quantity DOUBLE NOT NULL,
-                PRIMARY KEY (recipe_product_name, input_product_name),
-                KEY idx_recipe_inputs_product (input_product_name),
-                CONSTRAINT fk_recipe_inputs_recipe FOREIGN KEY (recipe_product_name) REFERENCES recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
-                CONSTRAINT fk_recipe_inputs_product FOREIGN KEY (input_product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
     ];
 
     foreach ($tables as $table) {
         $pdo->exec($table);
     }
-    migrateAppSettingsSchema($pdo);
     $pdo->exec("INSERT IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
-    ensureProductPricingColumns($pdo);
-    ensureProductCategoryColumn($pdo);
-    ensureProductMetadataColumns($pdo);
-    ensureProductIdentityColumns($pdo);
-    ensureBrandSchema($pdo);
-    ensureProductInitialStockColumn($pdo);
-    removeUserNameColumn($pdo);
-    ensureUserActiveColumn($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensureWithdrawalSchema($pdo);

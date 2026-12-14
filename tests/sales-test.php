@@ -29,7 +29,7 @@ register_shutdown_function(static function (): void {
         $comboColumns = array_column($pdo->query($mysql ? 'SHOW COLUMNS FROM sale_combos' : 'PRAGMA table_info(sale_combos)')->fetchAll(), $mysql ? 'Field' : 'name');
         $snapshotColumns = array_column($pdo->query($mysql ? 'SHOW COLUMNS FROM sale_combo_products' : 'PRAGMA table_info(sale_combo_products)')->fetchAll(), $mysql ? 'Field' : 'name');
         if ($tableExists('sale_items') || $tableExists('sale_combo_item_products')) {
-            throw new RuntimeException('El esquema vigente no debe conservar las tablas antiguas de artículos de ventas.');
+            throw new RuntimeException('El esquema vigente no debe crear las tablas antiguas de artículos de ventas.');
         }
         foreach (['id', 'date', 'client_nickname'] as $column) {
             if (!in_array($column, $saleColumns, true)) {
@@ -58,49 +58,6 @@ register_shutdown_function(static function (): void {
         foreach (['id', 'sale_id', 'amount', 'currency', 'exchange_rate', 'paid_at'] as $column) {
             if (!in_array($column, $paymentColumns, true)) {
                 throw new RuntimeException("Falta la columna {$column} en los pagos de ventas.");
-            }
-        }
-        if (!$mysql) {
-            $legacyPdo = new PDO('sqlite::memory:');
-            $legacyPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-            $legacyPdo->exec("PRAGMA foreign_keys = ON; CREATE TABLE clients (nickname TEXT PRIMARY KEY); CREATE TABLE products (name TEXT PRIMARY KEY); CREATE TABLE combos (name TEXT PRIMARY KEY); CREATE TABLE sales (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL); CREATE TABLE sale_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE, item_type TEXT NOT NULL, product_name TEXT REFERENCES products(name), combo_name TEXT REFERENCES combos(name), quantity REAL NOT NULL, unit_price_usd REAL NOT NULL); CREATE TABLE sale_combo_item_products (sale_item_id INTEGER NOT NULL REFERENCES sale_items(id) ON DELETE CASCADE, product_name TEXT NOT NULL REFERENCES products(name), quantity REAL NOT NULL, PRIMARY KEY (sale_item_id, product_name)); INSERT INTO sales(date) VALUES ('2026-11-28'); INSERT INTO products(name) VALUES ('Legacy product'); INSERT INTO combos(name) VALUES ('Legacy combo'); INSERT INTO sale_items(id, sale_id, item_type, product_name, quantity, unit_price_usd) VALUES (10, 1, 'product', 'Legacy product', 2, 5); INSERT INTO sale_items(id, sale_id, item_type, combo_name, quantity, unit_price_usd) VALUES (11, 1, 'combo', 'Legacy combo', 2, 7); INSERT INTO sale_combo_item_products(sale_item_id, product_name, quantity) VALUES (11, 'Legacy product', 3)");
-            ensureSalesSchema($legacyPdo);
-            $legacyColumns = array_column($legacyPdo->query('PRAGMA table_info(sales)')->fetchAll(), 'name');
-            $legacyPayment = $legacyPdo->query('SELECT sale_id, amount, currency FROM sale_payments')->fetch();
-            $legacyProduct = $legacyPdo->query('SELECT sale_id, product_name, quantity, unit_price_usd FROM sale_products WHERE id = 10')->fetch();
-            $legacyCombo = $legacyPdo->query('SELECT sale_id, combo_name, quantity, unit_price_usd FROM sale_combos WHERE id = 11')->fetch();
-            $legacySnapshot = $legacyPdo->query('SELECT sale_combo_id, product_name, quantity FROM sale_combo_products')->fetch();
-            if (!in_array('client_nickname', $legacyColumns, true)
-                || $legacyPdo->query('SELECT date FROM sales WHERE id = 1')->fetchColumn() !== '2026-11-28'
-                || $legacyPdo->query('SELECT client_nickname FROM sales WHERE id = 1')->fetchColumn() !== 'Cliente histórico'
-                || !$legacyPayment || (int)$legacyPayment['sale_id'] !== 1 || (float)$legacyPayment['amount'] !== 24.0 || $legacyPayment['currency'] !== 'USD'
-                || !$legacyProduct || (int)$legacyProduct['sale_id'] !== 1 || $legacyProduct['product_name'] !== 'Legacy product' || (float)$legacyProduct['quantity'] !== 2.0
-                || !$legacyCombo || (int)$legacyCombo['sale_id'] !== 1 || $legacyCombo['combo_name'] !== 'Legacy combo' || (float)$legacyCombo['quantity'] !== 2.0
-                || !$legacySnapshot || (int)$legacySnapshot['sale_combo_id'] !== 11 || $legacySnapshot['product_name'] !== 'Legacy product' || (float)$legacySnapshot['quantity'] !== 3.0
-                || (int)$legacyPdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('sale_items', 'sale_combo_item_products')")->fetchColumn() !== 0
-                || $legacyPdo->query('PRAGMA foreign_key_check')->fetch()) {
-                throw new RuntimeException('La migración debe separar productos y combos vendidos y conservar los pagos y la composición histórica.');
-            }
-            try {
-                $legacyPdo->prepare('INSERT INTO sale_combo_products(sale_combo_id, product_name, quantity) VALUES (?, ?, 1)')->execute([10, 'Legacy product']);
-                throw new RuntimeException('Los componentes de combos no deben aceptar referencias a productos vendidos.');
-            } catch (PDOException) {
-            }
-
-            $invalidLegacyPdo = new PDO('sqlite::memory:');
-            $invalidLegacyPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-            $invalidLegacyPdo->exec("CREATE TABLE clients (nickname TEXT PRIMARY KEY); CREATE TABLE products (name TEXT PRIMARY KEY); CREATE TABLE combos (name TEXT PRIMARY KEY); CREATE TABLE sales (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL); CREATE TABLE sale_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL, item_type TEXT NOT NULL, product_name TEXT, combo_name TEXT, quantity REAL NOT NULL, unit_price_usd REAL NOT NULL); CREATE TABLE sale_combo_item_products (sale_item_id INTEGER NOT NULL, product_name TEXT NOT NULL, quantity REAL NOT NULL, PRIMARY KEY (sale_item_id, product_name)); INSERT INTO sales(date) VALUES ('2026-11-28'); INSERT INTO products(name) VALUES ('Invalid legacy product'); INSERT INTO sale_items(sale_id, item_type, product_name, quantity, unit_price_usd) VALUES (1, 'product', 'Invalid legacy product', 1, 2); INSERT INTO sale_combo_item_products(sale_item_id, product_name, quantity) VALUES (1, 'Invalid legacy product', 1)");
-            try {
-                ensureSalesSchema($invalidLegacyPdo);
-                throw new RuntimeException('La migración debe rechazar componentes de combo enlazados a líneas de producto.');
-            } catch (RuntimeException $error) {
-                if (!str_contains($error->getMessage(), 'componentes históricos')) {
-                    throw $error;
-                }
-            }
-            if ((int)$invalidLegacyPdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('sale_items', 'sale_combo_item_products')")->fetchColumn() !== 2
-                || (int)$invalidLegacyPdo->query('SELECT COUNT(*) FROM sale_combo_item_products')->fetchColumn() !== 1) {
-                throw new RuntimeException('Una migración rechazada debe conservar las tablas históricas y sus relaciones inválidas para corregirlas.');
             }
         }
 

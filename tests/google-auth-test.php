@@ -40,25 +40,6 @@ register_shutdown_function(static function (): void {
             || isset($columns['created_at']) || !isset($columns['is_active']) || isset($supplierColumns['logo_mime']) || isset($supplierColumns['logo_data'])) {
             throw new RuntimeException('El esquema de autenticación o proveedores no se inicializó correctamente.');
         }
-        $legacyUsers = new PDO('sqlite::memory:');
-        $legacyUsers->exec('CREATE TABLE users (email TEXT PRIMARY KEY NOT NULL)');
-        ensureUserActiveColumn($legacyUsers);
-        ensureUserActiveColumn($legacyUsers);
-        $legacyUsers->exec("INSERT INTO users(email) VALUES ('anterior@gmail.com')");
-        if ((int)$legacyUsers->query("SELECT is_active FROM users WHERE email = 'anterior@gmail.com'")->fetchColumn() !== 1) {
-            throw new RuntimeException('La migración debe mantener activas las cuentas existentes.');
-        }
-        $pdo->exec("ALTER TABLE users ADD COLUMN name TEXT NOT NULL DEFAULT ''");
-        $pdo->prepare("INSERT INTO users(email, name, role_name) VALUES ('legacy@gmail.com', 'Nombre antiguo', 'Administrador')")->execute();
-        removeUserNameColumn($pdo);
-        removeUserNameColumn($pdo);
-        $legacyAccount = $pdo->query("SELECT email, role_name FROM users WHERE email = 'legacy@gmail.com'")->fetch();
-        if (isset(testTableColumns($pdo, 'users')['name']) || ($legacyAccount['email'] ?? '') !== 'legacy@gmail.com'
-            || ($legacyAccount['role_name'] ?? '') !== 'Administrador') {
-            throw new RuntimeException('La migración debe eliminar la columna de nombre de las cuentas existentes.');
-        }
-        $pdo->exec("DELETE FROM users WHERE email = 'legacy@gmail.com'");
-
         $claims = [
             'aud' => 'test-client-id',
             'iss' => 'https://accounts.google.com',

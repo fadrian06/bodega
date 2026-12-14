@@ -43,23 +43,6 @@ register_shutdown_function(static function (): void {
         } catch (ApiException) {
         }
 
-        $legacyPdo = new PDO('sqlite::memory:');
-        $legacyPdo->exec(<<<'SQL'
-            CREATE TABLE app_settings (
-                setting_key TEXT PRIMARY KEY NOT NULL,
-                setting_value TEXT NOT NULL
-            );
-            INSERT INTO app_settings(setting_key, setting_value) VALUES
-                ('brand_name', 'Nombre conservado'),
-                ('exchange_rate', '928.5454');
-            SQL);
-        initializeSqliteSchema($legacyPdo);
-        if (getBrandName($legacyPdo) !== 'Nombre conservado'
-            || getExchangeRate($legacyPdo) !== 928.5454
-            || (int)$legacyPdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'app_settings'")->fetchColumn() !== 0) {
-            throw new RuntimeException('La migración debe renombrar la tabla y conservar sus valores existentes.');
-        }
-
         fwrite(STDOUT, "brand-name-test-passed\n");
     } catch (Throwable $error) {
         fwrite(STDERR, $error->getMessage() . "\n");

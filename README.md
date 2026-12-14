@@ -92,17 +92,13 @@ La aplicación crea las tablas que falten con el esquema SQL vigente; no importa
 
 La descripción del párrafo anterior sobre `official_name` corresponde al esquema anterior. En el esquema vigente, `official_name` se elimina y sus valores se conservan como alias, incluso cuando se repiten; `products.brand_name` es una referencia opcional a `brands.name` y queda en `NULL` al borrar una marca.
 
-La cantidad de existencias iniciales se guarda en `products.initial_stock`. Al iniciar, las bases existentes copian allí las cantidades de `product_opening_stocks` y luego eliminan esa tabla.
+Las existencias iniciales se guardan en `products.initial_stock`. La aplicación crea las tablas que falten con el esquema vigente; no ejecuta migraciones de esquemas anteriores, que ya fueron actualizados en producción. Los cambios futuros de esquema deben incluir migraciones que preserven los datos y sean compatibles con SQLite y MySQL.
 
-La tabla histórica `fiado_items` se renombra automáticamente a `fiado_products` al iniciar la aplicación, conservando sus datos.
+Las compras separan los combos en `purchase_combos` y los productos recibidos en `purchase_products`; `purchase_products.purchase_combo_id` enlaza los componentes de una compra de combo con la línea correspondiente y queda `NULL` para productos comprados individualmente.
 
-Las tablas históricas `production_recipes` y `production_recipe_inputs` se renombran automáticamente a `recipes` y `recipe_inputs`, conservando sus datos y relaciones.
+Las ventas separan sus encabezados en `sales`, los combos en `sale_combos`, los productos directos en `sale_products` y las instantáneas de componentes en `sale_combo_products`; los pagos se conservan en `sale_payments`.
 
-Las tablas históricas `purchase_items` y `purchase_combo_items` se renombran automáticamente a `purchase_products` y `purchase_combos`, conservando sus datos y relaciones. La migración elimina `purchase_products.purchase_name` y renombra `purchase_products.combo_item_id` a `purchase_combo_id`, conservando las relaciones; desde entonces, las compras muestran el nombre estable del producto. `purchase_products.purchase_combo_id` enlaza cada producto componente de una compra de combo con su fila en `purchase_combos`; es `NULL` para productos comprados individualmente.
-
-Las ventas separan sus encabezados en `sales`, los combos en `sale_combos`, los productos directos en `sale_products` y las instantáneas de componentes en `sale_combo_products`; los pagos se conservan en `sale_payments`. Al iniciar, las filas históricas de `sale_items` y `sale_combo_item_products` se migran conservando sus IDs, detalles, pagos y relaciones.
-
-Los retiros se guardan en `withdrawals`, `withdrawal_products`, `withdrawal_combos` y `withdrawal_combo_products`. Al iniciar, las tablas históricas `stock_withdrawals`, `stock_combo_withdrawals` y `stock_combo_withdrawal_products` se migran conservando encabezados, motivos, precios y componentes; los componentes se guardan como cantidad por combo, igual que en Ventas.
+Los retiros se guardan en `withdrawals`, `withdrawal_products`, `withdrawal_combos` y `withdrawal_combo_products`. Los componentes de cada combo se conservan por unidad de combo, como en Ventas.
 
 ## Desarrollo y pruebas
 
