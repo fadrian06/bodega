@@ -1,6 +1,6 @@
-/storage/*.sqlite
-/storage/*.sqlite-*
-/storage/config.local.php
+/database/*.sqlite
+/database/*.sqlite-*
+/.env.php
 /.sublime/
 /.zed/
 /vendor/

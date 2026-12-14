@@ -13,7 +13,7 @@ Aplicación web en español para administrar proveedores, compras, ventas, produ
 1. Copia la carpeta `bodega` dentro de `C:\xampp\htdocs`.
 2. Inicia Apache desde el panel de XAMPP.
 3. En Google Cloud Console, crea un cliente OAuth 2.0 de tipo **Aplicación web** y agrega `http://localhost` como origen JavaScript autorizado. No se requiere una URL de redirección: el inicio usa Google Identity Services en modo emergente.
-4. Crea `storage/config.local.php` con el ID de cliente creado:
+4. Crea `.env.php` en la raíz de `bodega` con el ID de cliente creado:
 
    ```php
    <?php
@@ -22,14 +22,14 @@ Aplicación web en español para administrar proveedores, compras, ventas, produ
    ];
    ```
 
-   Reemplaza el valor de ejemplo por el ID real. El archivo está excluido de Git y del despliegue automático por FTP; en el servidor, súbelo manualmente una sola vez a `storage/config.local.php`. La carpeta `storage` ya está protegida contra acceso web. También se admite la variable de entorno `GOOGLE_CLIENT_ID` como alternativa.
+   Reemplaza el valor de ejemplo por el ID real. El archivo está excluido de Git y del despliegue automático por FTP; en el servidor, súbelo manualmente una sola vez a la raíz como `.env.php`. Configura el servidor para bloquear el acceso HTTP directo a este archivo. También se admite la variable de entorno `GOOGLE_CLIENT_ID` como alternativa.
 5. Abre `http://localhost/bodega/` y usa el botón de Google. La primera cuenta Gmail verificada se registra como administradora; luego el administrador debe agregar los demás usuarios antes de que inicien sesión.
 
-En XAMPP, la base local se crea automáticamente en `storage/bodega.sqlite`. Apache debe poder escribir dentro de `storage`; esa carpeta está protegida con `.htaccess` para impedir que el navegador descargue la base de datos. El servidor necesita conexión HTTPS saliente a Google para verificar cada credencial y al servicio BCV cuando solicites actualizar la tasa desde esa fuente; si no está disponible, puedes editarla manualmente.
+En XAMPP, la base local se crea automáticamente en `database/database.sqlite`. Apache debe poder escribir dentro de `database`; configura el servidor para impedir que el navegador descargue la base de datos. Si ya tienes una base SQLite de una versión anterior, muévela a `database/database.sqlite` antes de actualizar; el despliegue no copia ni mueve archivos de datos. El servidor necesita conexión HTTPS saliente a Google para verificar cada credencial y al servicio BCV cuando solicites actualizar la tasa desde esa fuente; si no está disponible, puedes editarla manualmente.
 
 ## MySQL en producción
 
-Crea una base de datos MySQL y un usuario desde el panel de tu hosting, y concédele acceso a esa base. Agrega la configuración `database` al mismo `storage/config.local.php` que contiene `google_client_id`:
+Crea una base de datos MySQL y un usuario desde el panel de tu hosting, y concédele acceso a esa base. Agrega la configuración `database` al mismo `.env.php` que contiene `google_client_id`:
 
 ```php
 <?php
@@ -47,9 +47,9 @@ return [
 ];
 ```
 
-Reemplaza todos los valores de ejemplo con los datos del panel del hosting. Sube el archivo manualmente por FTP a `storage/config.local.php`; está excluido del repositorio y de los despliegues automáticos. La aplicación creará las tablas faltantes al conectarse y requiere la extensión PHP `pdo_mysql`; SQLite sigue siendo el valor predeterminado cuando no se configura `database`.
+Reemplaza todos los valores de ejemplo con los datos del panel del hosting. Sube el archivo manualmente por FTP a la raíz como `.env.php`; está excluido del repositorio y de los despliegues automáticos. La aplicación creará las tablas faltantes al conectarse y requiere la extensión PHP `pdo_mysql`; SQLite sigue siendo el valor predeterminado cuando no se configura `database`.
 
-**El cambio de motor no copia datos de SQLite a MySQL.** Si ya tienes registros en producción, conserva una copia de `storage/bodega.sqlite` y migra esos datos antes de cambiar la configuración; al apuntar a una base MySQL vacía, la aplicación iniciará allí con datos vacíos.
+**El cambio de motor no copia datos de SQLite a MySQL.** Si ya tienes registros en producción, conserva una copia de `database/database.sqlite` y migra esos datos antes de cambiar la configuración; al apuntar a una base MySQL vacía, la aplicación iniciará allí con datos vacíos.
 
 ## Despliegue por FTPS
 
@@ -59,7 +59,7 @@ El workflow `.github/workflows/deploy.yml` despliega automáticamente cada push 
 - `FTP_USERNAME` y `FTP_PASSWORD`: credenciales de una cuenta FTPS con acceso al directorio web.
 - `FTP_SERVER_DIR`: directorio remoto de la aplicación, por ejemplo `public_html/bodega/`; debe terminar en `/`.
 
-El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye `storage/config.local.php` y la base SQLite con sus archivos auxiliares, además de omitir pruebas y documentación.
+El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye `.env.php`, los archivos de configuración PHP locales y las bases SQLite con sus archivos auxiliares en `database/`, además de omitir pruebas y documentación.
 
 ## Qué incluye
 
@@ -117,6 +117,6 @@ Los retiros se guardan en `withdrawals`, `withdrawal_products`, `withdrawal_comb
 
 - PHP 8.4.28 o superior.
 - Extensiones `pdo_sqlite` para desarrollo local y `pdo_mysql` para producción MySQL, además de `mbstring`, `fileinfo` y sesiones de PHP.
-- Apache con permiso de escritura en `storage` y `AllowOverride` habilitado para respetar la regla de acceso de `.htaccess`.
+- Apache con permiso de escritura en `database` y `AllowOverride` habilitado para respetar las reglas de acceso de `.htaccess`.
 
 La API verifica en el servidor las credenciales de Google y exige que el correo Gmail esté verificado y coincida con el `GOOGLE_CLIENT_ID` configurado. Las cuentas existentes se vinculan automáticamente al iniciar con el mismo Gmail; los usuarios agregados después deben ser dados de alta primero por un administrador. El nombre y el avatar se toman del perfil verificado de Google y se mantienen en la sesión, sin guardarse en la tabla `users`. La sesión usa cookie `HttpOnly` y token CSRF en las operaciones de escritura. Para producción, habilita HTTPS y conserva copias de seguridad periódicas de la base MySQL configurada.

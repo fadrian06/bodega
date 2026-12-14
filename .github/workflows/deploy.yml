@@ -56,6 +56,6 @@ jobs:
             **/.gitignore
             **/README.md
             **/resources/img/banner.svg
-            **/storage/config.local.php
-            **/storage/*.sqlite
-            **/storage/*.sqlite-*
+            **/.env.php
+            **/database/*.sqlite
+            **/database/*.sqlite-*
