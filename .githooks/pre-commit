@@ -11,7 +11,7 @@ run_check() {
 
 run_check php -l routes/api.php
 run_check php -l index.php
-run_check node --check assets/js/app.js
+run_check node --check resources/js/app.js
 
 for test_file in tests/*-test.php; do
     run_check php "$test_file"
