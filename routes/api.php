@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-require_once dirname(__DIR__) . '/app/functions.php';
+require_once dirname(__DIR__) . '/vendor/autoload.php';
 
 $cookiePath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/') ?: '/';
 session_name('bodega_session');
