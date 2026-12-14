@@ -235,4 +235,4 @@ register_shutdown_function(static function (): void {
     }
 });
 
-require dirname(__DIR__) . '/api.php';
+require dirname(__DIR__) . '/routes/api.php';

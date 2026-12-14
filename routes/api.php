@@ -632,7 +632,7 @@ function productStorageKey(PDO $pdo, string $officialName, string $code): string
 
 function localConfig(?string $configPath = null): array
 {
-    $configPath ??= __DIR__ . '/storage/config.local.php';
+    $configPath ??= dirname(__DIR__) . '/storage/config.local.php';
     if (!is_file($configPath)) {
         return [];
     }
@@ -1100,7 +1100,7 @@ function db(): PDO
         $username = (string)(getenv('BODEGA_DB_USER') ?: ($database['username'] ?? ''));
         $password = (string)(getenv('BODEGA_DB_PASSWORD') ?: ($database['password'] ?? ''));
     } elseif ($driver === 'sqlite') {
-        $databasePath = $configuredPath !== '' ? $configuredPath : ($database['path'] ?? __DIR__ . '/storage/bodega.sqlite');
+        $databasePath = $configuredPath !== '' ? $configuredPath : ($database['path'] ?? dirname(__DIR__) . '/storage/bodega.sqlite');
         $dsn = $dsn !== '' ? $dsn : 'sqlite:' . $databasePath;
         $username = null;
         $password = null;

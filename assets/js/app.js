@@ -2,7 +2,7 @@
     'use strict';
 
     const root = document.querySelector('#app');
-    const API = 'api.php';
+    const API = 'routes/api.php';
     let backdropPointer = null;
     let tooltipPointerTarget = null;
     let tooltipFocusTarget = null;

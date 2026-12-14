@@ -9,7 +9,7 @@ run_check() {
     "$@"
 }
 
-run_check php -l api.php
+run_check php -l routes/api.php
 run_check php -l index.php
 run_check node --check assets/js/app.js
 

@@ -3,7 +3,7 @@
 ## Application and layout
 
 - This is a Spanish-language PHP application for managing a small bodega. Keep visible copy in clear, natural Spanish and follow the terminology already used by the interface.
-- `api.php` contains the API, database setup, and business rules. `index.php` is the web entry point. The frontend is in `assets/js/app.js` and `assets/css/app.css`; regression tests are in `tests/`.
+- `routes/api.php` contains the API, database setup, and business rules. `index.php` is the web entry point. The frontend is in `assets/js/app.js` and `assets/css/app.css`; regression tests are in `tests/`.
 - The application requires PHP 8.4.28 or newer, uses PDO, SQLite locally, and can use MySQL in production. Keep schema creation and schema updates compatible with both engines.
 - Match surrounding style: four-space indentation, strict types in PHP, existing JavaScript patterns, and current CSS conventions.
 
@@ -27,7 +27,7 @@
 ## Tests and verification
 
 - Add or update focused PHP regression tests for behavior and schema changes, including SQLite/MySQL-compatible migrations for product identity and names. Run relevant tests; the complete suite can be run in PowerShell with `Get-ChildItem tests\*-test.php | ForEach-Object { php $_.FullName; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }`.
-- Run `php -l api.php` and `php -l index.php`, `node --check assets/js/app.js` for JavaScript changes, and `git diff --check` when applicable. Do not claim a test passed unless it was run.
+- Run `php -l routes/api.php` and `php -l index.php`, `node --check assets/js/app.js` for JavaScript changes, and `git diff --check` when applicable. Do not claim a test passed unless it was run.
 - The `.githooks/pre-commit` hook runs PHP/JavaScript syntax checks, all `tests/*-test.php` tests, and `git diff --cached --check`; any failure aborts the commit. Enable it per clone with `git config core.hooksPath .githooks`.
 - For visual-only changes, inspect the affected markup/styles and report if no browser check was performed.
 
