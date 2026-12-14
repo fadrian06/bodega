@@ -613,32 +613,42 @@ function ensureSalesSchema(PDO $pdo): void
                 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 SQL,
             <<<'SQL'
-                CREATE TABLE IF NOT EXISTS sale_items (
+                CREATE TABLE IF NOT EXISTS sale_products (
                     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
                     sale_id BIGINT UNSIGNED NOT NULL,
-                    item_type VARCHAR(16) NOT NULL,
-                    product_name VARCHAR(180) NULL,
-                    combo_name VARCHAR(180) NULL,
+                    product_name VARCHAR(180) NOT NULL,
                     quantity DOUBLE NOT NULL,
                     unit_price_usd DOUBLE NOT NULL,
                     PRIMARY KEY (id),
-                    KEY idx_sale_items_sale (sale_id),
-                    KEY idx_sale_items_product (product_name),
-                    KEY idx_sale_items_combo (combo_name),
-                    CONSTRAINT fk_sale_items_sale FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE CASCADE,
-                    CONSTRAINT fk_sale_items_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-                    CONSTRAINT fk_sale_items_combo FOREIGN KEY (combo_name) REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT
+                    KEY idx_sale_products_sale (sale_id),
+                    KEY idx_sale_products_product (product_name),
+                    CONSTRAINT fk_sale_products_sale FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+                    CONSTRAINT fk_sale_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
                 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 SQL,
             <<<'SQL'
-                CREATE TABLE IF NOT EXISTS sale_combo_item_products (
-                    sale_item_id BIGINT UNSIGNED NOT NULL,
+                CREATE TABLE IF NOT EXISTS sale_combos (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    sale_id BIGINT UNSIGNED NOT NULL,
+                    combo_name VARCHAR(180) NOT NULL,
+                    quantity DOUBLE NOT NULL,
+                    unit_price_usd DOUBLE NOT NULL,
+                    PRIMARY KEY (id),
+                    KEY idx_sale_combos_sale (sale_id),
+                    KEY idx_sale_combos_combo (combo_name),
+                    CONSTRAINT fk_sale_combos_sale FOREIGN KEY (sale_id) REFERENCES sales(id) ON DELETE CASCADE,
+                    CONSTRAINT fk_sale_combos_combo FOREIGN KEY (combo_name) REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT
+                ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                SQL,
+            <<<'SQL'
+                CREATE TABLE IF NOT EXISTS sale_combo_products (
+                    sale_combo_id BIGINT UNSIGNED NOT NULL,
                     product_name VARCHAR(180) NOT NULL,
                     quantity DOUBLE NOT NULL,
-                    PRIMARY KEY (sale_item_id, product_name),
-                    KEY idx_sale_combo_item_products_product (product_name),
-                    CONSTRAINT fk_sale_combo_item_products_item FOREIGN KEY (sale_item_id) REFERENCES sale_items(id) ON DELETE CASCADE,
-                    CONSTRAINT fk_sale_combo_item_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
+                    PRIMARY KEY (sale_combo_id, product_name),
+                    KEY idx_sale_combo_products_product (product_name),
+                    CONSTRAINT fk_sale_combo_products_combo FOREIGN KEY (sale_combo_id) REFERENCES sale_combos(id) ON DELETE CASCADE,
+                    CONSTRAINT fk_sale_combo_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
                 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 SQL,
         ];
@@ -668,6 +678,7 @@ function ensureSalesSchema(PDO $pdo): void
         if (!$clientForeignKey->fetchColumn()) {
             $pdo->exec('ALTER TABLE sales ADD CONSTRAINT fk_sales_client FOREIGN KEY (client_nickname) REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT');
         }
+        migrateLegacySaleItems($pdo);
         ensureLegacySalesPayments($pdo);
         return;
     }
@@ -688,27 +699,31 @@ function ensureSalesSchema(PDO $pdo): void
             paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         );
         CREATE INDEX IF NOT EXISTS idx_sale_payments_sale ON sale_payments(sale_id);
-        CREATE TABLE IF NOT EXISTS sale_items (
+        CREATE TABLE IF NOT EXISTS sale_products (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
-            item_type TEXT NOT NULL CHECK(item_type IN ('product', 'combo')),
-            product_name TEXT REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            combo_name TEXT REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            quantity REAL NOT NULL CHECK(quantity > 0),
-            unit_price_usd REAL NOT NULL CHECK(unit_price_usd >= 0),
-            CHECK((item_type = 'product' AND product_name IS NOT NULL AND combo_name IS NULL)
-               OR (item_type = 'combo' AND product_name IS NULL AND combo_name IS NOT NULL))
-        );
-        CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id);
-        CREATE INDEX IF NOT EXISTS idx_sale_items_product ON sale_items(product_name);
-        CREATE INDEX IF NOT EXISTS idx_sale_items_combo ON sale_items(combo_name);
-        CREATE TABLE IF NOT EXISTS sale_combo_item_products (
-            sale_item_id INTEGER NOT NULL REFERENCES sale_items(id) ON DELETE CASCADE,
             product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
             quantity REAL NOT NULL CHECK(quantity > 0),
-            PRIMARY KEY (sale_item_id, product_name)
+            unit_price_usd REAL NOT NULL CHECK(unit_price_usd >= 0)
         );
-        CREATE INDEX IF NOT EXISTS idx_sale_combo_item_products_product ON sale_combo_item_products(product_name);
+        CREATE INDEX IF NOT EXISTS idx_sale_products_sale ON sale_products(sale_id);
+        CREATE INDEX IF NOT EXISTS idx_sale_products_product ON sale_products(product_name);
+        CREATE TABLE IF NOT EXISTS sale_combos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+            combo_name TEXT NOT NULL REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+            quantity REAL NOT NULL CHECK(quantity > 0),
+            unit_price_usd REAL NOT NULL CHECK(unit_price_usd >= 0)
+        );
+        CREATE INDEX IF NOT EXISTS idx_sale_combos_sale ON sale_combos(sale_id);
+        CREATE INDEX IF NOT EXISTS idx_sale_combos_combo ON sale_combos(combo_name);
+        CREATE TABLE IF NOT EXISTS sale_combo_products (
+            sale_combo_id INTEGER NOT NULL REFERENCES sale_combos(id) ON DELETE CASCADE,
+            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+            quantity REAL NOT NULL CHECK(quantity > 0),
+            PRIMARY KEY (sale_combo_id, product_name)
+        );
+        CREATE INDEX IF NOT EXISTS idx_sale_combo_products_product ON sale_combo_products(product_name);
         SQL);
     $saleColumns = array_column($pdo->query('PRAGMA table_info(sales)')->fetchAll(), 'name');
     if (!in_array('client_nickname', $saleColumns, true)) {
@@ -717,19 +732,130 @@ function ensureSalesSchema(PDO $pdo): void
     $pdo->exec("INSERT OR IGNORE INTO clients(nickname) SELECT 'Cliente histórico' WHERE EXISTS (SELECT 1 FROM sales WHERE client_nickname IS NULL OR client_nickname = '')");
     $pdo->exec("UPDATE sales SET client_nickname = 'Cliente histórico' WHERE client_nickname IS NULL OR client_nickname = ''");
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_sales_client ON sales(client_nickname)');
+    migrateLegacySaleItems($pdo);
     ensureLegacySalesPayments($pdo);
+}
+
+function migrateLegacySaleItems(PDO $pdo): void
+{
+    $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
+    if ($mysql) {
+        $tableExists = $pdo->prepare('SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?');
+        $tableExists->execute(['sale_items']);
+        $hasLegacyItems = (int)$tableExists->fetchColumn() > 0;
+        $tableExists->closeCursor();
+        $tableExists->execute(['sale_combo_item_products']);
+        $hasLegacyComponents = (int)$tableExists->fetchColumn() > 0;
+        $tableExists->closeCursor();
+    } else {
+        $tableExists = $pdo->prepare("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?");
+        $tableExists->execute(['sale_items']);
+        $hasLegacyItems = (int)$tableExists->fetchColumn() > 0;
+        $tableExists->closeCursor();
+        $tableExists->execute(['sale_combo_item_products']);
+        $hasLegacyComponents = (int)$tableExists->fetchColumn() > 0;
+        $tableExists->closeCursor();
+    }
+    if (!$hasLegacyItems) {
+        if ($hasLegacyComponents) {
+            throw new RuntimeException('Existe sale_combo_item_products sin sale_items; no se puede migrar sin arriesgar datos.');
+        }
+        return;
+    }
+
+    $invalidItems = (int)$pdo->query("SELECT COUNT(*) FROM sale_items WHERE item_type IS NULL OR item_type NOT IN ('product', 'combo')")->fetchColumn();
+    if ($invalidItems > 0) {
+        throw new RuntimeException('Hay artículos de venta históricos con un tipo desconocido; se conservaron las tablas antiguas.');
+    }
+
+    if ($hasLegacyComponents) {
+        $invalidComponents = (int)$pdo->query(<<<'SQL'
+            SELECT COUNT(*)
+            FROM sale_combo_item_products snapshot
+            LEFT JOIN sale_items item ON item.id = snapshot.sale_item_id
+            WHERE item.id IS NULL OR item.item_type <> 'combo'
+            SQL)->fetchColumn();
+        if ($invalidComponents > 0) {
+            throw new RuntimeException('Hay componentes históricos de combos enlazados a artículos que no son combos; corrige esas relaciones antes de migrar las ventas.');
+        }
+    }
+
+    $pdo->exec(<<<'SQL'
+        INSERT INTO sale_products(id, sale_id, product_name, quantity, unit_price_usd)
+        SELECT legacy.id, legacy.sale_id, legacy.product_name, legacy.quantity, legacy.unit_price_usd
+        FROM sale_items legacy
+        WHERE legacy.item_type = 'product'
+          AND NOT EXISTS (SELECT 1 FROM sale_products current WHERE current.id = legacy.id)
+        SQL);
+    $pdo->exec(<<<'SQL'
+        INSERT INTO sale_combos(id, sale_id, combo_name, quantity, unit_price_usd)
+        SELECT legacy.id, legacy.sale_id, legacy.combo_name, legacy.quantity, legacy.unit_price_usd
+        FROM sale_items legacy
+        WHERE legacy.item_type = 'combo'
+          AND NOT EXISTS (SELECT 1 FROM sale_combos current WHERE current.id = legacy.id)
+        SQL);
+
+    $invalidProducts = (int)$pdo->query(<<<'SQL'
+        SELECT COUNT(*)
+        FROM sale_items legacy
+        LEFT JOIN sale_products current ON current.id = legacy.id
+        WHERE legacy.item_type = 'product'
+          AND (current.id IS NULL OR current.sale_id <> legacy.sale_id OR current.product_name <> legacy.product_name
+               OR current.quantity <> legacy.quantity OR current.unit_price_usd <> legacy.unit_price_usd)
+        SQL)->fetchColumn();
+    $invalidCombos = (int)$pdo->query(<<<'SQL'
+        SELECT COUNT(*)
+        FROM sale_items legacy
+        LEFT JOIN sale_combos current ON current.id = legacy.id
+        WHERE legacy.item_type = 'combo'
+          AND (current.id IS NULL OR current.sale_id <> legacy.sale_id OR current.combo_name <> legacy.combo_name
+               OR current.quantity <> legacy.quantity OR current.unit_price_usd <> legacy.unit_price_usd)
+        SQL)->fetchColumn();
+    if ($invalidProducts > 0 || $invalidCombos > 0) {
+        throw new RuntimeException('No se pudieron verificar los artículos migrados de ventas; se conservaron las tablas antiguas.');
+    }
+
+    if ($hasLegacyComponents) {
+        $pdo->exec(<<<'SQL'
+            INSERT INTO sale_combo_products(sale_combo_id, product_name, quantity)
+            SELECT snapshot.sale_item_id, snapshot.product_name, snapshot.quantity
+            FROM sale_combo_item_products snapshot
+            WHERE NOT EXISTS (
+                SELECT 1 FROM sale_combo_products current
+                WHERE current.sale_combo_id = snapshot.sale_item_id AND current.product_name = snapshot.product_name
+            )
+            SQL);
+        $invalidSnapshots = (int)$pdo->query(<<<'SQL'
+            SELECT COUNT(*)
+            FROM sale_combo_item_products legacy
+            LEFT JOIN sale_combo_products current
+              ON current.sale_combo_id = legacy.sale_item_id AND current.product_name = legacy.product_name
+            WHERE current.sale_combo_id IS NULL OR current.quantity <> legacy.quantity
+            SQL)->fetchColumn();
+        if ($invalidSnapshots > 0) {
+            throw new RuntimeException('No se pudieron verificar las instantáneas de combos vendidos; se conservaron las tablas antiguas.');
+        }
+        $pdo->exec('DROP TABLE sale_combo_item_products');
+    }
+    $pdo->exec('DROP TABLE sale_items');
 }
 
 function ensureLegacySalesPayments(PDO $pdo): void
 {
     $pdo->exec(<<<'SQL'
         INSERT INTO sale_payments(sale_id, amount, currency, exchange_rate)
-        SELECT s.id, SUM(i.quantity * i.unit_price_usd), 'USD', 1
-        FROM sales s
-        JOIN sale_items i ON i.sale_id = s.id
-        WHERE NOT EXISTS (SELECT 1 FROM sale_payments p WHERE p.sale_id = s.id)
-        GROUP BY s.id
-        HAVING SUM(i.quantity * i.unit_price_usd) > 0
+        SELECT totals.sale_id, totals.total_usd, 'USD', 1
+        FROM (
+            SELECT sale_lines.sale_id, SUM(sale_lines.subtotal_usd) AS total_usd
+            FROM (
+                SELECT sale_id, quantity * unit_price_usd AS subtotal_usd FROM sale_products
+                UNION ALL
+                SELECT sale_id, quantity * unit_price_usd AS subtotal_usd FROM sale_combos
+            ) sale_lines
+            GROUP BY sale_lines.sale_id
+        ) totals
+        WHERE totals.total_usd > 0
+          AND NOT EXISTS (SELECT 1 FROM sale_payments p WHERE p.sale_id = totals.sale_id)
         SQL);
 }
 
@@ -2338,7 +2464,7 @@ function databaseBackupTables(PDO $pdo): array
         'fiado_payments', 'productions', 'production_inputs', 'recipes', 'recipe_inputs',
         'stock_withdrawals', 'combos', 'combo_products', 'fiado_combos', 'fiado_combo_products',
         'stock_combo_withdrawals', 'stock_combo_withdrawal_products', 'purchase_combos', 'sales',
-        'sale_payments', 'sale_items', 'sale_combo_item_products', 'brands',
+        'sale_payments', 'sale_products', 'sale_combos', 'sale_combo_products', 'brands',
     ];
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
         $rows = $pdo->query('SHOW FULL TABLES')->fetchAll(PDO::FETCH_NUM);
@@ -3052,8 +3178,8 @@ function dashboardData(PDO $pdo): array
                           AND NOT EXISTS (SELECT 1 FROM combo_products WHERE product_name = p.name)
                           AND NOT EXISTS (SELECT 1 FROM fiado_combo_products WHERE product_name = p.name)
                           AND NOT EXISTS (SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = p.name)
-                          AND NOT EXISTS (SELECT 1 FROM sale_items WHERE item_type = 'product' AND product_name = p.name)
-                          AND NOT EXISTS (SELECT 1 FROM sale_combo_item_products WHERE product_name = p.name)
+                          AND NOT EXISTS (SELECT 1 FROM sale_products WHERE product_name = p.name)
+                          AND NOT EXISTS (SELECT 1 FROM sale_combo_products WHERE product_name = p.name)
                     THEN 1 ELSE 0 END AS can_delete
         FROM products p
         LEFT JOIN categories c ON c.name = p.category_name
@@ -3112,13 +3238,13 @@ function dashboardData(PDO $pdo): array
         ) cwt ON cwt.product_name = p.name
         LEFT JOIN (
             SELECT product_name, SUM(quantity) AS quantity
-            FROM sale_items WHERE item_type = 'product'
+            FROM sale_products
             GROUP BY product_name
         ) st ON st.product_name = p.name
         LEFT JOIN (
             SELECT snapshot.product_name, SUM(item.quantity * snapshot.quantity) AS quantity
-            FROM sale_combo_item_products snapshot
-            JOIN sale_items item ON item.id = snapshot.sale_item_id
+            FROM sale_combo_products snapshot
+            JOIN sale_combos item ON item.id = snapshot.sale_combo_id
             GROUP BY snapshot.product_name
         ) sct ON sct.product_name = p.name
         LEFT JOIN (
@@ -3488,18 +3614,22 @@ function dashboardData(PDO $pdo): array
     }
     unset($sale);
     $saleComponents = [];
-    foreach ($pdo->query('SELECT sale_item_id, product_name, quantity FROM sale_combo_item_products ORDER BY product_name')->fetchAll() as $component) {
+    foreach ($pdo->query('SELECT sale_combo_id, product_name, quantity FROM sale_combo_products ORDER BY product_name')->fetchAll() as $component) {
         $component['quantity'] = (float)$component['quantity'];
         $componentProduct = $productStockByName[mb_strtolower((string)$component['product_name'])] ?? null;
         $component['product_key'] = (string)$component['product_name'];
         $component['product_name'] = (string)($componentProduct['name'] ?? $component['product_key']);
         $component['product_display'] = (string)($componentProduct['display_name'] ?? $component['product_name']);
-        $saleComponents[(int)$component['sale_item_id']][] = $component;
+        $saleComponents[(int)$component['sale_combo_id']][] = $component;
     }
     foreach ($pdo->query(<<<'SQL'
-        SELECT id, sale_id, item_type, COALESCE(product_name, combo_name) AS product_id,
+        SELECT id, sale_id, 'product' AS item_type, product_name AS product_id,
                quantity, unit_price_usd
-        FROM sale_items
+        FROM sale_products
+        UNION ALL
+        SELECT id, sale_id, 'combo' AS item_type, combo_name AS product_id,
+               quantity, unit_price_usd
+        FROM sale_combos
         ORDER BY id
         SQL)->fetchAll() as $item) {
         $saleId = (int)$item['sale_id'];
@@ -3515,7 +3645,7 @@ function dashboardData(PDO $pdo): array
             ? (string)($product['display_name'] ?? $item['product_id'])
             : (string)$item['product_id'];
         $item['subtotal_usd'] = $item['quantity'] * $item['unit_price_usd'];
-        $item['components'] = $saleComponents[$item['id']] ?? [];
+        $item['components'] = $item['item_type'] === 'combo' ? ($saleComponents[$item['id']] ?? []) : [];
         $sales[$saleIndex[$saleId]]['total_usd'] += $item['subtotal_usd'];
         $sales[$saleIndex[$saleId]]['items'][] = $item;
     }
@@ -3610,14 +3740,14 @@ function productStockMovements(PDO $pdo, string $productName): array
             UNION ALL
             SELECT sale.date, '', 'sale', sale.id, NULL, NULL, NULL,
                    item.quantity, item.id
-            FROM sale_items item
+            FROM sale_products item
             JOIN sales sale ON sale.id = item.sale_id
-            WHERE item.item_type = 'product' AND item.product_name = ?
+            WHERE item.product_name = ?
             UNION ALL
             SELECT sale.date, '', 'sale_combo', sale.id, item.combo_name, NULL, NULL,
                    snapshot.quantity * item.quantity, item.id
-            FROM sale_combo_item_products snapshot
-            JOIN sale_items item ON item.id = snapshot.sale_item_id
+            FROM sale_combo_products snapshot
+            JOIN sale_combos item ON item.id = snapshot.sale_combo_id
             JOIN sales sale ON sale.id = item.sale_id
             WHERE snapshot.product_name = ?
         ) movements
@@ -3693,8 +3823,8 @@ function availableProductStock(PDO $pdo, string $productName): float
                COALESCE((SELECT SUM(quantity) FROM production_inputs WHERE product_name = ?), 0) -
                COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM fiado_combo_products snapshot JOIN fiado_combos item ON item.id = snapshot.fiado_combo_item_id WHERE snapshot.product_name = ?), 0) -
                COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM stock_combo_withdrawal_products snapshot JOIN stock_combo_withdrawals item ON item.id = snapshot.withdrawal_id WHERE snapshot.product_name = ?), 0) -
-               COALESCE((SELECT SUM(quantity) FROM sale_items WHERE item_type = 'product' AND product_name = ?), 0) -
-               COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM sale_combo_item_products snapshot JOIN sale_items item ON item.id = snapshot.sale_item_id WHERE snapshot.product_name = ?), 0)
+               COALESCE((SELECT SUM(quantity) FROM sale_products WHERE product_name = ?), 0) -
+               COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM sale_combo_products snapshot JOIN sale_combos item ON item.id = snapshot.sale_combo_id WHERE snapshot.product_name = ?), 0)
         SQL);
     $stmt->execute([$productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName]);
     return (float)$stmt->fetchColumn();
@@ -4709,8 +4839,8 @@ function savePurchase(PDO $pdo, array $data): string
               AND NOT EXISTS (SELECT 1 FROM recipe_inputs WHERE input_product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM stock_withdrawals WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM fiado_products WHERE product_name = ?)
-              AND NOT EXISTS (SELECT 1 FROM sale_items WHERE item_type = 'product' AND product_name = ?)
-              AND NOT EXISTS (SELECT 1 FROM sale_combo_item_products WHERE product_name = ?)
+              AND NOT EXISTS (SELECT 1 FROM sale_products WHERE product_name = ?)
+              AND NOT EXISTS (SELECT 1 FROM sale_combo_products WHERE product_name = ?)
             SQL);
         foreach (array_unique($previousProductNames) as $productName) {
             $deleteOrphanedProduct->execute([$productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName]);
@@ -5303,8 +5433,8 @@ function savePayment(PDO $pdo, string $entity, array $data, bool $allowPartialSa
         throw new ApiException('El registro asociado ya no existe.', 404);
     }
     if ($entity === 'sale') {
-        $total = $pdo->prepare('SELECT COALESCE(SUM(quantity * unit_price_usd), 0) FROM sale_items WHERE sale_id = ?');
-        $total->execute([$parentId]);
+        $total = $pdo->prepare('SELECT COALESCE((SELECT SUM(quantity * unit_price_usd) FROM sale_products WHERE sale_id = ?), 0) + COALESCE((SELECT SUM(quantity * unit_price_usd) FROM sale_combos WHERE sale_id = ?), 0)');
+        $total->execute([$parentId, $parentId]);
         $paid = $pdo->prepare("SELECT COALESCE(SUM(CASE WHEN currency = 'BS' THEN amount / exchange_rate ELSE amount END), 0) FROM sale_payments WHERE sale_id = ?");
         $paid->execute([$parentId]);
         $balance = (float)$total->fetchColumn() - (float)$paid->fetchColumn();
@@ -5469,8 +5599,8 @@ function deletePayment(PDO $pdo, string $entity, array $data): void
             throw new ApiException('El pago ya no existe.', 404);
         }
         $saleId = (int)$record['sale_id'];
-        $total = $pdo->prepare('SELECT COALESCE(SUM(quantity * unit_price_usd), 0) FROM sale_items WHERE sale_id = ?');
-        $total->execute([$saleId]);
+        $total = $pdo->prepare('SELECT COALESCE((SELECT SUM(quantity * unit_price_usd) FROM sale_products WHERE sale_id = ?), 0) + COALESCE((SELECT SUM(quantity * unit_price_usd) FROM sale_combos WHERE sale_id = ?), 0)');
+        $total->execute([$saleId, $saleId]);
         $paid = $pdo->prepare("SELECT COALESCE(SUM(CASE WHEN currency = 'BS' THEN amount / exchange_rate ELSE amount END), 0) FROM sale_payments WHERE sale_id = ?");
         $paid->execute([$saleId]);
         $removed = $record['currency'] === 'BS' ? (float)$record['amount'] / (float)$record['exchange_rate'] : (float)$record['amount'];
@@ -5491,7 +5621,7 @@ function saveSale(PDO $pdo, array $data): int
     $isNew = $id < 1;
     $existingComboNames = [];
     if ($id > 0) {
-        $existingCombos = $pdo->prepare("SELECT combo_name FROM sale_items WHERE sale_id = ? AND item_type = 'combo'");
+        $existingCombos = $pdo->prepare('SELECT combo_name FROM sale_combos WHERE sale_id = ?');
         $existingCombos->execute([$id]);
         $existingComboNames = array_map('strval', $existingCombos->fetchAll(PDO::FETCH_COLUMN));
     }
@@ -5531,7 +5661,8 @@ function saveSale(PDO $pdo, array $data): int
                 throw new ApiException('La venta ya no existe.', 404);
             }
             $pdo->prepare('UPDATE sales SET date = ?, client_nickname = ? WHERE id = ?')->execute([$date, $clientValue, $id]);
-            $pdo->prepare('DELETE FROM sale_items WHERE sale_id = ?')->execute([$id]);
+            $pdo->prepare('DELETE FROM sale_products WHERE sale_id = ?')->execute([$id]);
+            $pdo->prepare('DELETE FROM sale_combos WHERE sale_id = ?')->execute([$id]);
         } else {
             $pdo->prepare('INSERT INTO sales(date, client_nickname) VALUES (?, ?)')->execute([$date, $clientValue]);
             $id = (int)$pdo->lastInsertId();
@@ -5609,23 +5740,19 @@ function saveSale(PDO $pdo, array $data): int
             }
         }
 
-        $insertItem = $pdo->prepare('INSERT INTO sale_items(sale_id, item_type, product_name, combo_name, quantity, unit_price_usd) VALUES (?, ?, ?, ?, ?, ?)');
-        $insertComponent = $pdo->prepare('INSERT INTO sale_combo_item_products(sale_item_id, product_name, quantity) VALUES (?, ?, ?)');
+        $insertProduct = $pdo->prepare('INSERT INTO sale_products(sale_id, product_name, quantity, unit_price_usd) VALUES (?, ?, ?, ?)');
+        $insertCombo = $pdo->prepare('INSERT INTO sale_combos(sale_id, combo_name, quantity, unit_price_usd) VALUES (?, ?, ?, ?)');
+        $insertComponent = $pdo->prepare('INSERT INTO sale_combo_products(sale_combo_id, product_name, quantity) VALUES (?, ?, ?)');
         foreach ($normalizedItems as $item) {
             $isCombo = $item['item_type'] === 'combo';
-            $insertItem->execute([
-                $id,
-                $item['item_type'],
-                $isCombo ? null : $item['name'],
-                $isCombo ? $item['name'] : null,
-                $item['quantity'],
-                $item['unit_price_usd'],
-            ]);
             if ($isCombo) {
-                $saleItemId = (int)$pdo->lastInsertId();
+                $insertCombo->execute([$id, $item['name'], $item['quantity'], $item['unit_price_usd']]);
+                $saleComboId = (int)$pdo->lastInsertId();
                 foreach ($item['components'] as $component) {
-                    $insertComponent->execute([$saleItemId, $component['product_name'], $component['quantity']]);
+                    $insertComponent->execute([$saleComboId, $component['product_name'], $component['quantity']]);
                 }
+            } else {
+                $insertProduct->execute([$id, $item['name'], $item['quantity'], $item['unit_price_usd']]);
             }
         }
 
@@ -5790,7 +5917,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
         if ($comboName === '') {
             throw new ApiException('Selecciona un combo válido.');
         }
-        $usage = $pdo->prepare('SELECT 1 FROM purchase_combos WHERE combo_name = ? UNION ALL SELECT 1 FROM fiado_combos WHERE combo_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawals WHERE combo_name = ? UNION ALL SELECT 1 FROM sale_items WHERE item_type = \'combo\' AND combo_name = ? LIMIT 1');
+        $usage = $pdo->prepare('SELECT 1 FROM purchase_combos WHERE combo_name = ? UNION ALL SELECT 1 FROM fiado_combos WHERE combo_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawals WHERE combo_name = ? UNION ALL SELECT 1 FROM sale_combos WHERE combo_name = ? LIMIT 1');
         $usage->execute([$comboName, $comboName, $comboName, $comboName]);
         if ($usage->fetchColumn() !== false) {
             throw new ApiException('No puedes eliminar un combo que ya forma parte del historial de compras, ventas, fiados o retiros.', 409);
@@ -5832,7 +5959,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
     } elseif ($entity === 'client') {
         $table = 'clients';
     } elseif ($entity === 'product') {
-        $usage = $pdo->prepare('SELECT 1 FROM purchase_products WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM production_inputs WHERE product_name = ? UNION ALL SELECT 1 FROM recipe_inputs WHERE input_product_name = ? UNION ALL SELECT 1 FROM fiado_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_withdrawals WHERE product_name = ? UNION ALL SELECT 1 FROM combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_items WHERE item_type = \'product\' AND product_name = ? UNION ALL SELECT 1 FROM sale_combo_item_products WHERE product_name = ? LIMIT 1');
+        $usage = $pdo->prepare('SELECT 1 FROM purchase_products WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM production_inputs WHERE product_name = ? UNION ALL SELECT 1 FROM recipe_inputs WHERE input_product_name = ? UNION ALL SELECT 1 FROM fiado_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_withdrawals WHERE product_name = ? UNION ALL SELECT 1 FROM combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_combo_products WHERE product_name = ? LIMIT 1');
         $usage->execute([$id, $id, $id, $id, $id, $id, $id, $id, $id, $id, $id]);
         if ($usage->fetchColumn() !== false) {
             throw new ApiException('No puedes eliminar un producto relacionado con compras, ventas, producciones, recetas, combos, fiados o retiros.', 409);

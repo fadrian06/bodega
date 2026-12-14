@@ -14,26 +14,42 @@ register_shutdown_function(static function (): void {
     try {
         $pdo = db();
         $mysql = $pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql';
-        $tableExists = $mysql
-            ? $pdo->query("SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'sales'")->fetchColumn()
-            : $pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'sales'")->fetchColumn();
-        if ($tableExists === false) {
+        $tableExists = static function (string $table) use ($pdo, $mysql): bool {
+            $query = $mysql
+                ? $pdo->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?')
+                : $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+            $query->execute([$table]);
+            return $query->fetchColumn() !== false;
+        };
+        if (!$tableExists('sales')) {
             throw new RuntimeException('Debe existir una tabla para registrar ventas.');
         }
         $saleColumns = array_column($pdo->query($mysql ? 'SHOW COLUMNS FROM sales' : 'PRAGMA table_info(sales)')->fetchAll(), $mysql ? 'Field' : 'name');
-        $itemColumns = array_column($pdo->query($mysql ? 'SHOW COLUMNS FROM sale_items' : 'PRAGMA table_info(sale_items)')->fetchAll(), $mysql ? 'Field' : 'name');
-        $snapshotColumns = array_column($pdo->query($mysql ? 'SHOW COLUMNS FROM sale_combo_item_products' : 'PRAGMA table_info(sale_combo_item_products)')->fetchAll(), $mysql ? 'Field' : 'name');
+        $productColumns = array_column($pdo->query($mysql ? 'SHOW COLUMNS FROM sale_products' : 'PRAGMA table_info(sale_products)')->fetchAll(), $mysql ? 'Field' : 'name');
+        $comboColumns = array_column($pdo->query($mysql ? 'SHOW COLUMNS FROM sale_combos' : 'PRAGMA table_info(sale_combos)')->fetchAll(), $mysql ? 'Field' : 'name');
+        $snapshotColumns = array_column($pdo->query($mysql ? 'SHOW COLUMNS FROM sale_combo_products' : 'PRAGMA table_info(sale_combo_products)')->fetchAll(), $mysql ? 'Field' : 'name');
+        if ($tableExists('sale_items') || $tableExists('sale_combo_item_products')) {
+            throw new RuntimeException('El esquema vigente no debe conservar las tablas antiguas de artículos de ventas.');
+        }
         foreach (['id', 'date', 'client_nickname'] as $column) {
             if (!in_array($column, $saleColumns, true)) {
                 throw new RuntimeException("Falta la columna {$column} en el historial de ventas.");
             }
         }
-        foreach (['id', 'sale_id', 'item_type', 'product_name', 'combo_name', 'quantity', 'unit_price_usd'] as $column) {
-            if (!in_array($column, $itemColumns, true)) {
-                throw new RuntimeException("Falta la columna {$column} en los artículos de ventas.");
+        foreach (['id', 'sale_id', 'product_name', 'quantity', 'unit_price_usd'] as $column) {
+            if (!in_array($column, $productColumns, true)) {
+                throw new RuntimeException("Falta la columna {$column} en los productos vendidos.");
             }
         }
-        foreach (['sale_item_id', 'product_name', 'quantity'] as $column) {
+        if (in_array('item_type', $productColumns, true) || in_array('combo_name', $productColumns, true)) {
+            throw new RuntimeException('sale_products no debe conservar item_type ni combo_name.');
+        }
+        foreach (['id', 'sale_id', 'combo_name', 'quantity', 'unit_price_usd'] as $column) {
+            if (!in_array($column, $comboColumns, true)) {
+                throw new RuntimeException("Falta la columna {$column} en los combos vendidos.");
+            }
+        }
+        foreach (['sale_combo_id', 'product_name', 'quantity'] as $column) {
             if (!in_array($column, $snapshotColumns, true)) {
                 throw new RuntimeException("Falta la columna {$column} en la composición histórica de combos vendidos.");
             }
@@ -47,12 +63,44 @@ register_shutdown_function(static function (): void {
         if (!$mysql) {
             $legacyPdo = new PDO('sqlite::memory:');
             $legacyPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-            $legacyPdo->exec("CREATE TABLE clients (nickname TEXT PRIMARY KEY); CREATE TABLE products (name TEXT PRIMARY KEY); CREATE TABLE combos (name TEXT PRIMARY KEY); CREATE TABLE sales (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL); CREATE TABLE sale_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE, item_type TEXT NOT NULL, product_name TEXT REFERENCES products(name), combo_name TEXT REFERENCES combos(name), quantity REAL NOT NULL, unit_price_usd REAL NOT NULL); INSERT INTO sales(date) VALUES ('2026-11-28'); INSERT INTO products(name) VALUES ('Legacy product'); INSERT INTO sale_items(sale_id, item_type, product_name, quantity, unit_price_usd) VALUES (1, 'product', 'Legacy product', 2, 5)");
+            $legacyPdo->exec("PRAGMA foreign_keys = ON; CREATE TABLE clients (nickname TEXT PRIMARY KEY); CREATE TABLE products (name TEXT PRIMARY KEY); CREATE TABLE combos (name TEXT PRIMARY KEY); CREATE TABLE sales (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL); CREATE TABLE sale_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE, item_type TEXT NOT NULL, product_name TEXT REFERENCES products(name), combo_name TEXT REFERENCES combos(name), quantity REAL NOT NULL, unit_price_usd REAL NOT NULL); CREATE TABLE sale_combo_item_products (sale_item_id INTEGER NOT NULL REFERENCES sale_items(id) ON DELETE CASCADE, product_name TEXT NOT NULL REFERENCES products(name), quantity REAL NOT NULL, PRIMARY KEY (sale_item_id, product_name)); INSERT INTO sales(date) VALUES ('2026-11-28'); INSERT INTO products(name) VALUES ('Legacy product'); INSERT INTO combos(name) VALUES ('Legacy combo'); INSERT INTO sale_items(id, sale_id, item_type, product_name, quantity, unit_price_usd) VALUES (10, 1, 'product', 'Legacy product', 2, 5); INSERT INTO sale_items(id, sale_id, item_type, combo_name, quantity, unit_price_usd) VALUES (11, 1, 'combo', 'Legacy combo', 2, 7); INSERT INTO sale_combo_item_products(sale_item_id, product_name, quantity) VALUES (11, 'Legacy product', 3)");
             ensureSalesSchema($legacyPdo);
             $legacyColumns = array_column($legacyPdo->query('PRAGMA table_info(sales)')->fetchAll(), 'name');
             $legacyPayment = $legacyPdo->query('SELECT sale_id, amount, currency FROM sale_payments')->fetch();
-            if (!in_array('client_nickname', $legacyColumns, true) || $legacyPdo->query('SELECT date FROM sales WHERE id = 1')->fetchColumn() !== '2026-11-28' || $legacyPdo->query('SELECT client_nickname FROM sales WHERE id = 1')->fetchColumn() !== 'Cliente histórico' || !$legacyPayment || (int)$legacyPayment['sale_id'] !== 1 || (float)$legacyPayment['amount'] !== 10.0 || $legacyPayment['currency'] !== 'USD') {
-                throw new RuntimeException('La migración debe asignar cliente y pago a ventas anteriores sin perder sus datos.');
+            $legacyProduct = $legacyPdo->query('SELECT sale_id, product_name, quantity, unit_price_usd FROM sale_products WHERE id = 10')->fetch();
+            $legacyCombo = $legacyPdo->query('SELECT sale_id, combo_name, quantity, unit_price_usd FROM sale_combos WHERE id = 11')->fetch();
+            $legacySnapshot = $legacyPdo->query('SELECT sale_combo_id, product_name, quantity FROM sale_combo_products')->fetch();
+            if (!in_array('client_nickname', $legacyColumns, true)
+                || $legacyPdo->query('SELECT date FROM sales WHERE id = 1')->fetchColumn() !== '2026-11-28'
+                || $legacyPdo->query('SELECT client_nickname FROM sales WHERE id = 1')->fetchColumn() !== 'Cliente histórico'
+                || !$legacyPayment || (int)$legacyPayment['sale_id'] !== 1 || (float)$legacyPayment['amount'] !== 24.0 || $legacyPayment['currency'] !== 'USD'
+                || !$legacyProduct || (int)$legacyProduct['sale_id'] !== 1 || $legacyProduct['product_name'] !== 'Legacy product' || (float)$legacyProduct['quantity'] !== 2.0
+                || !$legacyCombo || (int)$legacyCombo['sale_id'] !== 1 || $legacyCombo['combo_name'] !== 'Legacy combo' || (float)$legacyCombo['quantity'] !== 2.0
+                || !$legacySnapshot || (int)$legacySnapshot['sale_combo_id'] !== 11 || $legacySnapshot['product_name'] !== 'Legacy product' || (float)$legacySnapshot['quantity'] !== 3.0
+                || (int)$legacyPdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('sale_items', 'sale_combo_item_products')")->fetchColumn() !== 0
+                || $legacyPdo->query('PRAGMA foreign_key_check')->fetch()) {
+                throw new RuntimeException('La migración debe separar productos y combos vendidos y conservar los pagos y la composición histórica.');
+            }
+            try {
+                $legacyPdo->prepare('INSERT INTO sale_combo_products(sale_combo_id, product_name, quantity) VALUES (?, ?, 1)')->execute([10, 'Legacy product']);
+                throw new RuntimeException('Los componentes de combos no deben aceptar referencias a productos vendidos.');
+            } catch (PDOException) {
+            }
+
+            $invalidLegacyPdo = new PDO('sqlite::memory:');
+            $invalidLegacyPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
+            $invalidLegacyPdo->exec("CREATE TABLE clients (nickname TEXT PRIMARY KEY); CREATE TABLE products (name TEXT PRIMARY KEY); CREATE TABLE combos (name TEXT PRIMARY KEY); CREATE TABLE sales (id INTEGER PRIMARY KEY AUTOINCREMENT, date TEXT NOT NULL); CREATE TABLE sale_items (id INTEGER PRIMARY KEY AUTOINCREMENT, sale_id INTEGER NOT NULL, item_type TEXT NOT NULL, product_name TEXT, combo_name TEXT, quantity REAL NOT NULL, unit_price_usd REAL NOT NULL); CREATE TABLE sale_combo_item_products (sale_item_id INTEGER NOT NULL, product_name TEXT NOT NULL, quantity REAL NOT NULL, PRIMARY KEY (sale_item_id, product_name)); INSERT INTO sales(date) VALUES ('2026-11-28'); INSERT INTO products(name) VALUES ('Invalid legacy product'); INSERT INTO sale_items(sale_id, item_type, product_name, quantity, unit_price_usd) VALUES (1, 'product', 'Invalid legacy product', 1, 2); INSERT INTO sale_combo_item_products(sale_item_id, product_name, quantity) VALUES (1, 'Invalid legacy product', 1)");
+            try {
+                ensureSalesSchema($invalidLegacyPdo);
+                throw new RuntimeException('La migración debe rechazar componentes de combo enlazados a líneas de producto.');
+            } catch (RuntimeException $error) {
+                if (!str_contains($error->getMessage(), 'componentes históricos')) {
+                    throw $error;
+                }
+            }
+            if ((int)$invalidLegacyPdo->query("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name IN ('sale_items', 'sale_combo_item_products')")->fetchColumn() !== 2
+                || (int)$invalidLegacyPdo->query('SELECT COUNT(*) FROM sale_combo_item_products')->fetchColumn() !== 1) {
+                throw new RuntimeException('Una migración rechazada debe conservar las tablas históricas y sus relaciones inválidas para corregirlas.');
             }
         }
 
@@ -105,6 +153,11 @@ register_shutdown_function(static function (): void {
         if (!$sale || $sale['sale_date'] !== '2026-11-29' || $sale['client_name'] !== 'Cliente venta' || count($sale['items']) !== 2) {
             throw new RuntimeException('El listado debe incluir la venta, su cliente, fecha y artículos.');
         }
+        $productSaleItems = array_values(array_filter($sale['items'], static fn(array $item): bool => $item['item_type'] === 'product'));
+        $comboSaleItems = array_values(array_filter($sale['items'], static fn(array $item): bool => $item['item_type'] === 'combo'));
+        if (count($productSaleItems) !== 1 || $productSaleItems[0]['components'] !== [] || count($comboSaleItems) !== 1 || count($comboSaleItems[0]['components']) !== 2) {
+            throw new RuntimeException('Las instantáneas de componentes deben aparecer solo en sus combos, incluso cuando las tablas tengan IDs coincidentes.');
+        }
         $assertNear((float)$sale['total_usd'], 20, 'Total de la venta');
         $assertNear((float)$sale['paid_usd'], 20, 'Pagos iniciales de la venta');
         $assertNear((float)$sale['balance_usd'], 0, 'Una venta registrada debe quedar pagada');
@@ -136,9 +189,9 @@ register_shutdown_function(static function (): void {
         if ($dashboardOnly['dashboard']['sales_count'] !== 0 || array_filter($dashboardOnly['dashboard']['latest'], static fn(array $item): bool => $item['type'] === 'sale')) {
             throw new RuntimeException('El resumen no debe filtrar detalles o totales de ventas a roles sin ese permiso.');
         }
-        $snapshot = $pdo->prepare('SELECT product_name, quantity FROM sale_combo_item_products WHERE sale_item_id = ? ORDER BY product_name');
-        $comboItemId = (int)$pdo->query("SELECT id FROM sale_items WHERE sale_id = {$saleId} AND item_type = 'combo'")->fetchColumn();
-        $snapshot->execute([$comboItemId]);
+        $snapshot = $pdo->prepare('SELECT product_name, quantity FROM sale_combo_products WHERE sale_combo_id = ? ORDER BY product_name');
+        $saleComboId = (int)$pdo->query("SELECT id FROM sale_combos WHERE sale_id = {$saleId}")->fetchColumn();
+        $snapshot->execute([$saleComboId]);
         if (count($snapshot->fetchAll()) !== 2) {
             throw new RuntimeException('La venta de combo debe guardar una instantánea de sus componentes.');
         }
@@ -167,7 +220,7 @@ register_shutdown_function(static function (): void {
         $assertNear((float)$updatedSale['total_usd'], 20, 'Total de la venta editada');
         $assertNear((float)$updatedSale['paid_usd'], 20, 'Editar la venta debe conservar los pagos');
         $assertNear((float)$updatedSale['balance_usd'], 0, 'La venta editada debe continuar pagada');
-        $comboItemId = (int)$pdo->query("SELECT id FROM sale_items WHERE sale_id = {$saleId} AND item_type = 'combo'")->fetchColumn();
+        $saleComboId = (int)$pdo->query("SELECT id FROM sale_combos WHERE sale_id = {$saleId}")->fetchColumn();
 
         $assertRejected(static fn() => saveEntity($pdo, 'sale', [
             'id' => $saleId,
@@ -195,7 +248,7 @@ register_shutdown_function(static function (): void {
                 ['product_name' => 'Jabón venta', 'quantity' => '2'],
             ],
         ]);
-        $snapshot->execute([$comboItemId]);
+        $snapshot->execute([$saleComboId]);
         if (count($snapshot->fetchAll()) !== 2) {
             throw new RuntimeException('Editar la composición del combo no debe modificar la instantánea de la venta anterior.');
         }
@@ -209,7 +262,7 @@ register_shutdown_function(static function (): void {
         deleteEntity($pdo, 'sale', $saleId);
         $assertNear(availableProductStock($pdo, 'Arroz venta'), 10, 'Eliminar una venta debe devolver el producto al inventario');
         $assertNear(availableProductStock($pdo, 'Jabón venta'), 20, 'Eliminar una venta debe devolver los componentes del combo');
-        if (dashboardData($pdo)['sales'] !== [] || (int)$pdo->query('SELECT COUNT(*) FROM sale_combo_item_products')->fetchColumn() !== 0) {
+        if (dashboardData($pdo)['sales'] !== [] || (int)$pdo->query('SELECT COUNT(*) FROM sale_combo_products')->fetchColumn() !== 0) {
             throw new RuntimeException('Al borrar la venta se deben eliminar sus detalles e instantáneas.');
         }
 

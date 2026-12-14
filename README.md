@@ -100,6 +100,8 @@ Las tablas históricas `production_recipes` y `production_recipe_inputs` se reno
 
 Las tablas históricas `purchase_items` y `purchase_combo_items` se renombran automáticamente a `purchase_products` y `purchase_combos`, conservando sus datos y relaciones. La migración elimina `purchase_products.purchase_name` y renombra `purchase_products.combo_item_id` a `purchase_combo_id`, conservando las relaciones; desde entonces, las compras muestran el nombre estable del producto. `purchase_products.purchase_combo_id` enlaza cada producto componente de una compra de combo con su fila en `purchase_combos`; es `NULL` para productos comprados individualmente.
 
+Las ventas separan sus encabezados en `sales`, los combos en `sale_combos`, los productos directos en `sale_products` y las instantáneas de componentes en `sale_combo_products`; los pagos se conservan en `sale_payments`. Al iniciar, las filas históricas de `sale_items` y `sale_combo_item_products` se migran conservando sus IDs, detalles, pagos y relaciones.
+
 ## Desarrollo y pruebas
 
 - `api.php` contiene la API, el esquema y las reglas de negocio; `index.php` prepara la aplicación y sus encabezados; la interfaz vive en `assets/js/app.js` y `assets/css/app.css`.

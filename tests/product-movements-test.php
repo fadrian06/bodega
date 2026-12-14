@@ -75,13 +75,13 @@ register_shutdown_function(static function (): void {
 
         $pdo->prepare('INSERT INTO sales(date, client_nickname) VALUES (?, ?)')->execute(['2026-01-09', 'Cliente historial']);
         $saleId = (int)$pdo->lastInsertId();
-        $pdo->prepare("INSERT INTO sale_items(sale_id, item_type, product_name, quantity, unit_price_usd) VALUES (?, 'product', ?, 3, 2)")
+        $pdo->prepare('INSERT INTO sale_products(sale_id, product_name, quantity, unit_price_usd) VALUES (?, ?, 3, 2)')
             ->execute([$saleId, $productName]);
-        $pdo->prepare("INSERT INTO sale_items(sale_id, item_type, combo_name, quantity, unit_price_usd) VALUES (?, 'combo', ?, 2, 4)")
+        $pdo->prepare('INSERT INTO sale_combos(sale_id, combo_name, quantity, unit_price_usd) VALUES (?, ?, 2, 4)')
             ->execute([$saleId, $comboName]);
-        $saleComboItemId = (int)$pdo->lastInsertId();
-        $pdo->prepare('INSERT INTO sale_combo_item_products(sale_item_id, product_name, quantity) VALUES (?, ?, 2)')
-            ->execute([$saleComboItemId, $productName]);
+        $saleComboId = (int)$pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO sale_combo_products(sale_combo_id, product_name, quantity) VALUES (?, ?, 2)')
+            ->execute([$saleComboId, $productName]);
 
         $history = productStockMovements($pdo, $productName);
         $types = array_count_values(array_column($history['movements'], 'type'));
