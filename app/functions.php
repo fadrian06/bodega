@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+use App\ApiException;
+
 function respond(array $data, int $status = 200): never
 {
     http_response_code($status);

@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+use App\ApiException;
+
 require __DIR__ . '/schema-test-helpers.php';
 
 putenv('BODEGA_DB_PATH=:memory:');

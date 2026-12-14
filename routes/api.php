@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+use App\ApiException;
+
 require_once dirname(__DIR__) . '/vendor/autoload.php';
 
 $cookiePath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/') ?: '/';
@@ -16,14 +18,6 @@ session_start();
 
 header('X-Content-Type-Options: nosniff');
 header('Cache-Control: no-store');
-
-final class ApiException extends RuntimeException
-{
-    public function __construct(string $message, public readonly int $status = 422)
-    {
-        parent::__construct($message);
-    }
-}
 
 try {
     $pdo = db();

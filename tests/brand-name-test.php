@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+use App\ApiException;
+
 putenv('BODEGA_DB_PATH=:memory:');
 $_GET['action'] = 'status';
 $_SERVER['REQUEST_METHOD'] = 'GET';

@@ -3,6 +3,9 @@
         "php": ">=8.4.28"
     },
     "autoload": {
+        "psr-4": {
+            "App\\": "app/"
+        },
         "files": [
             "app/functions.php"
         ]

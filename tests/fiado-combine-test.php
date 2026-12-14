@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+use App\ApiException;
+
 putenv('BODEGA_DB_PATH=:memory:');
 putenv('BODEGA_DB_DRIVER=sqlite');
 putenv('BODEGA_DB_DSN=sqlite::memory:');
