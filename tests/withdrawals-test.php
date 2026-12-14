@@ -13,23 +13,38 @@ register_shutdown_function(static function (): void {
 
     try {
         $pdo = db();
-        $tableExists = $pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'stock_withdrawals'")->fetchColumn();
-        if ($tableExists === false) {
-            throw new RuntimeException('Debe existir una tabla para registrar retiros de inventario.');
-        }
-
-        $columns = array_column($pdo->query('PRAGMA table_info(stock_withdrawals)')->fetchAll(), 'name');
-        foreach (['id', 'product_name', 'date', 'quantity', 'reason', 'user_email', 'sale_price_usd'] as $column) {
-            if (!in_array($column, $columns, true)) {
-                throw new RuntimeException("Falta la columna {$column} en el historial de retiros.");
+        $tableNames = array_map('strval', $pdo->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN));
+        foreach (['withdrawals', 'withdrawal_combos', 'withdrawal_combo_products', 'withdrawal_products'] as $table) {
+            if (!in_array($table, $tableNames, true)) {
+                throw new RuntimeException("Falta la tabla {$table} en el esquema de retiros.");
             }
         }
-        $comboColumns = array_column($pdo->query('PRAGMA table_info(stock_combo_withdrawals)')->fetchAll(), 'name');
-        if (!in_array('sale_price_usd', $comboColumns, true)) {
-            throw new RuntimeException('Falta el precio de venta histórico en el historial de retiros de combos.');
+        foreach (['stock_withdrawals', 'stock_combo_withdrawals', 'stock_combo_withdrawal_products'] as $table) {
+            if (in_array($table, $tableNames, true)) {
+                throw new RuntimeException("La tabla antigua {$table} debe migrarse y eliminarse.");
+            }
+        }
+
+        $withdrawalColumns = array_column($pdo->query('PRAGMA table_info(withdrawals)')->fetchAll(), 'name');
+        foreach (['id', 'date', 'reason', 'user_email'] as $column) {
+            if (!in_array($column, $withdrawalColumns, true)) {
+                throw new RuntimeException("Falta la columna {$column} en withdrawals.");
+            }
+        }
+        $productColumns = array_column($pdo->query('PRAGMA table_info(withdrawal_products)')->fetchAll(), 'name');
+        foreach (['id', 'withdrawal_id', 'product_name', 'quantity', 'sale_price_usd'] as $column) {
+            if (!in_array($column, $productColumns, true)) {
+                throw new RuntimeException("Falta la columna {$column} en withdrawal_products.");
+            }
+        }
+        $comboColumns = array_column($pdo->query('PRAGMA table_info(withdrawal_combos)')->fetchAll(), 'name');
+        foreach (['id', 'withdrawal_id', 'combo_name', 'quantity', 'sale_price_usd'] as $column) {
+            if (!in_array($column, $comboColumns, true)) {
+                throw new RuntimeException("Falta la columna {$column} en withdrawal_combos.");
+            }
         }
         $userForeignKey = array_filter(
-            $pdo->query('PRAGMA foreign_key_list(stock_withdrawals)')->fetchAll(),
+            $pdo->query('PRAGMA foreign_key_list(withdrawals)')->fetchAll(),
             static fn(array $foreignKey): bool => $foreignKey['table'] === 'users'
                 && $foreignKey['from'] === 'user_email'
                 && $foreignKey['to'] === 'email'
@@ -43,7 +58,9 @@ register_shutdown_function(static function (): void {
         $legacyPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
         $legacyPdo->exec(<<<'SQL'
             PRAGMA foreign_keys = ON;
-            CREATE TABLE users (email TEXT PRIMARY KEY COLLATE NOCASE NOT NULL);
+            CREATE TABLE users (email TEXT PRIMARY KEY);
+            CREATE TABLE products (name TEXT PRIMARY KEY);
+            CREATE TABLE combos (name TEXT PRIMARY KEY);
             CREATE TABLE stock_withdrawals (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 product_name TEXT NOT NULL,
@@ -51,89 +68,62 @@ register_shutdown_function(static function (): void {
                 quantity REAL NOT NULL,
                 reason TEXT NOT NULL
             );
-            INSERT INTO stock_withdrawals(product_name, date, quantity, reason)
-            VALUES ('Producto anterior', '2026-11-29', 1, 'personal');
-            SQL);
-        ensureStockWithdrawalUserEmailColumn($legacyPdo);
-        ensureStockWithdrawalUserEmailColumn($legacyPdo);
-        $legacyWithdrawal = $legacyPdo->query('SELECT id, user_email FROM stock_withdrawals')->fetch();
-        $legacyForeignKeys = $legacyPdo->query('PRAGMA foreign_key_list(stock_withdrawals)')->fetchAll();
-        if (!$legacyWithdrawal || $legacyWithdrawal['user_email'] !== null
-            || !array_filter($legacyForeignKeys, static fn(array $foreignKey): bool => $foreignKey['table'] === 'users'
-                && $foreignKey['from'] === 'user_email' && $foreignKey['to'] === 'email')) {
-            throw new RuntimeException('La migración debe preservar los retiros existentes y añadir la FK de forma idempotente.');
-        }
-
-        $legacyPricesPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-        $legacyPricesPdo->exec(<<<'SQL'
-            CREATE TABLE stock_withdrawals (id INTEGER PRIMARY KEY, product_name TEXT NOT NULL, date TEXT NOT NULL, quantity REAL NOT NULL, reason TEXT NOT NULL);
-            CREATE TABLE stock_combo_withdrawals (id INTEGER PRIMARY KEY, combo_name TEXT NOT NULL, date TEXT NOT NULL, quantity REAL NOT NULL, reason TEXT NOT NULL, user_email TEXT NOT NULL);
-            INSERT INTO stock_withdrawals VALUES (1, 'Producto antiguo', '2026-11-29', 1, 'personal');
-            INSERT INTO stock_combo_withdrawals VALUES (1, 'Combo antiguo', '2026-11-29', 1, 'gift', 'retirador@gmail.com');
-            SQL);
-        ensureWithdrawalSalePriceColumns($legacyPricesPdo);
-        ensureWithdrawalSalePriceColumns($legacyPricesPdo);
-        if ($legacyPricesPdo->query('SELECT sale_price_usd FROM stock_withdrawals WHERE id = 1')->fetchColumn() !== null
-            || $legacyPricesPdo->query('SELECT sale_price_usd FROM stock_combo_withdrawals WHERE id = 1')->fetchColumn() !== null) {
-            throw new RuntimeException('La migración debe preservar los retiros históricos sin inventar sus precios de venta.');
-        }
-
-        $legacyReasonsPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-        $legacyReasonsPdo->exec(<<<'SQL'
-            PRAGMA foreign_keys = ON;
-            CREATE TABLE users (email TEXT PRIMARY KEY);
-            CREATE TABLE products (name TEXT PRIMARY KEY);
-            CREATE TABLE combos (name TEXT PRIMARY KEY);
-            CREATE TABLE stock_withdrawals (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                product_name TEXT NOT NULL REFERENCES products(name),
-                date TEXT NOT NULL,
-                quantity REAL NOT NULL,
-                sale_price_usd REAL NULL,
-                reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost')),
-                user_email TEXT REFERENCES users(email)
-            );
-            CREATE TABLE stock_combo_withdrawals (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                combo_name TEXT NOT NULL REFERENCES combos(name),
-                date TEXT NOT NULL,
-                quantity REAL NOT NULL,
-                sale_price_usd REAL NULL,
-                reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost')),
-                user_email TEXT NOT NULL REFERENCES users(email)
-            );
-            CREATE TABLE stock_combo_withdrawal_products (
-                withdrawal_id INTEGER NOT NULL REFERENCES stock_combo_withdrawals(id) ON DELETE CASCADE,
-                product_name TEXT NOT NULL REFERENCES products(name),
-                quantity REAL NOT NULL,
-                PRIMARY KEY (withdrawal_id, product_name)
-            );
             INSERT INTO users VALUES ('legacy@example.com');
             INSERT INTO products VALUES ('Producto histórico');
             INSERT INTO products VALUES ('Producto del combo histórico');
             INSERT INTO combos VALUES ('Combo histórico');
-            INSERT INTO stock_withdrawals(product_name, date, quantity, reason, user_email)
-            VALUES ('Producto histórico', '2026-11-29', 1, 'personal', 'legacy@example.com');
-            INSERT INTO stock_combo_withdrawals(combo_name, date, quantity, reason, user_email)
-            VALUES ('Combo histórico', '2026-11-29', 1, 'gift', 'legacy@example.com');
+            INSERT INTO stock_withdrawals(product_name, date, quantity, reason)
+            VALUES ('Producto histórico', '2026-11-29', 1.5, 'personal');
+            CREATE TABLE stock_combo_withdrawals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                combo_name TEXT NOT NULL,
+                date TEXT NOT NULL,
+                quantity REAL NOT NULL,
+                sale_price_usd REAL NULL,
+                reason TEXT NOT NULL,
+                user_email TEXT NOT NULL
+            );
+            CREATE TABLE stock_combo_withdrawal_products (
+                withdrawal_id INTEGER NOT NULL,
+                product_name TEXT NOT NULL,
+                quantity REAL NOT NULL,
+                PRIMARY KEY (withdrawal_id, product_name)
+            );
+            INSERT INTO stock_combo_withdrawals(combo_name, date, quantity, sale_price_usd, reason, user_email)
+            VALUES ('Combo histórico', '2026-11-30', 2, 8, 'gift', 'legacy@example.com');
             INSERT INTO stock_combo_withdrawal_products(withdrawal_id, product_name, quantity)
-            VALUES (1, 'Producto del combo histórico', 2);
+            VALUES (1, 'Producto del combo histórico', 6);
             SQL);
-        ensureWithdrawalReasonSchema($legacyReasonsPdo);
-        ensureWithdrawalReasonSchema($legacyReasonsPdo);
-        $legacyProductWithdrawal = $legacyReasonsPdo->query('SELECT product_name, reason FROM stock_withdrawals WHERE id = 1')->fetch();
-        $legacyComboWithdrawal = $legacyReasonsPdo->query('SELECT combo_name, reason FROM stock_combo_withdrawals WHERE id = 1')->fetch();
-        $legacyComboProduct = $legacyReasonsPdo->query('SELECT product_name, quantity FROM stock_combo_withdrawal_products WHERE withdrawal_id = 1')->fetch();
-        if (!$legacyProductWithdrawal || $legacyProductWithdrawal['product_name'] !== 'Producto histórico' || $legacyProductWithdrawal['reason'] !== 'personal'
-            || !$legacyComboWithdrawal || $legacyComboWithdrawal['combo_name'] !== 'Combo histórico' || $legacyComboWithdrawal['reason'] !== 'gift'
-            || !$legacyComboProduct || $legacyComboProduct['product_name'] !== 'Producto del combo histórico' || (float)$legacyComboProduct['quantity'] !== 2.0
-            || $legacyReasonsPdo->query('PRAGMA foreign_key_check')->fetchAll() !== []) {
-            throw new RuntimeException('La migración debe conservar los retiros históricos y los productos asociados a combos.');
+        ensureWithdrawalSchema($legacyPdo);
+        ensureWithdrawalSchema($legacyPdo);
+        $legacyProductWithdrawal = $legacyPdo->query(<<<'SQL'
+            SELECT w.id, w.date, w.reason, w.user_email, p.product_name, p.quantity, p.sale_price_usd
+            FROM withdrawals w JOIN withdrawal_products p ON p.withdrawal_id = w.id
+            SQL)->fetch();
+        $legacyComboWithdrawal = $legacyPdo->query(<<<'SQL'
+            SELECT w.id, w.date, w.reason, w.user_email, c.id AS combo_id, c.combo_name,
+                   c.quantity, c.sale_price_usd, snapshot.product_name, snapshot.quantity AS component_quantity
+            FROM withdrawals w
+            JOIN withdrawal_combos c ON c.withdrawal_id = w.id
+            JOIN withdrawal_combo_products snapshot ON snapshot.withdrawal_combo_id = c.id
+            SQL)->fetch();
+        if (!$legacyProductWithdrawal || (int)$legacyProductWithdrawal['id'] !== 1
+            || $legacyProductWithdrawal['date'] !== '2026-11-29' || $legacyProductWithdrawal['reason'] !== 'personal'
+            || $legacyProductWithdrawal['user_email'] !== null || $legacyProductWithdrawal['product_name'] !== 'Producto histórico'
+            || (float)$legacyProductWithdrawal['quantity'] !== 1.5 || $legacyProductWithdrawal['sale_price_usd'] !== null
+            || !$legacyComboWithdrawal || (int)$legacyComboWithdrawal['id'] !== 2 || (int)$legacyComboWithdrawal['combo_id'] !== 1
+            || $legacyComboWithdrawal['date'] !== '2026-11-30' || $legacyComboWithdrawal['reason'] !== 'gift'
+            || $legacyComboWithdrawal['user_email'] !== 'legacy@example.com' || $legacyComboWithdrawal['combo_name'] !== 'Combo histórico'
+            || (float)$legacyComboWithdrawal['quantity'] !== 2.0 || (float)$legacyComboWithdrawal['sale_price_usd'] !== 8.0
+            || $legacyComboWithdrawal['product_name'] !== 'Producto del combo histórico'
+            || (float)$legacyComboWithdrawal['component_quantity'] !== 3.0
+            || $legacyPdo->query('PRAGMA foreign_key_check')->fetchAll() !== []) {
+            throw new RuntimeException('La migración debe preservar los retiros históricos, separar encabezados y conservar snapshots por combo.');
         }
-        $legacyReasonsPdo->exec("INSERT INTO stock_withdrawals(product_name, date, quantity, reason, user_email) VALUES ('Producto histórico', '2026-11-30', 1, 'lost', 'legacy@example.com')");
-        $legacyReasonsPdo->exec("INSERT INTO stock_combo_withdrawals(combo_name, date, quantity, reason, user_email) VALUES ('Combo histórico', '2026-11-30', 1, 'lost', 'legacy@example.com')");
-        $legacyReasonsPdo->exec("INSERT INTO stock_withdrawals(product_name, date, quantity, reason, user_email) VALUES ('Producto histórico', '2026-12-01', 1, 'damaged', 'legacy@example.com')");
-        $legacyReasonsPdo->exec("INSERT INTO stock_combo_withdrawals(combo_name, date, quantity, reason, user_email) VALUES ('Combo histórico', '2026-12-01', 1, 'damaged', 'legacy@example.com')");
+        $legacyTableNames = array_map('strval', $legacyPdo->query("SELECT name FROM sqlite_master WHERE type = 'table'")->fetchAll(PDO::FETCH_COLUMN));
+        if (array_intersect(['stock_withdrawals', 'stock_combo_withdrawals', 'stock_combo_withdrawal_products'], $legacyTableNames)) {
+            throw new RuntimeException('La migración debe retirar las tablas antiguas después de verificar los datos copiados.');
+        }
 
         $pdo->prepare('INSERT INTO users(email) VALUES (?)')->execute(['retirador@gmail.com']);
         $pdo->prepare('INSERT INTO users(email) VALUES (?)')->execute(['editor@gmail.com']);
@@ -154,7 +144,7 @@ register_shutdown_function(static function (): void {
         if (!is_int($personalWithdrawalId) || abs(availableProductStock($pdo, $productName) - 6.5) > 0.0001) {
             throw new RuntimeException('El retiro por consumo debe descontarse del inventario.');
         }
-        if ($pdo->query('SELECT user_email FROM stock_withdrawals WHERE id = ' . $personalWithdrawalId)->fetchColumn() !== 'retirador@gmail.com') {
+        if ($pdo->query('SELECT user_email FROM withdrawals WHERE id = ' . $personalWithdrawalId)->fetchColumn() !== 'retirador@gmail.com') {
             throw new RuntimeException('Cada retiro nuevo debe guardar el correo del usuario que lo registra.');
         }
 
@@ -206,7 +196,7 @@ register_shutdown_function(static function (): void {
             'quantity' => '2,5',
             'reason' => 'gift',
         ]);
-        if ($pdo->query('SELECT user_email FROM stock_withdrawals WHERE id = ' . $personalWithdrawalId)->fetchColumn() !== 'retirador@gmail.com') {
+        if ($pdo->query('SELECT user_email FROM withdrawals WHERE id = ' . $personalWithdrawalId)->fetchColumn() !== 'retirador@gmail.com') {
             throw new RuntimeException('Editar un retiro no debe reemplazar el usuario que lo registró.');
         }
         $withdrawals = dashboardData($pdo)['withdrawals'];
@@ -232,7 +222,7 @@ register_shutdown_function(static function (): void {
             'fiado_price_usd' => '1,75',
         ]);
         if ($renamedProduct !== $productName
-            || (int)$pdo->query("SELECT COUNT(*) FROM stock_withdrawals WHERE product_name = " . $pdo->quote($productName))->fetchColumn() !== 2) {
+            || (int)$pdo->query("SELECT COUNT(*) FROM withdrawal_products WHERE product_name = " . $pdo->quote($productName))->fetchColumn() !== 2) {
             throw new RuntimeException('Renombrar el producto debe conservar las referencias de los retiros.');
         }
 
@@ -316,6 +306,32 @@ register_shutdown_function(static function (): void {
             'quantity' => '1',
             'reason' => 'damaged',
         ]);
+        $multiComboWithdrawalId = saveEntity($pdo, 'withdrawal', [
+            'item_type' => 'combo',
+            'combo_name' => 'Combo retirado con costo',
+            'withdrawal_date' => '2026-11-30',
+            'quantity' => '2',
+            'reason' => 'personal',
+        ]);
+        $multiComboSnapshot = $pdo->query(<<<SQL
+            SELECT snapshot.product_name, snapshot.quantity
+            FROM withdrawal_combos item
+            JOIN withdrawal_combo_products snapshot ON snapshot.withdrawal_combo_id = item.id
+            WHERE item.withdrawal_id = {$multiComboWithdrawalId}
+            SQL)->fetchAll();
+        $multiComboQuantities = array_column($multiComboSnapshot, 'quantity', 'product_name');
+        if (count($multiComboQuantities) !== 2
+            || (float)($multiComboQuantities[$renamedProduct] ?? 0) !== 2.0
+            || (float)($multiComboQuantities[$comboProductName] ?? 0) !== 1.0
+            || abs(availableProductStock($pdo, $renamedProduct) - 1) > 0.0001
+            || abs(availableProductStock($pdo, $comboProductName)) > 0.0001) {
+            throw new RuntimeException('Un retiro de varias unidades debe guardar componentes por combo y descontar la cantidad total una sola vez.');
+        }
+        deleteEntity($pdo, 'withdrawal', $multiComboWithdrawalId);
+        if (abs(availableProductStock($pdo, $renamedProduct) - 5) > 0.0001
+            || abs(availableProductStock($pdo, $comboProductName) - 2) > 0.0001) {
+            throw new RuntimeException('Eliminar un retiro de varias unidades debe restaurar todos los componentes del combo.');
+        }
         $openingOnlyProduct = saveEntity($pdo, 'product', [
             'name' => 'Producto retirado sin costo conocido',
             'sale_price_usd' => '3',
@@ -334,11 +350,11 @@ register_shutdown_function(static function (): void {
         $comboCost = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['item_type'] === 'combo' && $item['product_name'] === 'Combo retirado con costo' && $item['reason'] === 'lost'))[0] ?? null;
         $unknownCost = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['product_name'] === $openingOnlyProduct))[0] ?? null;
         if (!$directCost || abs((float)($directCost['withdrawal_value_usd'] ?? 0) - 2) > 0.0001 || (int)($directCost['value_complete'] ?? 0) !== 1
-            || abs((float)$pdo->query('SELECT sale_price_usd FROM stock_withdrawals WHERE id = ' . (int)$directCost['id'])->fetchColumn() - 2) > 0.0001) {
+            || abs((float)$pdo->query('SELECT sale_price_usd FROM withdrawal_products WHERE withdrawal_id = ' . (int)$directCost['id'])->fetchColumn() - 2) > 0.0001) {
             throw new RuntimeException('El valor de un retiro de producto debe usar y guardar el precio de venta vigente al anotarlo.');
         }
         if (!$comboCost || $comboCost['reason'] !== 'lost' || abs((float)($comboCost['withdrawal_value_usd'] ?? 0) - 10) > 0.0001 || (int)($comboCost['value_complete'] ?? 0) !== 1
-            || abs((float)$pdo->query('SELECT sale_price_usd FROM stock_combo_withdrawals WHERE id = ' . (int)$comboCost['id'])->fetchColumn() - 10) > 0.0001) {
+            || abs((float)$pdo->query('SELECT sale_price_usd FROM withdrawal_combos WHERE withdrawal_id = ' . (int)$comboCost['id'])->fetchColumn() - 10) > 0.0001) {
             throw new RuntimeException('El valor de un retiro de combo debe usar y guardar el precio histórico del combo, no los costos de sus componentes.');
         }
         $damagedComboWithdrawal = array_values(array_filter($costedWithdrawals, static fn(array $item): bool => $item['id'] === $damagedComboWithdrawalId && $item['item_type'] === 'combo'))[0] ?? null;

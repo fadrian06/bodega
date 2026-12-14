@@ -386,33 +386,6 @@ function ensureComboSchema(PDO $pdo): void
                     CONSTRAINT fk_fiado_combo_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
                 ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
                 SQL,
-            <<<'SQL'
-                CREATE TABLE IF NOT EXISTS stock_combo_withdrawals (
-                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-                    combo_name VARCHAR(180) NOT NULL,
-                    date DATE NOT NULL,
-                    quantity DOUBLE NOT NULL,
-                    sale_price_usd DOUBLE NULL,
-                    reason VARCHAR(16) NOT NULL,
-                    user_email VARCHAR(180) NOT NULL,
-                    PRIMARY KEY (id),
-                    KEY idx_stock_combo_withdrawals_date (date),
-                    KEY idx_stock_combo_withdrawals_combo (combo_name),
-                    CONSTRAINT fk_stock_combo_withdrawals_combo FOREIGN KEY (combo_name) REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-                    CONSTRAINT fk_stock_combo_withdrawals_user FOREIGN KEY (user_email) REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
-                ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-                SQL,
-            <<<'SQL'
-                CREATE TABLE IF NOT EXISTS stock_combo_withdrawal_products (
-                    withdrawal_id BIGINT UNSIGNED NOT NULL,
-                    product_name VARCHAR(180) NOT NULL,
-                    quantity DOUBLE NOT NULL,
-                    PRIMARY KEY (withdrawal_id, product_name),
-                    KEY idx_stock_combo_withdrawal_products_product (product_name),
-                    CONSTRAINT fk_stock_combo_withdrawal_products_withdrawal FOREIGN KEY (withdrawal_id) REFERENCES stock_combo_withdrawals(id) ON DELETE CASCADE,
-                    CONSTRAINT fk_stock_combo_withdrawal_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
-                ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-                SQL,
         ];
         foreach ($tables as $table) {
             $pdo->exec($table);
@@ -455,24 +428,6 @@ function ensureComboSchema(PDO $pdo): void
             PRIMARY KEY (fiado_combo_item_id, product_name)
         );
         CREATE INDEX IF NOT EXISTS idx_fiado_combo_products_product ON fiado_combo_products(product_name);
-        CREATE TABLE IF NOT EXISTS stock_combo_withdrawals (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            combo_name TEXT NOT NULL REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            date TEXT NOT NULL,
-            quantity REAL NOT NULL CHECK(quantity > 0),
-            sale_price_usd REAL NULL,
-            reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost', 'damaged')),
-            user_email TEXT NOT NULL REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
-        );
-        CREATE INDEX IF NOT EXISTS idx_stock_combo_withdrawals_date ON stock_combo_withdrawals(date);
-        CREATE INDEX IF NOT EXISTS idx_stock_combo_withdrawals_combo ON stock_combo_withdrawals(combo_name);
-        CREATE TABLE IF NOT EXISTS stock_combo_withdrawal_products (
-            withdrawal_id INTEGER NOT NULL REFERENCES stock_combo_withdrawals(id) ON DELETE CASCADE,
-            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            quantity REAL NOT NULL CHECK(quantity > 0),
-            PRIMARY KEY (withdrawal_id, product_name)
-        );
-        CREATE INDEX IF NOT EXISTS idx_stock_combo_withdrawal_products_product ON stock_combo_withdrawal_products(product_name);
         SQL);
     $columns = array_column($pdo->query('PRAGMA table_info(combos)')->fetchAll(), 'name');
     if (!in_array('available_to_customers', $columns, true)) {
@@ -859,160 +814,287 @@ function ensureLegacySalesPayments(PDO $pdo): void
         SQL);
 }
 
-function ensureStockWithdrawalUserEmailColumn(PDO $pdo): void
+function databaseTableExists(PDO $pdo, string $table): bool
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $column = $pdo->query("SHOW COLUMNS FROM stock_withdrawals LIKE 'user_email'")->fetch();
-        if (!$column) {
-            $pdo->exec('ALTER TABLE stock_withdrawals ADD COLUMN user_email VARCHAR(180) NULL');
-        }
+        $stmt = $pdo->prepare('SELECT 1 FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = ?');
+        $stmt->execute([$table]);
+        return $stmt->fetchColumn() !== false;
+    }
 
-        $index = $pdo->query("SHOW INDEX FROM stock_withdrawals WHERE Key_name = 'idx_stock_withdrawals_user_email'")->fetch();
-        if (!$index) {
-            $pdo->exec('ALTER TABLE stock_withdrawals ADD KEY idx_stock_withdrawals_user_email (user_email)');
-        }
+    $stmt = $pdo->prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?");
+    $stmt->execute([$table]);
+    return $stmt->fetchColumn() !== false;
+}
 
-        $foreignKey = $pdo->prepare(<<<'SQL'
-            SELECT CONSTRAINT_NAME
-            FROM information_schema.KEY_COLUMN_USAGE
-            WHERE CONSTRAINT_SCHEMA = DATABASE()
-              AND TABLE_NAME = 'stock_withdrawals'
-              AND COLUMN_NAME = 'user_email'
-              AND REFERENCED_TABLE_NAME = 'users'
-              AND REFERENCED_COLUMN_NAME = 'email'
+function databaseTableColumns(PDO $pdo, string $table): array
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        return array_map('strval', array_column($pdo->query("SHOW COLUMNS FROM {$table}")->fetchAll(), 'Field'));
+    }
+
+    return array_map('strval', array_column($pdo->query("PRAGMA table_info({$table})")->fetchAll(), 'name'));
+}
+
+function ensureWithdrawalSchema(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $tables = [
+            <<<'SQL'
+                CREATE TABLE IF NOT EXISTS withdrawals (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    date DATE NOT NULL,
+                    reason VARCHAR(16) NOT NULL,
+                    user_email VARCHAR(180) NULL,
+                    PRIMARY KEY (id),
+                    KEY idx_withdrawals_date (date),
+                    KEY idx_withdrawals_user_email (user_email),
+                    CONSTRAINT fk_withdrawals_user FOREIGN KEY (user_email) REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
+                ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                SQL,
+            <<<'SQL'
+                CREATE TABLE IF NOT EXISTS withdrawal_combos (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    withdrawal_id BIGINT UNSIGNED NOT NULL,
+                    combo_name VARCHAR(180) NOT NULL,
+                    quantity DOUBLE NOT NULL,
+                    sale_price_usd DOUBLE NULL,
+                    PRIMARY KEY (id),
+                    KEY idx_withdrawal_combos_withdrawal (withdrawal_id),
+                    KEY idx_withdrawal_combos_combo (combo_name),
+                    CONSTRAINT fk_withdrawal_combos_withdrawal FOREIGN KEY (withdrawal_id) REFERENCES withdrawals(id) ON DELETE CASCADE,
+                    CONSTRAINT fk_withdrawal_combos_combo FOREIGN KEY (combo_name) REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT
+                ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                SQL,
+            <<<'SQL'
+                CREATE TABLE IF NOT EXISTS withdrawal_combo_products (
+                    withdrawal_combo_id BIGINT UNSIGNED NOT NULL,
+                    product_name VARCHAR(180) NOT NULL,
+                    quantity DOUBLE NOT NULL,
+                    PRIMARY KEY (withdrawal_combo_id, product_name),
+                    KEY idx_withdrawal_combo_products_product (product_name),
+                    CONSTRAINT fk_withdrawal_combo_products_combo FOREIGN KEY (withdrawal_combo_id) REFERENCES withdrawal_combos(id) ON DELETE CASCADE,
+                    CONSTRAINT fk_withdrawal_combo_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
+                ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                SQL,
+            <<<'SQL'
+                CREATE TABLE IF NOT EXISTS withdrawal_products (
+                    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+                    withdrawal_id BIGINT UNSIGNED NOT NULL,
+                    product_name VARCHAR(180) NOT NULL,
+                    quantity DOUBLE NOT NULL,
+                    sale_price_usd DOUBLE NULL,
+                    PRIMARY KEY (id),
+                    KEY idx_withdrawal_products_withdrawal (withdrawal_id),
+                    KEY idx_withdrawal_products_product (product_name),
+                    CONSTRAINT fk_withdrawal_products_withdrawal FOREIGN KEY (withdrawal_id) REFERENCES withdrawals(id) ON DELETE CASCADE,
+                    CONSTRAINT fk_withdrawal_products_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
+                ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+                SQL,
+        ];
+        foreach ($tables as $table) {
+            $pdo->exec($table);
+        }
+    } else {
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE IF NOT EXISTS withdrawals (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date TEXT NOT NULL,
+                reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost', 'damaged')),
+                user_email TEXT REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
+            );
+            CREATE INDEX IF NOT EXISTS idx_withdrawals_date ON withdrawals(date);
+            CREATE INDEX IF NOT EXISTS idx_withdrawals_user_email ON withdrawals(user_email);
+            CREATE TABLE IF NOT EXISTS withdrawal_combos (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                withdrawal_id INTEGER NOT NULL REFERENCES withdrawals(id) ON DELETE CASCADE,
+                combo_name TEXT NOT NULL REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+                quantity REAL NOT NULL CHECK(quantity > 0),
+                sale_price_usd REAL NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_withdrawal_combos_withdrawal ON withdrawal_combos(withdrawal_id);
+            CREATE INDEX IF NOT EXISTS idx_withdrawal_combos_combo ON withdrawal_combos(combo_name);
+            CREATE TABLE IF NOT EXISTS withdrawal_combo_products (
+                withdrawal_combo_id INTEGER NOT NULL REFERENCES withdrawal_combos(id) ON DELETE CASCADE,
+                product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+                quantity REAL NOT NULL CHECK(quantity > 0),
+                PRIMARY KEY (withdrawal_combo_id, product_name)
+            );
+            CREATE INDEX IF NOT EXISTS idx_withdrawal_combo_products_product ON withdrawal_combo_products(product_name);
+            CREATE TABLE IF NOT EXISTS withdrawal_products (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                withdrawal_id INTEGER NOT NULL REFERENCES withdrawals(id) ON DELETE CASCADE,
+                product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
+                quantity REAL NOT NULL CHECK(quantity > 0),
+                sale_price_usd REAL NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_withdrawal_products_withdrawal ON withdrawal_products(withdrawal_id);
+            CREATE INDEX IF NOT EXISTS idx_withdrawal_products_product ON withdrawal_products(product_name);
             SQL);
-        $foreignKey->execute();
-        if (!$foreignKey->fetchColumn()) {
-            $pdo->exec('ALTER TABLE stock_withdrawals ADD CONSTRAINT fk_stock_withdrawals_user FOREIGN KEY (user_email) REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT');
-        }
-        return;
     }
 
-    $columns = array_column($pdo->query('PRAGMA table_info(stock_withdrawals)')->fetchAll(), 'name');
-    if (!in_array('user_email', $columns, true)) {
-        $pdo->exec('ALTER TABLE stock_withdrawals ADD COLUMN user_email TEXT REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT');
-    }
+    migrateLegacyWithdrawals($pdo);
 }
 
-function ensureWithdrawalSalePriceColumns(PDO $pdo): void
+function migrateLegacyWithdrawals(PDO $pdo): void
 {
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        foreach (['stock_withdrawals', 'stock_combo_withdrawals'] as $table) {
-            $columns = array_column($pdo->query("SHOW COLUMNS FROM {$table}")->fetchAll(), 'Field');
-            if (!in_array('sale_price_usd', $columns, true)) {
-                $pdo->exec("ALTER TABLE {$table} ADD COLUMN sale_price_usd DOUBLE NULL");
-            }
+    $hasProducts = databaseTableExists($pdo, 'stock_withdrawals');
+    $hasCombos = databaseTableExists($pdo, 'stock_combo_withdrawals');
+    $hasComboProducts = databaseTableExists($pdo, 'stock_combo_withdrawal_products');
+    if (!$hasProducts && !$hasCombos) {
+        if ($hasComboProducts) {
+            throw new RuntimeException('Existe stock_combo_withdrawal_products sin stock_combo_withdrawals; no se puede migrar sin arriesgar datos.');
         }
         return;
     }
+    if ($hasComboProducts && !$hasCombos) {
+        throw new RuntimeException('Existe stock_combo_withdrawal_products sin stock_combo_withdrawals; no se puede migrar sin arriesgar datos.');
+    }
 
-    foreach (['stock_withdrawals', 'stock_combo_withdrawals'] as $table) {
-        $columns = array_column($pdo->query("PRAGMA table_info({$table})")->fetchAll(), 'name');
-        if (!in_array('sale_price_usd', $columns, true)) {
-            $pdo->exec("ALTER TABLE {$table} ADD COLUMN sale_price_usd REAL NULL");
+    $productColumns = $hasProducts ? databaseTableColumns($pdo, 'stock_withdrawals') : [];
+    $comboColumns = $hasCombos ? databaseTableColumns($pdo, 'stock_combo_withdrawals') : [];
+    $componentColumns = $hasComboProducts ? databaseTableColumns($pdo, 'stock_combo_withdrawal_products') : [];
+    foreach ([
+        'stock_withdrawals' => [$hasProducts, $productColumns, ['id', 'product_name', 'date', 'quantity', 'reason']],
+        'stock_combo_withdrawals' => [$hasCombos, $comboColumns, ['id', 'combo_name', 'date', 'quantity', 'reason']],
+        'stock_combo_withdrawal_products' => [$hasComboProducts, $componentColumns, ['withdrawal_id', 'product_name', 'quantity']],
+    ] as [$exists, $columns, $required]) {
+        if ($exists && array_diff($required, $columns)) {
+            throw new RuntimeException('Una tabla histórica de retiros no tiene las columnas esperadas; se conservaron los datos originales.');
         }
     }
-}
 
-function ensureWithdrawalReasonSchema(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) !== 'sqlite') {
-        return;
-    }
-
-    $schemas = [
-        'stock_withdrawals' => [
-            'create' => <<<'SQL'
-                CREATE TABLE stock_withdrawals_reason_migration (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-                    date TEXT NOT NULL,
-                    quantity REAL NOT NULL CHECK(quantity > 0),
-                    sale_price_usd REAL NULL,
-                    reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost', 'damaged')),
-                    user_email TEXT REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
-                )
-                SQL,
-            'columns' => 'id, product_name, date, quantity, sale_price_usd, reason, user_email',
-            'indexes' => [
-                'CREATE INDEX IF NOT EXISTS idx_stock_withdrawals_date ON stock_withdrawals(date)',
-                'CREATE INDEX IF NOT EXISTS idx_stock_withdrawals_product ON stock_withdrawals(product_name)',
-                'CREATE INDEX IF NOT EXISTS idx_stock_withdrawals_user_email ON stock_withdrawals(user_email)',
-            ],
-        ],
-        'stock_combo_withdrawals' => [
-            'create' => <<<'SQL'
-                CREATE TABLE stock_combo_withdrawals_reason_migration (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    combo_name TEXT NOT NULL REFERENCES combos(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-                    date TEXT NOT NULL,
-                    quantity REAL NOT NULL CHECK(quantity > 0),
-                    sale_price_usd REAL NULL,
-                    reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost', 'damaged')),
-                    user_email TEXT NOT NULL REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
-                )
-                SQL,
-            'columns' => 'id, combo_name, date, quantity, sale_price_usd, reason, user_email',
-            'indexes' => [
-                'CREATE INDEX IF NOT EXISTS idx_stock_combo_withdrawals_date ON stock_combo_withdrawals(date)',
-                'CREATE INDEX IF NOT EXISTS idx_stock_combo_withdrawals_combo ON stock_combo_withdrawals(combo_name)',
-            ],
-        ],
-    ];
-    $migrations = [];
-    $findSchema = $pdo->prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?");
-    foreach ($schemas as $table => $schema) {
-        $findSchema->execute([$table]);
-        $sql = $findSchema->fetchColumn();
-        $findSchema->closeCursor();
-        if (is_string($sql) && !str_contains($sql, "'damaged'")) {
-            $migrations[$table] = $schema;
+    if ($hasComboProducts) {
+        $invalidComponents = (int)$pdo->query(<<<'SQL'
+            SELECT COUNT(*)
+            FROM stock_combo_withdrawal_products snapshot
+            LEFT JOIN stock_combo_withdrawals legacy ON legacy.id = snapshot.withdrawal_id
+            WHERE legacy.id IS NULL OR legacy.quantity <= 0 OR snapshot.quantity <= 0
+            SQL)->fetchColumn();
+        if ($invalidComponents > 0) {
+            throw new RuntimeException('Hay componentes históricos de retiros de combos sin una línea válida; se conservaron las tablas antiguas.');
         }
     }
-    if ($migrations === []) {
-        return;
-    }
 
-    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
-    if ($foreignKeysEnabled) {
-        $pdo->exec('PRAGMA foreign_keys = OFF');
+    $productSalePrice = in_array('sale_price_usd', $productColumns, true) ? 'legacy.sale_price_usd' : 'NULL';
+    $productUserEmail = in_array('user_email', $productColumns, true) ? 'legacy.user_email' : 'NULL';
+    $comboSalePrice = in_array('sale_price_usd', $comboColumns, true) ? 'legacy.sale_price_usd' : 'NULL';
+    $comboUserEmail = in_array('user_email', $comboColumns, true) ? 'legacy.user_email' : 'NULL';
+    $productIdOffset = $hasProducts ? (int)$pdo->query('SELECT COALESCE(MAX(id), 0) FROM stock_withdrawals')->fetchColumn() : 0;
+    $ownsTransaction = !$pdo->inTransaction();
+    if ($ownsTransaction) {
+        $pdo->beginTransaction();
     }
 
     try {
-        $pdo->beginTransaction();
-        foreach ($migrations as $table => $schema) {
-            $sequence = $pdo->prepare('SELECT seq FROM sqlite_sequence WHERE name = ?');
-            $sequence->execute([$table]);
-            $previousSequence = $sequence->fetchColumn();
-            $sequence->closeCursor();
-            $temporaryTable = $table . '_reason_migration';
-            $pdo->exec($schema['create']);
-            $pdo->exec("INSERT INTO {$temporaryTable}({$schema['columns']}) SELECT {$schema['columns']} FROM {$table}");
-            $pdo->exec("DROP TABLE {$table}");
-            $pdo->exec("ALTER TABLE {$temporaryTable} RENAME TO {$table}");
-            foreach ($schema['indexes'] as $index) {
-                $pdo->exec($index);
-            }
-            if (is_numeric($previousSequence)) {
-                $currentSequence = $pdo->prepare('SELECT seq FROM sqlite_sequence WHERE name = ?');
-                $currentSequence->execute([$table]);
-                $currentSequenceValue = $currentSequence->fetchColumn();
-                $currentSequence->closeCursor();
-                $sequenceValue = max((int)$previousSequence, (int)($currentSequenceValue ?: 0));
-                $pdo->prepare('DELETE FROM sqlite_sequence WHERE name = ?')->execute([$table]);
-                $pdo->prepare('INSERT INTO sqlite_sequence(name, seq) VALUES (?, ?)')->execute([$table, $sequenceValue]);
+        if ($hasProducts) {
+            $pdo->exec(<<<SQL
+                INSERT INTO withdrawals(id, date, reason, user_email)
+                SELECT legacy.id, legacy.date, legacy.reason, {$productUserEmail}
+                FROM stock_withdrawals legacy
+                WHERE NOT EXISTS (SELECT 1 FROM withdrawals migrated WHERE migrated.id = legacy.id)
+                SQL);
+            $pdo->exec(<<<SQL
+                INSERT INTO withdrawal_products(id, withdrawal_id, product_name, quantity, sale_price_usd)
+                SELECT legacy.id, legacy.id, legacy.product_name, legacy.quantity, {$productSalePrice}
+                FROM stock_withdrawals legacy
+                WHERE NOT EXISTS (SELECT 1 FROM withdrawal_products migrated WHERE migrated.id = legacy.id)
+                SQL);
+            $invalidProducts = (int)$pdo->query(<<<SQL
+                SELECT COUNT(*)
+                FROM stock_withdrawals legacy
+                LEFT JOIN withdrawals header ON header.id = legacy.id
+                LEFT JOIN withdrawal_products item ON item.id = legacy.id
+                WHERE header.id IS NULL OR item.id IS NULL OR item.withdrawal_id <> legacy.id
+                   OR item.product_name <> legacy.product_name OR item.quantity <> legacy.quantity
+                   OR COALESCE(item.sale_price_usd, -1) <> COALESCE({$productSalePrice}, -1)
+                   OR header.date <> legacy.date OR header.reason <> legacy.reason
+                   OR NOT ((header.user_email = {$productUserEmail}) OR (header.user_email IS NULL AND {$productUserEmail} IS NULL))
+                SQL)->fetchColumn();
+            if ($invalidProducts > 0) {
+                throw new RuntimeException('No se pudieron verificar los retiros históricos de productos; se conservaron las tablas antiguas.');
             }
         }
-        $pdo->commit();
+
+        if ($hasCombos) {
+            $insertHeaders = $pdo->prepare(<<<SQL
+                INSERT INTO withdrawals(id, date, reason, user_email)
+                SELECT ? + legacy.id, legacy.date, legacy.reason, {$comboUserEmail}
+                FROM stock_combo_withdrawals legacy
+                WHERE NOT EXISTS (SELECT 1 FROM withdrawals migrated WHERE migrated.id = ? + legacy.id)
+                SQL);
+            $insertHeaders->execute([$productIdOffset, $productIdOffset]);
+            $insertHeaders->closeCursor();
+
+            $insertCombos = $pdo->prepare(<<<SQL
+                INSERT INTO withdrawal_combos(id, withdrawal_id, combo_name, quantity, sale_price_usd)
+                SELECT legacy.id, ? + legacy.id, legacy.combo_name, legacy.quantity, {$comboSalePrice}
+                FROM stock_combo_withdrawals legacy
+                WHERE NOT EXISTS (SELECT 1 FROM withdrawal_combos migrated WHERE migrated.id = legacy.id)
+                SQL);
+            $insertCombos->execute([$productIdOffset]);
+            $insertCombos->closeCursor();
+
+            $invalidCombos = (int)$pdo->query(<<<SQL
+                SELECT COUNT(*)
+                FROM stock_combo_withdrawals legacy
+                LEFT JOIN withdrawals header ON header.id = {$productIdOffset} + legacy.id
+                LEFT JOIN withdrawal_combos item ON item.id = legacy.id
+                WHERE header.id IS NULL OR item.id IS NULL OR item.withdrawal_id <> {$productIdOffset} + legacy.id
+                   OR item.combo_name <> legacy.combo_name OR item.quantity <> legacy.quantity
+                   OR COALESCE(item.sale_price_usd, -1) <> COALESCE({$comboSalePrice}, -1)
+                   OR header.date <> legacy.date OR header.reason <> legacy.reason
+                   OR NOT ((header.user_email = {$comboUserEmail}) OR (header.user_email IS NULL AND {$comboUserEmail} IS NULL))
+                SQL)->fetchColumn();
+            if ($invalidCombos > 0) {
+                throw new RuntimeException('No se pudieron verificar los retiros históricos de combos; se conservaron las tablas antiguas.');
+            }
+        }
+
+        if ($hasComboProducts) {
+            $pdo->exec(<<<'SQL'
+                INSERT INTO withdrawal_combo_products(withdrawal_combo_id, product_name, quantity)
+                SELECT snapshot.withdrawal_id, snapshot.product_name, snapshot.quantity / legacy.quantity
+                FROM stock_combo_withdrawal_products snapshot
+                JOIN stock_combo_withdrawals legacy ON legacy.id = snapshot.withdrawal_id
+                WHERE NOT EXISTS (
+                    SELECT 1 FROM withdrawal_combo_products migrated
+                    WHERE migrated.withdrawal_combo_id = snapshot.withdrawal_id
+                      AND migrated.product_name = snapshot.product_name
+                )
+                SQL);
+            $invalidSnapshots = (int)$pdo->query(<<<'SQL'
+                SELECT COUNT(*)
+                FROM stock_combo_withdrawal_products legacy
+                JOIN stock_combo_withdrawals old_combo ON old_combo.id = legacy.withdrawal_id
+                LEFT JOIN withdrawal_combo_products migrated
+                  ON migrated.withdrawal_combo_id = legacy.withdrawal_id AND migrated.product_name = legacy.product_name
+                WHERE migrated.withdrawal_combo_id IS NULL
+                   OR ABS(migrated.quantity * old_combo.quantity - legacy.quantity) > 0.000001
+                SQL)->fetchColumn();
+            if ($invalidSnapshots > 0) {
+                throw new RuntimeException('No se pudieron verificar las instantáneas de combos retirados; se conservaron las tablas antiguas.');
+            }
+        }
+
+        if ($ownsTransaction) {
+            $pdo->commit();
+        }
     } catch (Throwable $error) {
-        if ($pdo->inTransaction()) {
+        if ($ownsTransaction && $pdo->inTransaction()) {
             $pdo->rollBack();
         }
         throw $error;
-    } finally {
-        if ($foreignKeysEnabled) {
-            $pdo->exec('PRAGMA foreign_keys = ON');
-        }
+    }
+
+    if ($hasComboProducts) {
+        $pdo->exec('DROP TABLE stock_combo_withdrawal_products');
+    }
+    if ($hasCombos) {
+        $pdo->exec('DROP TABLE stock_combo_withdrawals');
+    }
+    if ($hasProducts) {
+        $pdo->exec('DROP TABLE stock_withdrawals');
     }
 }
 
@@ -2113,15 +2195,6 @@ function initializeSqliteSchema(PDO $pdo): void
             quantity REAL NOT NULL CHECK(quantity > 0),
             PRIMARY KEY (recipe_product_name, input_product_name)
         );
-        CREATE TABLE IF NOT EXISTS stock_withdrawals (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            date TEXT NOT NULL,
-            quantity REAL NOT NULL CHECK(quantity > 0),
-            sale_price_usd REAL NULL,
-            reason TEXT NOT NULL CHECK(reason IN ('personal', 'gift', 'lost', 'damaged')),
-            user_email TEXT REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT
-        );
         SQL);
     migrateAppSettingsSchema($pdo);
     $pdo->exec("INSERT OR IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
@@ -2135,20 +2208,15 @@ function initializeSqliteSchema(PDO $pdo): void
     ensureUserActiveColumn($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
+    ensureWithdrawalSchema($pdo);
     ensurePurchaseComboSchema($pdo);
     ensureSalesSchema($pdo);
-    ensureStockWithdrawalUserEmailColumn($pdo);
-    ensureWithdrawalSalePriceColumns($pdo);
-    ensureWithdrawalReasonSchema($pdo);
     ensureRoleSchema($pdo);
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_fiados_date ON fiados(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_date ON productions(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_product ON productions(product_name)');
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_stock_withdrawals_date ON stock_withdrawals(date)');
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_stock_withdrawals_product ON stock_withdrawals(product_name)');
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_stock_withdrawals_user_email ON stock_withdrawals(user_email)');
 }
 
 function initializeMysqlSchema(PDO $pdo): void
@@ -2351,23 +2419,6 @@ function initializeMysqlSchema(PDO $pdo): void
                 CONSTRAINT fk_recipe_inputs_product FOREIGN KEY (input_product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS stock_withdrawals (
-                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-                product_name VARCHAR(180) NOT NULL,
-                date DATE NOT NULL,
-                quantity DOUBLE NOT NULL,
-                sale_price_usd DOUBLE NULL,
-                reason VARCHAR(16) NOT NULL,
-                user_email VARCHAR(180) NULL,
-                PRIMARY KEY (id),
-                KEY idx_stock_withdrawals_date (date),
-                KEY idx_stock_withdrawals_product (product_name),
-                KEY idx_stock_withdrawals_user_email (user_email),
-                CONSTRAINT fk_stock_withdrawals_user FOREIGN KEY (user_email) REFERENCES users(email) ON UPDATE CASCADE ON DELETE RESTRICT,
-                CONSTRAINT fk_stock_withdrawals_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
     ];
 
     foreach ($tables as $table) {
@@ -2385,10 +2436,9 @@ function initializeMysqlSchema(PDO $pdo): void
     ensureUserActiveColumn($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
+    ensureWithdrawalSchema($pdo);
     ensurePurchaseComboSchema($pdo);
     ensureSalesSchema($pdo);
-    ensureStockWithdrawalUserEmailColumn($pdo);
-    ensureWithdrawalSalePriceColumns($pdo);
     ensureRoleSchema($pdo);
 }
 
@@ -2462,8 +2512,8 @@ function databaseBackupTables(PDO $pdo): array
         'roles', 'role_permissions', 'users', 'settings', 'categories', 'suppliers', 'clients', 'products',
         'purchases', 'purchase_products', 'purchase_payments', 'fiados', 'fiado_products',
         'fiado_payments', 'productions', 'production_inputs', 'recipes', 'recipe_inputs',
-        'stock_withdrawals', 'combos', 'combo_products', 'fiado_combos', 'fiado_combo_products',
-        'stock_combo_withdrawals', 'stock_combo_withdrawal_products', 'purchase_combos', 'sales',
+        'withdrawals', 'withdrawal_products', 'withdrawal_combos', 'withdrawal_combo_products',
+        'combos', 'combo_products', 'fiado_combos', 'fiado_combo_products', 'purchase_combos', 'sales',
         'sale_payments', 'sale_products', 'sale_combos', 'sale_combo_products', 'brands',
     ];
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
@@ -3177,7 +3227,7 @@ function dashboardData(PDO $pdo): array
                           AND prt.product_name IS NULL AND ft.product_name IS NULL AND wth.product_name IS NULL AND pin.product_name IS NULL AND pri.product_name IS NULL
                           AND NOT EXISTS (SELECT 1 FROM combo_products WHERE product_name = p.name)
                           AND NOT EXISTS (SELECT 1 FROM fiado_combo_products WHERE product_name = p.name)
-                          AND NOT EXISTS (SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = p.name)
+                          AND NOT EXISTS (SELECT 1 FROM withdrawal_combo_products WHERE product_name = p.name)
                           AND NOT EXISTS (SELECT 1 FROM sale_products WHERE product_name = p.name)
                           AND NOT EXISTS (SELECT 1 FROM sale_combo_products WHERE product_name = p.name)
                     THEN 1 ELSE 0 END AS can_delete
@@ -3219,7 +3269,7 @@ function dashboardData(PDO $pdo): array
             SELECT product_name, SUM(quantity) AS quantity FROM fiado_products GROUP BY product_name
         ) ft ON ft.product_name = p.name
         LEFT JOIN (
-            SELECT product_name, SUM(quantity) AS quantity FROM stock_withdrawals GROUP BY product_name
+            SELECT product_name, SUM(quantity) AS quantity FROM withdrawal_products GROUP BY product_name
         ) wth ON wth.product_name = p.name
         LEFT JOIN (
             SELECT product_name, SUM(quantity) AS quantity FROM production_inputs GROUP BY product_name
@@ -3232,8 +3282,8 @@ function dashboardData(PDO $pdo): array
         ) fct ON fct.product_name = p.name
         LEFT JOIN (
             SELECT snapshot.product_name, SUM(item.quantity * snapshot.quantity) AS quantity
-            FROM stock_combo_withdrawal_products snapshot
-            JOIN stock_combo_withdrawals item ON item.id = snapshot.withdrawal_id
+            FROM withdrawal_combo_products snapshot
+            JOIN withdrawal_combos item ON item.id = snapshot.withdrawal_combo_id
             GROUP BY snapshot.product_name
         ) cwt ON cwt.product_name = p.name
         LEFT JOIN (
@@ -3581,12 +3631,16 @@ function dashboardData(PDO $pdo): array
     unset($fiado);
 
     $withdrawals = $pdo->query(<<<'SQL'
-        SELECT id, product_name, date AS withdrawal_date, quantity, sale_price_usd, reason, 'product' AS item_type
-        FROM stock_withdrawals
+        SELECT withdrawal.id, item.product_name, withdrawal.date AS withdrawal_date,
+               item.quantity, item.sale_price_usd, withdrawal.reason, 'product' AS item_type
+        FROM withdrawals withdrawal
+        JOIN withdrawal_products item ON item.withdrawal_id = withdrawal.id
         UNION ALL
-        SELECT id, combo_name AS product_name, date AS withdrawal_date, quantity, sale_price_usd, reason, 'combo' AS item_type
-        FROM stock_combo_withdrawals
-        ORDER BY withdrawal_date DESC, id DESC
+        SELECT withdrawal.id, item.combo_name AS product_name, withdrawal.date AS withdrawal_date,
+               item.quantity, item.sale_price_usd, withdrawal.reason, 'combo' AS item_type
+        FROM withdrawals withdrawal
+        JOIN withdrawal_combos item ON item.withdrawal_id = withdrawal.id
+        ORDER BY 3 DESC, 1 DESC
         SQL)->fetchAll();
     foreach ($withdrawals as &$withdrawal) {
         $withdrawal['quantity'] = (float)$withdrawal['quantity'];
@@ -3728,14 +3782,16 @@ function productStockMovements(PDO $pdo, string $productName): array
             WHERE snapshot.product_name = ?
             UNION ALL
             SELECT withdrawal.date, '', 'withdrawal', withdrawal.id, NULL, withdrawal.reason, NULL,
-                   withdrawal.quantity, withdrawal.id
-            FROM stock_withdrawals withdrawal
-            WHERE withdrawal.product_name = ?
+                   item.quantity, withdrawal.id
+            FROM withdrawal_products item
+            JOIN withdrawals withdrawal ON withdrawal.id = item.withdrawal_id
+            WHERE item.product_name = ?
             UNION ALL
-            SELECT withdrawal.date, '', 'withdrawal_combo', withdrawal.id, withdrawal.combo_name,
-                   withdrawal.reason, NULL, snapshot.quantity * withdrawal.quantity, withdrawal.id
-            FROM stock_combo_withdrawal_products snapshot
-            JOIN stock_combo_withdrawals withdrawal ON withdrawal.id = snapshot.withdrawal_id
+            SELECT withdrawal.date, '', 'withdrawal_combo', withdrawal.id, item.combo_name,
+                   withdrawal.reason, NULL, snapshot.quantity * item.quantity, withdrawal.id
+            FROM withdrawal_combo_products snapshot
+            JOIN withdrawal_combos item ON item.id = snapshot.withdrawal_combo_id
+            JOIN withdrawals withdrawal ON withdrawal.id = item.withdrawal_id
             WHERE snapshot.product_name = ?
             UNION ALL
             SELECT sale.date, '', 'sale', sale.id, NULL, NULL, NULL,
@@ -3819,10 +3875,10 @@ function availableProductStock(PDO $pdo, string $productName): float
                COALESCE((SELECT SUM(quantity) FROM purchase_products WHERE product_name = ?), 0) +
                COALESCE((SELECT SUM(quantity) FROM productions WHERE product_name = ?), 0) -
                COALESCE((SELECT SUM(quantity) FROM fiado_products WHERE product_name = ?), 0) -
-               COALESCE((SELECT SUM(quantity) FROM stock_withdrawals WHERE product_name = ?), 0) -
+               COALESCE((SELECT SUM(quantity) FROM withdrawal_products WHERE product_name = ?), 0) -
                COALESCE((SELECT SUM(quantity) FROM production_inputs WHERE product_name = ?), 0) -
                COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM fiado_combo_products snapshot JOIN fiado_combos item ON item.id = snapshot.fiado_combo_item_id WHERE snapshot.product_name = ?), 0) -
-               COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM stock_combo_withdrawal_products snapshot JOIN stock_combo_withdrawals item ON item.id = snapshot.withdrawal_id WHERE snapshot.product_name = ?), 0) -
+               COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM withdrawal_combo_products snapshot JOIN withdrawal_combos item ON item.id = snapshot.withdrawal_combo_id WHERE snapshot.product_name = ?), 0) -
                COALESCE((SELECT SUM(quantity) FROM sale_products WHERE product_name = ?), 0) -
                COALESCE((SELECT SUM(snapshot.quantity * item.quantity) FROM sale_combo_products snapshot JOIN sale_combos item ON item.id = snapshot.sale_combo_id WHERE snapshot.product_name = ?), 0)
         SQL);
@@ -4837,13 +4893,14 @@ function savePurchase(PDO $pdo, array $data): string
               AND NOT EXISTS (SELECT 1 FROM productions WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM production_inputs WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM recipe_inputs WHERE input_product_name = ?)
-              AND NOT EXISTS (SELECT 1 FROM stock_withdrawals WHERE product_name = ?)
+              AND NOT EXISTS (SELECT 1 FROM withdrawal_products WHERE product_name = ?)
+              AND NOT EXISTS (SELECT 1 FROM withdrawal_combo_products WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM fiado_products WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM sale_products WHERE product_name = ?)
               AND NOT EXISTS (SELECT 1 FROM sale_combo_products WHERE product_name = ?)
             SQL);
         foreach (array_unique($previousProductNames) as $productName) {
-            $deleteOrphanedProduct->execute([$productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName]);
+            $deleteOrphanedProduct->execute([$productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName, $productName]);
         }
         if (array_key_exists('payments', $data)) {
             if ($isNew) {
@@ -5236,42 +5293,19 @@ function saveProduction(PDO $pdo, array $data): int
     }
 }
 
-function saveComboWithdrawal(PDO $pdo, array $data): int
+function saveWithdrawal(PDO $pdo, array $data): int
 {
     $id = (int)($data['id'] ?? 0);
-    $comboName = text($data, 'combo_name', 180);
+    $itemType = (string)($data['item_type'] ?? 'product');
+    if (!in_array($itemType, ['product', 'combo'], true)) {
+        throw new ApiException('Selecciona un producto o combo válido.');
+    }
+    $itemName = text($data, $itemType === 'combo' ? 'combo_name' : 'product_name', 180);
     $date = validDate($data, 'withdrawal_date');
     $quantity = numberValue(['quantity' => decimalInput($data['quantity'] ?? null)], 'quantity', 0.000001);
     $reason = text($data, 'reason', 16);
     if (!in_array($reason, ['personal', 'gift', 'lost', 'damaged'], true)) {
         throw new ApiException('Selecciona un motivo válido: consumo, regalo, extravío o daño.');
-    }
-    $combo = $pdo->prepare('SELECT name, sale_price_usd FROM combos WHERE name = ?');
-    $combo->execute([$comboName]);
-    $comboRecord = $combo->fetch();
-    if (!$comboRecord) {
-        throw new ApiException('Selecciona un combo válido del inventario.');
-    }
-    $comboName = (string)$comboRecord['name'];
-    $salePrice = (float)$comboRecord['sale_price_usd'];
-    $previousComboName = '';
-    $previousComboSalePrice = null;
-    if ($id > 0) {
-        $previousCombo = $pdo->prepare('SELECT combo_name, sale_price_usd FROM stock_combo_withdrawals WHERE id = ?');
-        $previousCombo->execute([$id]);
-        $previousComboRecord = $previousCombo->fetch();
-        $previousComboName = (string)($previousComboRecord['combo_name'] ?? '');
-        $previousComboSalePrice = $previousComboRecord['sale_price_usd'] ?? null;
-        if (strcasecmp($previousComboName, $comboName) === 0 && $previousComboSalePrice !== null) {
-            $salePrice = (float)$previousComboSalePrice;
-        }
-    }
-    if (!comboAvailableToCustomers($pdo, (string)$comboName) && $previousComboName !== (string)$comboName) {
-        throw new ApiException('Este combo solo está disponible para compras.');
-    }
-    $components = comboComponents($pdo, (string)$comboName);
-    if (!$components) {
-        throw new ApiException('El combo seleccionado no tiene productos asociados.');
     }
 
     $pdo->beginTransaction();
@@ -5284,116 +5318,122 @@ function saveComboWithdrawal(PDO $pdo, array $data): int
             throw new ApiException('Tu sesión ha expirado. Inicia sesión nuevamente.', 401);
         }
 
+        $previousItemType = '';
+        $previousItemName = '';
+        $previousSalePrice = null;
         $stockBefore = [];
         if ($id > 0) {
-            $previous = $pdo->prepare('SELECT product_name FROM stock_combo_withdrawal_products WHERE withdrawal_id = ?');
-            $previous->execute([$id]);
-            $previousNames = array_map('strval', $previous->fetchAll(PDO::FETCH_COLUMN));
-            $exists = $pdo->prepare('SELECT id FROM stock_combo_withdrawals WHERE id = ?');
+            $exists = $pdo->prepare('SELECT id FROM withdrawals WHERE id = ?');
             $exists->execute([$id]);
             if (!$exists->fetchColumn()) {
                 throw new ApiException('El retiro ya no existe.', 404);
             }
-            foreach ($previousNames as $name) {
-                $stockBefore[$name] = availableProductStock($pdo, $name);
+
+            $previousProducts = $pdo->prepare('SELECT product_name, sale_price_usd FROM withdrawal_products WHERE withdrawal_id = ?');
+            $previousProducts->execute([$id]);
+            $previousProductRows = $previousProducts->fetchAll();
+            $previousCombos = $pdo->prepare('SELECT id, combo_name, sale_price_usd FROM withdrawal_combos WHERE withdrawal_id = ?');
+            $previousCombos->execute([$id]);
+            $previousComboRows = $previousCombos->fetchAll();
+            if ($previousProductRows && $previousComboRows) {
+                throw new ApiException('El retiro tiene productos y combos asociados; no se puede editar de forma segura.', 409);
             }
-            $pdo->prepare('UPDATE stock_combo_withdrawals SET combo_name = ?, date = ?, quantity = ?, sale_price_usd = ?, reason = ?, user_email = ? WHERE id = ?')
-                ->execute([$comboName, $date, $quantity, $salePrice, $reason, $userEmail, $id]);
-            $pdo->prepare('DELETE FROM stock_combo_withdrawal_products WHERE withdrawal_id = ?')->execute([$id]);
-        } else {
-            $pdo->prepare('INSERT INTO stock_combo_withdrawals(combo_name, date, quantity, sale_price_usd, reason, user_email) VALUES (?, ?, ?, ?, ?, ?)')
-                ->execute([$comboName, $date, $quantity, $salePrice, $reason, $userEmail]);
-            $id = (int)$pdo->lastInsertId();
-        }
-
-        $insert = $pdo->prepare('INSERT INTO stock_combo_withdrawal_products(withdrawal_id, product_name, quantity) VALUES (?, ?, ?)');
-        foreach ($components as $component) {
-            $productName = (string)$component['product_name'];
-            validateProductQuantity($pdo, $productName, $quantity * (float)$component['quantity']);
-            $stockBefore[$productName] ??= availableProductStock($pdo, $productName);
-            $insert->execute([$id, $productName, $quantity * (float)$component['quantity']]);
-        }
-        foreach ($stockBefore as $productName => $previousStock) {
-            $available = availableProductStock($pdo, $productName);
-            if ($available < -0.0000001 && $available < $previousStock - 0.0000001) {
-                throw new ApiException('No puedes retirar más unidades del combo: no hay cantidad disponible suficiente de ' . $productName . '.');
-            }
-        }
-        $pdo->commit();
-        return $id;
-    } catch (Throwable $error) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $error;
-    }
-}
-
-function saveWithdrawal(PDO $pdo, array $data): int
-{
-    if (($data['item_type'] ?? 'product') === 'combo') {
-        return saveComboWithdrawal($pdo, $data);
-    }
-    $id = (int)($data['id'] ?? 0);
-    $productName = text($data, 'product_name', 180);
-    $date = validDate($data, 'withdrawal_date');
-    $quantity = numberValue(['quantity' => decimalInput($data['quantity'] ?? null)], 'quantity', 0.000001);
-    $reason = text($data, 'reason', 16);
-    if (!in_array($reason, ['personal', 'gift', 'lost', 'damaged'], true)) {
-        throw new ApiException('Selecciona un motivo válido: consumo, regalo, extravío o daño.');
-    }
-
-    $pdo->beginTransaction();
-    try {
-        $userEmail = trim((string)($_SESSION['user_email'] ?? ''));
-        if ($userEmail === '') {
-            throw new ApiException('Tu sesión ha expirado. Inicia sesión nuevamente.', 401);
-        }
-        $user = $pdo->prepare('SELECT email FROM users WHERE email = ?');
-        $user->execute([$userEmail]);
-        $userEmail = $user->fetchColumn();
-        if ($userEmail === false) {
-            throw new ApiException('Tu sesión ha expirado. Inicia sesión nuevamente.', 401);
-        }
-
-        $product = $pdo->prepare('SELECT name, sale_price_usd FROM products WHERE name = ?');
-        $product->execute([$productName]);
-        $productRecord = $product->fetch();
-        if (!$productRecord) {
-            throw new ApiException('Selecciona un producto válido del inventario.');
-        }
-        $canonicalProductName = (string)$productRecord['name'];
-        $salePrice = (float)$productRecord['sale_price_usd'];
-        validateProductQuantity($pdo, (string)$canonicalProductName, $quantity);
-
-        if ($id > 0) {
-            $previous = $pdo->prepare('SELECT product_name, sale_price_usd FROM stock_withdrawals WHERE id = ?');
-            $previous->execute([$id]);
-            $previousWithdrawal = $previous->fetch();
-            if (!$previousWithdrawal) {
-                throw new ApiException('El retiro ya no existe.', 404);
-            }
-            if (strcasecmp((string)$previousWithdrawal['product_name'], $canonicalProductName) === 0
-                && $previousWithdrawal['sale_price_usd'] !== null) {
-                $salePrice = (float)$previousWithdrawal['sale_price_usd'];
-            }
-            $stmt = $pdo->prepare('UPDATE stock_withdrawals SET product_name = ?, date = ?, quantity = ?, sale_price_usd = ?, reason = ? WHERE id = ?');
-            $stmt->execute([$canonicalProductName, $date, $quantity, $salePrice, $reason, $id]);
-            if ($stmt->rowCount() === 0) {
-                $exists = $pdo->prepare('SELECT id FROM stock_withdrawals WHERE id = ?');
-                $exists->execute([$id]);
-                if (!$exists->fetch()) {
-                    throw new ApiException('El retiro ya no existe.', 404);
+            if ($previousProductRows) {
+                $previousItemType = 'product';
+                $previousItemName = (string)$previousProductRows[0]['product_name'];
+                $previousSalePrice = $previousProductRows[0]['sale_price_usd'];
+                foreach ($previousProductRows as $previousProduct) {
+                    $stockBefore[(string)$previousProduct['product_name']] = availableProductStock($pdo, (string)$previousProduct['product_name']);
+                }
+            } elseif ($previousComboRows) {
+                $previousItemType = 'combo';
+                $previousItemName = (string)$previousComboRows[0]['combo_name'];
+                $previousSalePrice = $previousComboRows[0]['sale_price_usd'];
+                $previousNames = $pdo->prepare(<<<'SQL'
+                    SELECT DISTINCT snapshot.product_name
+                    FROM withdrawal_combo_products snapshot
+                    JOIN withdrawal_combos item ON item.id = snapshot.withdrawal_combo_id
+                    WHERE item.withdrawal_id = ?
+                    SQL);
+                $previousNames->execute([$id]);
+                foreach (array_map('strval', $previousNames->fetchAll(PDO::FETCH_COLUMN)) as $name) {
+                    $stockBefore[$name] = availableProductStock($pdo, $name);
                 }
             }
+        }
+
+        $salePrice = null;
+        $components = [];
+        if ($itemType === 'product') {
+            $itemQuery = $pdo->prepare('SELECT name, sale_price_usd FROM products WHERE name = ?');
+            $itemQuery->execute([$itemName]);
+            $itemRecord = $itemQuery->fetch();
+            if (!$itemRecord) {
+                throw new ApiException('Selecciona un producto válido del inventario.');
+            }
+            $itemName = (string)$itemRecord['name'];
+            $salePrice = (float)$itemRecord['sale_price_usd'];
+            validateProductQuantity($pdo, $itemName, $quantity);
         } else {
-            $stmt = $pdo->prepare('INSERT INTO stock_withdrawals(product_name, date, quantity, sale_price_usd, reason, user_email) VALUES (?, ?, ?, ?, ?, ?)');
-            $stmt->execute([$canonicalProductName, $date, $quantity, $salePrice, $reason, $userEmail]);
+            $itemQuery = $pdo->prepare('SELECT name, sale_price_usd FROM combos WHERE name = ?');
+            $itemQuery->execute([$itemName]);
+            $itemRecord = $itemQuery->fetch();
+            if (!$itemRecord) {
+                throw new ApiException('Selecciona un combo válido del inventario.');
+            }
+            $itemName = (string)$itemRecord['name'];
+            $salePrice = (float)$itemRecord['sale_price_usd'];
+            $isExistingCombo = $previousItemType === 'combo' && strcasecmp($previousItemName, $itemName) === 0;
+            if (!comboAvailableToCustomers($pdo, $itemName) && !$isExistingCombo) {
+                throw new ApiException('Este combo solo está disponible para compras.');
+            }
+            $components = comboComponents($pdo, $itemName);
+            if (!$components) {
+                throw new ApiException('El combo seleccionado no tiene productos asociados.');
+            }
+            foreach ($components as $component) {
+                $productName = (string)$component['product_name'];
+                validateProductQuantity($pdo, $productName, $quantity * (float)$component['quantity']);
+            }
+        }
+
+        if ($previousItemType === $itemType && strcasecmp($previousItemName, $itemName) === 0 && $previousSalePrice !== null) {
+            $salePrice = (float)$previousSalePrice;
+        }
+
+        if ($id > 0) {
+            $pdo->prepare('UPDATE withdrawals SET date = ?, reason = ? WHERE id = ?')->execute([$date, $reason, $id]);
+            $pdo->prepare('DELETE FROM withdrawal_products WHERE withdrawal_id = ?')->execute([$id]);
+            $pdo->prepare('DELETE FROM withdrawal_combos WHERE withdrawal_id = ?')->execute([$id]);
+        } else {
+            $pdo->prepare('INSERT INTO withdrawals(date, reason, user_email) VALUES (?, ?, ?)')->execute([$date, $reason, $userEmail]);
             $id = (int)$pdo->lastInsertId();
         }
 
-        if (availableProductStock($pdo, (string)$canonicalProductName) < -0.0000001) {
-            throw new ApiException('No puedes retirar más unidades de ' . $canonicalProductName . ' de las que hay disponibles.');
+        if ($itemType === 'product') {
+            $stockBefore[$itemName] ??= availableProductStock($pdo, $itemName);
+            $pdo->prepare('INSERT INTO withdrawal_products(withdrawal_id, product_name, quantity, sale_price_usd) VALUES (?, ?, ?, ?)')
+                ->execute([$id, $itemName, $quantity, $salePrice]);
+        } else {
+            $pdo->prepare('INSERT INTO withdrawal_combos(withdrawal_id, combo_name, quantity, sale_price_usd) VALUES (?, ?, ?, ?)')
+                ->execute([$id, $itemName, $quantity, $salePrice]);
+            $comboId = (int)$pdo->lastInsertId();
+            $insertComponent = $pdo->prepare('INSERT INTO withdrawal_combo_products(withdrawal_combo_id, product_name, quantity) VALUES (?, ?, ?)');
+            foreach ($components as $component) {
+                $productName = (string)$component['product_name'];
+                $stockBefore[$productName] ??= availableProductStock($pdo, $productName);
+                $insertComponent->execute([$comboId, $productName, (float)$component['quantity']]);
+            }
+        }
+
+        foreach ($stockBefore as $productName => $previousStock) {
+            $available = availableProductStock($pdo, (string)$productName);
+            if ($available < -0.0000001 && $available < $previousStock - 0.0000001) {
+                $message = $itemType === 'combo'
+                    ? 'No puedes retirar más unidades del combo: no hay cantidad disponible suficiente de ' . $productName . '.'
+                    : 'No puedes retirar más unidades de ' . $productName . ' de las que hay disponibles.';
+                throw new ApiException($message);
+            }
         }
         $pdo->commit();
         return $id;
@@ -5917,7 +5957,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
         if ($comboName === '') {
             throw new ApiException('Selecciona un combo válido.');
         }
-        $usage = $pdo->prepare('SELECT 1 FROM purchase_combos WHERE combo_name = ? UNION ALL SELECT 1 FROM fiado_combos WHERE combo_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawals WHERE combo_name = ? UNION ALL SELECT 1 FROM sale_combos WHERE combo_name = ? LIMIT 1');
+        $usage = $pdo->prepare('SELECT 1 FROM purchase_combos WHERE combo_name = ? UNION ALL SELECT 1 FROM fiado_combos WHERE combo_name = ? UNION ALL SELECT 1 FROM withdrawal_combos WHERE combo_name = ? UNION ALL SELECT 1 FROM sale_combos WHERE combo_name = ? LIMIT 1');
         $usage->execute([$comboName, $comboName, $comboName, $comboName]);
         if ($usage->fetchColumn() !== false) {
             throw new ApiException('No puedes eliminar un combo que ya forma parte del historial de compras, ventas, fiados o retiros.', 409);
@@ -5959,7 +5999,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
     } elseif ($entity === 'client') {
         $table = 'clients';
     } elseif ($entity === 'product') {
-        $usage = $pdo->prepare('SELECT 1 FROM purchase_products WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM production_inputs WHERE product_name = ? UNION ALL SELECT 1 FROM recipe_inputs WHERE input_product_name = ? UNION ALL SELECT 1 FROM fiado_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_withdrawals WHERE product_name = ? UNION ALL SELECT 1 FROM combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM stock_combo_withdrawal_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_combo_products WHERE product_name = ? LIMIT 1');
+        $usage = $pdo->prepare('SELECT 1 FROM purchase_products WHERE product_name = ? UNION ALL SELECT 1 FROM productions WHERE product_name = ? UNION ALL SELECT 1 FROM production_inputs WHERE product_name = ? UNION ALL SELECT 1 FROM recipe_inputs WHERE input_product_name = ? UNION ALL SELECT 1 FROM fiado_products WHERE product_name = ? UNION ALL SELECT 1 FROM withdrawal_products WHERE product_name = ? UNION ALL SELECT 1 FROM combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM fiado_combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM withdrawal_combo_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_products WHERE product_name = ? UNION ALL SELECT 1 FROM sale_combo_products WHERE product_name = ? LIMIT 1');
         $usage->execute([$id, $id, $id, $id, $id, $id, $id, $id, $id, $id, $id]);
         if ($usage->fetchColumn() !== false) {
             throw new ApiException('No puedes eliminar un producto relacionado con compras, ventas, producciones, recetas, combos, fiados o retiros.', 409);
@@ -5990,15 +6030,7 @@ function deleteEntity(PDO $pdo, string $entity, int|string $id, array $data = []
             throw $error;
         }
     } elseif ($entity === 'withdrawal') {
-        if (($data['item_type'] ?? 'product') === 'combo') {
-            $stmt = $pdo->prepare('DELETE FROM stock_combo_withdrawals WHERE id = ?');
-            $stmt->execute([$id]);
-            if ($stmt->rowCount() === 0) {
-                throw new ApiException('El retiro ya no existe.', 404);
-            }
-            return;
-        }
-        $table = 'stock_withdrawals';
+        $table = 'withdrawals';
     } elseif ($entity === 'purchase') {
         $pdo->beginTransaction();
         try {

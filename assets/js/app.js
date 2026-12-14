@@ -997,8 +997,7 @@
         const amountLabel = isPurchase ? 'compra' : isSale ? 'venta' : isProduction ? 'costo estimado' : isWithdrawal ? 'retirado' : item.balance_usd > 0 ? 'por cobrar' : 'saldado';
         const displayAmount = isWithdrawal ? quantityText(item.quantity, item.product_name, item.item_type) : money(amount);
         const action = isProduction || isWithdrawal ? 'edit' : 'details';
-        const actionId = isWithdrawal && item.item_type === 'combo' ? `combo:${item.id}` : item.id;
-        const actionAttributes = allowed ? `data-action="${action}" data-entity="${entity}" data-id="${escapeHtml(actionId)}"` : '';
+        const actionAttributes = allowed ? `data-action="${action}" data-entity="${entity}" data-id="${escapeHtml(item.id)}"` : '';
         const iconClass = isPurchase ? 'activity-purchase' : isSale ? 'activity-sale' : isProduction ? 'activity-production' : isWithdrawal ? 'activity-withdrawal' : 'activity-fiado';
         const iconName = isPurchase || isSale ? 'cart' : isProduction ? 'factory' : isWithdrawal ? 'gift' : 'credit';
         return `<${element} class="activity-row" ${actionAttributes}><span class="activity-icon ${iconClass}">${icon(iconName, 18)}</span><span class="activity-copy"><strong>${title}</strong><small>${subtitle}</small></span><span class="activity-date">${dateLabel(date)}</span><span class="activity-amount">${displayAmount}<small>${amountLabel}</small></span></${element}>`;
@@ -1282,10 +1281,6 @@
     }
 
     function itemFor(entity, id) {
-        if (entity === 'withdrawal' && String(id).startsWith('combo:')) {
-            const withdrawalId = Number(String(id).slice(6));
-            return (state.data?.withdrawals || []).find((item) => item.item_type === 'combo' && Number(item.id) === withdrawalId);
-        }
         const key = { supplier: 'suppliers', client: 'clients', product: 'products', product_brand: 'brands', combo: 'combos', category: 'categories', user: 'users', role: 'roles', purchase: 'purchases', sale: 'sales', fiado: 'fiados', production: 'productions', recipe: 'productionRecipes', withdrawal: 'withdrawals' }[entity];
         if (entity === 'user' && String(state.user?.email || '').toLowerCase() === String(id).toLowerCase()) return state.user;
         return (state.data?.[key] || []).find((item) => entity === 'user'

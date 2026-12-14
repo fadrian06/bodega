@@ -65,13 +65,19 @@ register_shutdown_function(static function (): void {
         $pdo->prepare('INSERT INTO fiado_combo_products(fiado_combo_item_id, product_name, quantity) VALUES (?, ?, 2)')
             ->execute([$fiadoComboItemId, $productName]);
 
-        $pdo->prepare("INSERT INTO stock_withdrawals(product_name, date, quantity, reason, user_email) VALUES (?, '2026-01-07', 1, 'damaged', ?)")
-            ->execute([$productName, $email]);
-        $pdo->prepare("INSERT INTO stock_combo_withdrawals(combo_name, date, quantity, reason, user_email) VALUES (?, '2026-01-08', 1, 'gift', ?)")
-            ->execute([$comboName, $email]);
-        $withdrawalId = (int)$pdo->lastInsertId();
-        $pdo->prepare('INSERT INTO stock_combo_withdrawal_products(withdrawal_id, product_name, quantity) VALUES (?, ?, 2)')
-            ->execute([$withdrawalId, $productName]);
+        $pdo->prepare("INSERT INTO withdrawals(date, reason, user_email) VALUES ('2026-01-07', 'damaged', ?)")
+            ->execute([$email]);
+        $productWithdrawalId = (int)$pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO withdrawal_products(withdrawal_id, product_name, quantity, sale_price_usd) VALUES (?, ?, 1, 2)')
+            ->execute([$productWithdrawalId, $productName]);
+        $pdo->prepare("INSERT INTO withdrawals(date, reason, user_email) VALUES ('2026-01-08', 'gift', ?)")
+            ->execute([$email]);
+        $comboWithdrawalId = (int)$pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO withdrawal_combos(withdrawal_id, combo_name, quantity, sale_price_usd) VALUES (?, ?, 1, 4)')
+            ->execute([$comboWithdrawalId, $comboName]);
+        $withdrawalComboId = (int)$pdo->lastInsertId();
+        $pdo->prepare('INSERT INTO withdrawal_combo_products(withdrawal_combo_id, product_name, quantity) VALUES (?, ?, 2)')
+            ->execute([$withdrawalComboId, $productName]);
 
         $pdo->prepare('INSERT INTO sales(date, client_nickname) VALUES (?, ?)')->execute(['2026-01-09', 'Cliente historial']);
         $saleId = (int)$pdo->lastInsertId();
