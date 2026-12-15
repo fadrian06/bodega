@@ -601,6 +601,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .product-code-field { margin-bottom: 15px; }
 .product-table .product-brand { color: #43835f; font-weight: 700; }
 .new-product-fields { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--canvas); }
+.combo-new-product-fields > .field, .combo-new-product-fields > .product-unit-field { min-width: 0; }
 .new-product-fields[hidden] { display: none; }
 .row-action:disabled { cursor: not-allowed; opacity: .4; }
 

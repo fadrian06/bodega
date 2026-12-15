@@ -242,16 +242,24 @@ register_shutdown_function(static function (): void {
             'name' => 'Combo de productos nuevos',
             'sale_price_usd' => '3',
             'fiado_price_usd' => '2.5',
-            'items' => [['product_name' => 'Galletas María', 'product_code' => 'COMBO-GALLETAS', 'name' => 'Galletas María', 'quantity' => '2']],
+            'items' => [[
+                'product_name' => 'Galletas María',
+                'name' => 'Galletas María',
+                'quantity' => '2.5',
+                'unit' => 'kg',
+                'sale_price_usd' => '1.75',
+                'fiado_price_usd' => '2',
+                'initial_stock' => '4.5',
+            ]],
         ]);
-        $newProduct = $pdo->query("SELECT name, code, sale_price_usd, fiado_price_usd, unit FROM products WHERE code = 'COMBO-GALLETAS'")->fetch();
-        if (!$newProduct || $newProduct['name'] !== 'Galletas María' || $newProduct['code'] !== 'COMBO-GALLETAS'
-            || (float)$newProduct['sale_price_usd'] !== 0.0 || (float)$newProduct['fiado_price_usd'] !== 0.0
-            || $newProduct['unit'] !== null) {
-            throw new RuntimeException('Los productos nuevos escritos al crear un combo deben agregarse al catálogo con valores iniciales seguros.');
+        $newProduct = $pdo->query("SELECT name, code, sale_price_usd, fiado_price_usd, initial_stock, unit FROM products WHERE name = 'Galletas María'")->fetch();
+        if (!$newProduct || $newProduct['name'] !== 'Galletas María' || $newProduct['code'] === ''
+            || (float)$newProduct['sale_price_usd'] !== 1.75 || (float)$newProduct['fiado_price_usd'] !== 2.0
+            || (float)$newProduct['initial_stock'] !== 4.5 || $newProduct['unit'] !== 'kg') {
+            throw new RuntimeException('Los productos nuevos del combo deben guardar unidad, precios y cantidad disponible inicial.');
         }
         $newComboProduct = $pdo->query("SELECT cp.product_name, cp.quantity, p.name FROM combo_products cp JOIN products p ON p.name = cp.product_name WHERE cp.combo_name = 'Combo de productos nuevos'")->fetch();
-        if (!$newComboProduct || $newComboProduct['product_name'] !== 'Galletas María' || $newComboProduct['name'] !== 'Galletas María' || (float)$newComboProduct['quantity'] !== 2.0) {
+        if (!$newComboProduct || $newComboProduct['product_name'] !== 'Galletas María' || $newComboProduct['name'] !== 'Galletas María' || (float)$newComboProduct['quantity'] !== 2.5) {
             throw new RuntimeException('El combo debe vincular la descripción nueva al producto creado automáticamente.');
         }
         try {
@@ -266,6 +274,27 @@ register_shutdown_function(static function (): void {
         }
         if ((int)$pdo->query("SELECT COUNT(*) FROM products WHERE name = 'Producto fraccionado nuevo'")->fetchColumn() !== 0) {
             throw new RuntimeException('Un combo rechazado no debe dejar productos nuevos huérfanos.');
+        }
+        try {
+            saveEntity($pdo, 'combo', [
+                'name' => 'Combo inicial fraccionario inválido',
+                'sale_price_usd' => '3',
+                'fiado_price_usd' => '2.5',
+                'items' => [[
+                    'product_name' => 'Producto unidad con fracción',
+                    'quantity' => '1',
+                    'unit' => 'unit',
+                    'initial_stock' => '1.5',
+                ]],
+            ]);
+            throw new RuntimeException('La cantidad inicial de un producto por unidad debe ser entera.');
+        } catch (ApiException $error) {
+            if ($error->getMessage() !== 'Este producto solo admite cantidades iniciales enteras.') {
+                throw $error;
+            }
+        }
+        if ((int)$pdo->query("SELECT COUNT(*) FROM products WHERE name = 'Producto unidad con fracción'")->fetchColumn() !== 0) {
+            throw new RuntimeException('Un combo rechazado por cantidad inicial fraccionaria no debe dejar productos nuevos huérfanos.');
         }
 
         $restrictedComboName = 'Combo solo en compras';

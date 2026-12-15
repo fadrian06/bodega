@@ -497,6 +497,10 @@
         form?.querySelectorAll('.combo-item-row').forEach((row, index) => {
             if (index > 0) row.querySelectorAll(':scope > .field > span:first-child').forEach((label) => label.remove());
             updateNewProductFields(row, 'combo');
+            configureInitialStockPrecision(
+                row.querySelector('[name="new_product_initial_stock"]'),
+                row.querySelector('[data-new-product-unit]:checked')?.value || 'unit',
+            );
         });
         updateComboPriceReference(form);
     }
@@ -533,17 +537,19 @@
         const isCombo = formType === 'purchase' && (state.data.combos || []).some((combo) => normalizeSearchText(combo.name) === normalizeSearchText(description));
         const details = row.querySelector('.new-product-fields');
         const code = details?.querySelector('[name="product_code"]');
-        if (!details || !code) return;
-        const codeLabel = code.closest('.field')?.querySelector(':scope > span:first-child');
+        if (!details) return;
+        const codeLabel = code?.closest('.field')?.querySelector(':scope > span:first-child');
         if (codeLabel) codeLabel.textContent = 'Código (opcional)';
         details.hidden = Boolean(product) || isCombo || !description.trim();
-        code.required = false;
+        if (code) code.required = false;
         if (product) {
-            code.value = product.code || '';
-            details.querySelector('[name="brand_name"]').value = '';
-            details.querySelector('[name="presentation"]').value = '';
-        } else if (isCombo) {
-            code.value = '';
+            if (code) code.value = product.code || '';
+            const brand = details.querySelector('[name="brand_name"]');
+            const presentation = details.querySelector('[name="presentation"]');
+            if (brand) brand.value = '';
+            if (presentation) presentation.value = '';
+        } else if (isCombo || formType === 'combo') {
+            if (code) code.value = '';
         }
     }
 
@@ -1446,12 +1452,20 @@
         const priceFieldsHidden = Number(item?.available_to_customers ?? 1) === 1 ? '' : ' hidden';
         const productSuggestions = (state.data.products || []).flatMap((product) => [...new Set([product.display_name, ...(product.aliases || [])].filter(Boolean))]
             .map((description) => `<option value="${escapeHtml(description)}"></option>`)).join('');
-        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><datalist id="combo-product-suggestions">${productSuggestions}</datalist>${field('name', 'Nombre del combo', item?.name || '', 'text', { placeholder: 'Ej. Cartón de huevos', maxLength: 180 })}<div class="section-divider"><span>Lo que incluye</span><small>Elige un producto o escribe uno nuevo</small></div><div class="repeat-rows" data-repeat="combo-items">${rows.map((row, index) => comboItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-combo-item', 'productos')}<div class="combo-price-reference" aria-live="polite"><div><span>Venta de los productos por separado</span><strong data-combo-reference="sale">${money(0)}</strong></div><div><span>Fiado de los productos por separado</span><strong data-combo-reference="fiado">${money(0)}</strong></div><small>Calculado con la cantidad incluida y el precio unitario del catálogo. Las descripciones nuevas aún no registradas no se incluyen; este cálculo no modifica los precios del combo.</small></div><div class="form-grid combo-prices${item ? ' combo-prices-with-cost' : ''}"${priceFieldsHidden}>${field('sale_price_usd', 'Precio de venta del combo ($)', item?.sale_price_usd ?? '', 'number', { placeholder: 'Precio sugerido por productos', data: { 'combo-price': 'sale', 'price-edited': edited } })}${field('fiado_price_usd', 'Precio de fiado del combo ($)', item?.fiado_price_usd ?? '', 'number', { placeholder: 'Precio sugerido por productos', data: { 'combo-price': 'fiado', 'price-edited': edited } })}${item ? lowestPurchaseCostField(item) : ''}</div><div class="info-callout">${icon('box', 17)}<span>Los productos nuevos se agregan al catálogo sin existencias y con precios de $0; podrás editarlos en Productos. La disponibilidad se calcula según el producto que permita armar menos combos.</span></div>`;
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><datalist id="combo-product-suggestions">${productSuggestions}</datalist>${field('name', 'Nombre del combo', item?.name || '', 'text', { placeholder: 'Ej. Cartón de huevos', maxLength: 180 })}<div class="section-divider"><span>Lo que incluye</span><small>Elige un producto o escribe uno nuevo</small></div><div class="repeat-rows" data-repeat="combo-items">${rows.map((row, index) => comboItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-combo-item', 'productos')}<div class="combo-price-reference" aria-live="polite"><div><span>Venta de los productos por separado</span><strong data-combo-reference="sale">${money(0)}</strong></div><div><span>Fiado de los productos por separado</span><strong data-combo-reference="fiado">${money(0)}</strong></div><small>Calculado con la cantidad incluida y el precio unitario del catálogo. Las descripciones nuevas aún no registradas no se incluyen; este cálculo no modifica los precios del combo.</small></div><div class="form-grid combo-prices${item ? ' combo-prices-with-cost' : ''}"${priceFieldsHidden}>${field('sale_price_usd', 'Precio de venta del combo ($)', item?.sale_price_usd ?? '', 'number', { placeholder: 'Precio sugerido por productos', data: { 'combo-price': 'sale', 'price-edited': edited } })}${field('fiado_price_usd', 'Precio de fiado del combo ($)', item?.fiado_price_usd ?? '', 'number', { placeholder: 'Precio sugerido por productos', data: { 'combo-price': 'fiado', 'price-edited': edited } })}${item ? lowestPurchaseCostField(item) : ''}</div><div class="info-callout">${icon('box', 17)}<span>Los productos nuevos se agregan al catálogo con la unidad, los precios y la cantidad inicial indicados. La disponibilidad se calcula según el producto que permita armar menos combos.</span></div>`;
+    }
+
+    let comboProductUnitGroupId = 0;
+
+    function comboProductUnitField() {
+        const groupName = `combo_product_unit_${++comboProductUnitGroupId}`;
+        const unitOptions = [{ id: 'unit', label: 'Unidad' }, { id: 'kg', label: 'Kilogramo' }, { id: 'l', label: 'Litro' }];
+        return `<fieldset class="product-unit-field"><legend>Unidad de medida</legend><div class="product-unit-options">${unitOptions.map((option) => `<label class="product-unit-option"><input type="radio" name="${groupName}" value="${option.id}" data-new-product-unit required ${option.id === 'unit' ? 'checked' : ''}><span>${option.label}</span></label>`).join('')}</div></fieldset>`;
     }
 
     function comboItemRow(item = {}, removable = false) {
         const removeControl = removable ? `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button>` : '<span class="remove-row-placeholder" aria-hidden="true"></span>';
-        return `<div class="repeat-row combo-item-row">${field('product_name', 'Descripción', item.product_display || item.product_name || '', 'text', { placeholder: 'Ej. Galletas María', list: 'combo-product-suggestions', maxLength: 180 })}<label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(item.quantity ?? 1)}" type="number" min="0.000001" step="any" required></label>${removeControl}<div class="new-product-fields" hidden>${field('product_code', 'Código del producto', '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80, required: false })}${field('brand_name', 'Marca', '', 'text', { placeholder: 'Marca del producto', maxLength: 100, required: false })}${field('presentation', 'Presentación', '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}</div></div>`;
+        return `<div class="repeat-row combo-item-row">${field('product_name', 'Descripción', item.product_display || item.product_name || '', 'text', { placeholder: 'Ej. Galletas María', list: 'combo-product-suggestions', maxLength: 180 })}<label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(item.quantity ?? 1)}" type="number" min="0.000001" step="any" required></label>${removeControl}<div class="new-product-fields combo-new-product-fields" hidden><input type="hidden" name="product_code" value="">${field('new_product_sale_price_usd', 'Precio de venta ($)', '0', 'number', { min: '0', step: 'any' })}${field('new_product_fiado_price_usd', 'Precio de fiado ($)', '0', 'number', { min: '0', step: 'any' })}${comboProductUnitField()}${field('new_product_initial_stock', 'Cantidad disponible inicial', '0', 'number', { min: '0', step: 'any', required: false })}</div></div>`;
     }
 
     function recipeForm(item) {
@@ -2101,8 +2115,10 @@
                 product_name: row.querySelector('[name="product_name"]').value,
                 product_code: row.querySelector('[name="product_code"]')?.value || '',
                 name: row.querySelector('[name="product_name"]')?.value || '',
-                brand_name: row.querySelector('[name="brand_name"]')?.value || '',
-                presentation: row.querySelector('[name="presentation"]')?.value || '',
+                unit: row.querySelector('[data-new-product-unit]:checked')?.value || 'unit',
+                sale_price_usd: decimalNumber(row.querySelector('[name="new_product_sale_price_usd"]')?.value || '0'),
+                fiado_price_usd: decimalNumber(row.querySelector('[name="new_product_fiado_price_usd"]')?.value || '0'),
+                initial_stock: row.querySelector('[name="new_product_initial_stock"]')?.value || '0',
                 quantity: row.querySelector('[name="quantity"]').value,
             }));
         }
@@ -2633,6 +2649,12 @@
                 updateQuantityLabel(row, '', 'product');
             }
             updateComputedFields(event.target.closest('.modal-card'));
+        }
+        if (event.target.matches('.combo-item-row [data-new-product-unit]')) {
+            configureInitialStockPrecision(
+                event.target.closest('.combo-item-row').querySelector('[name="new_product_initial_stock"]'),
+                event.target.value,
+            );
         }
         if (event.target.matches('[name="inventory_item"]') && event.target.closest('[data-entity="withdrawal"]')) {
             updateWithdrawalUnit(event.target.closest('form'));

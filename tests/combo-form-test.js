@@ -10,7 +10,7 @@ const marker = "    root.addEventListener('scroll',";
 assert(source.includes(marker));
 const script = source.slice(0, source.indexOf(marker)) + `
     state.data = { products: [] };
-    globalThis.comboTest = { formContent, updateComboPriceFields };
+    globalThis.comboTest = { formContent, formObject, updateComboPriceFields };
 })();`;
 const context = {
     document: {
@@ -22,6 +22,7 @@ const context = {
     MutationObserver: class { observe() {} },
     Node: { ELEMENT_NODE: 1 },
     sessionStorage: { getItem: () => null },
+    FormData: class { entries() { return []; } },
 };
 vm.runInNewContext(script, context);
 
@@ -40,14 +41,48 @@ for (const [item, checked] of [
     assert.equal(/\bhidden\b/.test(prices[0]), !checked);
 }
 
+const comboMarkup = context.comboTest.formContent('combo');
+assert.match(comboMarkup, /data-new-product-unit/);
+assert.match(comboMarkup, /name="new_product_sale_price_usd"/);
+assert.match(comboMarkup, /name="new_product_fiado_price_usd"/);
+assert.match(comboMarkup, /name="new_product_initial_stock"/);
+assert.match(comboMarkup, /<input type="hidden" name="product_code"/);
+assert.doesNotMatch(comboMarkup, /name="product_code" type="text"|name="brand_name"|name="presentation"/);
+assert(
+    comboMarkup.indexOf('name="new_product_sale_price_usd"') < comboMarkup.indexOf('name="new_product_fiado_price_usd"')
+        && comboMarkup.indexOf('name="new_product_fiado_price_usd"') < comboMarkup.indexOf('data-new-product-unit')
+        && comboMarkup.indexOf('data-new-product-unit') < comboMarkup.indexOf('name="new_product_initial_stock"'),
+    'Los campos deben ordenarse como venta/fiado y unidad/cantidad inicial en las dos columnas.'
+);
+
+const rowFields = new Map([
+    ['[name="product_name"]', { value: 'Harina' }],
+    ['[name="quantity"]', { value: '2.5' }],
+    ['[data-new-product-unit]:checked', { value: 'kg' }],
+    ['[name="new_product_sale_price_usd"]', { value: '1.75' }],
+    ['[name="new_product_fiado_price_usd"]', { value: '2' }],
+    ['[name="new_product_initial_stock"]', { value: '4.5' }],
+]);
+const row = { querySelector: (selector) => rowFields.get(selector) || null };
+const form = {
+    dataset: { entity: 'combo' },
+    querySelector: (selector) => selector === '[data-repeat="combo-items"]' ? {} : null,
+    querySelectorAll: (selector) => selector === '.combo-item-row' ? [row] : [],
+};
+const payload = context.comboTest.formObject(form).items[0];
+assert.equal(payload.unit, 'kg');
+assert.equal(payload.sale_price_usd, 1.75);
+assert.equal(payload.fiado_price_usd, 2);
+assert.equal(payload.initial_stock, '4.5');
+
 const inputs = [{ disabled: false }, { disabled: false }];
 const toggle = { checked: false };
-const prices = { hidden: false, querySelectorAll: () => inputs };
-const form = { querySelector: (selector) => selector === '.combo-prices' ? prices : toggle };
-context.comboTest.updateComboPriceFields(form);
-assert(prices.hidden && inputs.every((input) => input.disabled));
+const priceFields = { hidden: false, querySelectorAll: () => inputs };
+const priceForm = { querySelector: (selector) => selector === '.combo-prices' ? priceFields : toggle };
+context.comboTest.updateComboPriceFields(priceForm);
+assert(priceFields.hidden && inputs.every((input) => input.disabled));
 toggle.checked = true;
-context.comboTest.updateComboPriceFields(form);
-assert(!prices.hidden && inputs.every((input) => !input.disabled));
+context.comboTest.updateComboPriceFields(priceForm);
+assert(!priceFields.hidden && inputs.every((input) => !input.disabled));
 
 console.log('combo-form-test-passed');

@@ -2709,6 +2709,7 @@ function saveCombo(PDO $pdo, array $data): string
         $canonicalName = $productCode !== '' ? productNameByAlias($pdo, $productCode) : null;
         $canonicalName ??= productNameByAlias($pdo, $requestedName);
         $isNewProduct = false;
+        $pendingNewProduct = null;
         if ($canonicalName === null) {
             $requestedNameKey = mb_strtolower($requestedName, 'UTF-8');
             foreach ($newProducts as $pendingProduct) {
@@ -2721,10 +2722,12 @@ function saveCombo(PDO $pdo, array $data): string
                 if (in_array($requestedNameKey, array_map(static fn(string $pendingName): string => mb_strtolower($pendingName, 'UTF-8'), $pendingNames), true)) {
                     $canonicalName = $pendingProduct['key'];
                     $isNewProduct = true;
+                    $pendingNewProduct = $pendingProduct;
                     break;
                 }
             }
         }
+        $newProductUnit = null;
         if ($canonicalName === null) {
             $productName = text($row, 'name', 180, false) ?: $requestedName;
             $productCode = trim((string)($row['product_code'] ?? ''));
@@ -2733,13 +2736,32 @@ function saveCombo(PDO $pdo, array $data): string
             } else {
                 $productCode = text($row, 'product_code', 80);
             }
+            $unitInput = text($row, 'unit', 8, false) ?: 'unit';
+            if (!in_array($unitInput, ['unit', 'kg', 'l'], true)) {
+                throw new ApiException('Selecciona una unidad de medida válida.');
+            }
+            $newProductUnit = $unitInput === 'unit' ? null : $unitInput;
+            $newProductSalePrice = numberValue(['sale_price_usd' => decimalInput($row['sale_price_usd'] ?? '0')], 'sale_price_usd', 0);
+            $newProductFiadoPrice = numberValue(['fiado_price_usd' => decimalInput($row['fiado_price_usd'] ?? '0')], 'fiado_price_usd', 0);
+            $initialStock = optionalNumberValue(
+                ['initial_stock' => decimalInput($row['initial_stock'] ?? null)],
+                'initial_stock',
+                0,
+            ) ?? 0;
+            if (productUnitRequiresWholeQuantity($newProductUnit) && abs($initialStock - round($initialStock)) > 0.0000001) {
+                throw new ApiException('Este producto solo admite cantidades iniciales enteras.');
+            }
             $codeKey = mb_strtolower($productCode, 'UTF-8');
             $aliases = validateProductAliases($pdo, $productName, '', productAliasesFromInput([$requestedName], $productName), $productCode);
             if (isset($newProducts[$codeKey])) {
                 $pendingProduct = $newProducts[$codeKey];
                 if (mb_strtolower($pendingProduct['name'], 'UTF-8') !== mb_strtolower($productName, 'UTF-8')
                     || mb_strtolower((string)$pendingProduct['brand_name'], 'UTF-8') !== mb_strtolower(text($row, 'brand_name', 100, false), 'UTF-8')
-                    || mb_strtolower($pendingProduct['presentation'], 'UTF-8') !== mb_strtolower(text($row, 'presentation', 80, false), 'UTF-8')) {
+                    || mb_strtolower($pendingProduct['presentation'], 'UTF-8') !== mb_strtolower(text($row, 'presentation', 80, false), 'UTF-8')
+                    || $pendingProduct['unit'] !== $newProductUnit
+                    || abs($pendingProduct['sale_price_usd'] - $newProductSalePrice) > 0.0000001
+                    || abs($pendingProduct['fiado_price_usd'] - $newProductFiadoPrice) > 0.0000001
+                    || abs($pendingProduct['initial_stock'] - $initialStock) > 0.0000001) {
                     throw new ApiException('Ya existe un producto nuevo con ese código.');
                 }
                 $newProducts[$codeKey]['aliases'] = productAliasesFromInput(array_merge($pendingProduct['aliases'], $aliases), $productName);
@@ -2752,17 +2774,23 @@ function saveCombo(PDO $pdo, array $data): string
                     'name' => $productName,
                     'brand_name' => text($row, 'brand_name', 100, false),
                     'presentation' => text($row, 'presentation', 80, false),
+                    'unit' => $newProductUnit,
+                    'sale_price_usd' => $newProductSalePrice,
+                    'fiado_price_usd' => $newProductFiadoPrice,
+                    'initial_stock' => $initialStock,
                     'aliases' => $aliases,
                 ];
             }
             $canonicalName = $newProducts[$codeKey]['key'];
             $isNewProduct = true;
+        } elseif ($isNewProduct) {
+            $newProductUnit = $pendingNewProduct['unit'];
         }
         $key = mb_strtolower($canonicalName, 'UTF-8');
         $quantity = numberValue(['quantity' => decimalInput($quantityInput)], 'quantity', 0.000001);
         if (!$isNewProduct) {
             validateProductQuantity($pdo, $canonicalName, $quantity);
-        } elseif (productUnitRequiresWholeQuantity(null) && abs($quantity - round($quantity)) > 0.0000001) {
+        } elseif (productUnitRequiresWholeQuantity($newProductUnit) && abs($quantity - round($quantity)) > 0.0000001) {
             throw new ApiException('Este producto solo admite cantidades enteras.');
         }
         $normalized[$key] ??= ['product_name' => $canonicalName, 'quantity' => 0.0];
@@ -2783,10 +2811,20 @@ function saveCombo(PDO $pdo, array $data): string
 
     $pdo->beginTransaction();
     try {
-        $productInsert = $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd, brand_name, presentation, aliases) VALUES (?, ?, 0, 0, ?, ?, ?)');
+        $productInsert = $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd, initial_stock, unit, brand_name, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
         foreach ($newProducts as $newProduct) {
             $brandName = registerProductBrand($pdo, $newProduct['brand_name']);
-            $productInsert->execute([$newProduct['code'], $newProduct['key'], $brandName, $newProduct['presentation'], json_encode($newProduct['aliases'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
+            $productInsert->execute([
+                $newProduct['code'],
+                $newProduct['key'],
+                $newProduct['fiado_price_usd'],
+                $newProduct['sale_price_usd'],
+                $newProduct['initial_stock'],
+                $newProduct['unit'],
+                $brandName,
+                $newProduct['presentation'],
+                json_encode($newProduct['aliases'], JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE),
+            ]);
         }
         if ($originalName !== '') {
             $exists = $pdo->prepare('SELECT name, fiado_price_usd FROM combos WHERE name = ?');
