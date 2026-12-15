@@ -1162,7 +1162,7 @@
                 : '';
             const purchaseCost = item.lowest_purchase_cost_usd == null
                 ? '<strong class="price-cell">—</strong>'
-                : `<strong class="price-cell">${money(item.lowest_purchase_cost_usd)}</strong>${purchaseCombo}<small>${escapeHtml(item.lowest_purchase_supplier_name || 'Proveedor no registrado')}</small><small>Tasa Bs ${number(item.lowest_purchase_exchange_rate, 2)} / $</small>`;
+                : `<strong class="price-cell">${money(item.lowest_purchase_cost_usd)}</strong>${purchaseCombo}<small>${escapeHtml(item.lowest_purchase_supplier_name || 'Proveedor no registrado')}</small>${Number(item.lowest_purchase_exchange_rate) > 0 ? `<small>Tasa Bs ${number(item.lowest_purchase_exchange_rate, 2)} / $</small>` : ''}`;
             const availableUnit = quantityUnitLabel(stock, item.id);
             const brandLine = item.brand_name ? `<small class="product-brand">${escapeHtml(item.brand_name)}</small>` : '';
             const presentationLine = item.presentation ? `<small class="product-presentation">${escapeHtml(item.presentation)}</small>` : '';
