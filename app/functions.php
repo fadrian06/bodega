@@ -2,13 +2,11 @@
 declare(strict_types=1);
 
 use App\ApiException;
+use App\ApiResponseException;
 
-function respond(array $data, int $status = 200): never
+function respond(array|string $data, int $status = 200, array $headers = []): never
 {
-    http_response_code($status);
-    header('Content-Type: application/json; charset=utf-8');
-    echo json_encode($data, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE);
-    exit;
+    throw new ApiResponseException($data, $status, $headers);
 }
 
 function ensureProductionInputs(PDO $pdo): void
