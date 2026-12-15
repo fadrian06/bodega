@@ -367,7 +367,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .purchase-price-fields[hidden] { display: none; }
 .product-form-grid .product-unit-field, .product-form-grid .product-stock-row { grid-column: 1 / -1; }
 .product-form-grid .lowest-purchase-cost-field { grid-column: 1 / -1; }
-.product-stock-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 13px; }
+.product-stock-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .product-unit-field { min-width: 0; margin: 0; padding: 0; border: 0; }
 .product-unit-field legend { margin-bottom: 7px; color: var(--ink-soft); font-size: 10px; font-weight: 600; }
 .product-unit-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
@@ -377,7 +377,6 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .form-grid-three > .field { align-self: start; }
 .recipe-product-grid { grid-template-columns: minmax(0, 1fr); }
 .production-meta-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.product-decimals-toggle { align-self: start; min-height: 39px; margin: 18px 0 0; }
 .production-recipe-select { margin-bottom: 15px; }
 .production-input-section { margin: 4px 0 15px; }
 .production-input-row { width: 100%; max-width: 100%; grid-template-columns: minmax(0, 1.1fr) minmax(200px, 1fr) 25px !important; padding-block: 11px; }
@@ -387,8 +386,6 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .checkbox-field input:checked::after { width: 8px; height: 4px; border: solid #fff; border-width: 0 0 2px 2px; content: ''; transform: translateY(-1px) rotate(-45deg); }
 .checkbox-field input:focus-visible { outline: 3px solid rgba(77,139,92,.2); outline-offset: 2px; }
 .checkbox-field input:disabled { opacity: .55; cursor: not-allowed; }
-.checkbox-field.product-decimals-toggle { align-self: start; justify-self: start; margin: 18px 0 0; }
-.checkbox-field.product-decimals-toggle input { margin: 0; }
 .field-hint { color: #9ba69f; font-size: 9px; line-height: 1.4; }
 .button-bcv { width: 100%; margin-top: 10px; }
 .role-name-section { margin-bottom: 17px; padding-bottom: 17px; border-bottom: 1px solid var(--line); }

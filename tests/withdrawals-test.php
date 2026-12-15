@@ -67,6 +67,7 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '2,00',
             'fiado_price_usd' => '1,75',
             'initial_stock' => '10',
+            'unit' => 'kg',
         ]);
         $personalWithdrawalId = saveEntity($pdo, 'withdrawal', [
             'product_name' => $productName,
@@ -153,6 +154,7 @@ register_shutdown_function(static function (): void {
             'name' => 'Arroz retirado',
             'sale_price_usd' => '2,00',
             'fiado_price_usd' => '1,75',
+            'unit' => 'kg',
         ]);
         if ($renamedProduct !== 'Arroz retirado'
             || (int)$pdo->query("SELECT COUNT(*) FROM withdrawal_products WHERE product_name = " . $pdo->quote($renamedProduct))->fetchColumn() !== 2) {

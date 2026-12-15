@@ -35,6 +35,13 @@ register_shutdown_function(static function (): void {
 
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor actual', 'J-98765432-1']);
         $supplierRif = 'J-98765432-1';
+        saveEntity($pdo, 'product', [
+            'name' => 'Artículo de prueba',
+            'code' => 'PURCHASE-ARTICLE-1',
+            'sale_price_usd' => '4',
+            'fiado_price_usd' => '3.50',
+            'unit' => 'kg',
+        ]);
         $purchaseId = savePurchase($pdo, [
             'id' => 'FACT-100',
             'supplier_id' => $supplierRif,
@@ -324,7 +331,6 @@ register_shutdown_function(static function (): void {
             'name' => 'Producto solo entero',
             'sale_price_usd' => '2',
             'fiado_price_usd' => '1.50',
-            'allow_decimals' => '0',
         ]);
         try {
             savePurchase($pdo, [
@@ -343,6 +349,51 @@ register_shutdown_function(static function (): void {
             ]);
             throw new RuntimeException('No se debe aceptar una cantidad decimal para un producto que no las permite.');
         } catch (ApiException) {
+        }
+        try {
+            savePurchase($pdo, [
+                'id' => 'DECIMAL-NEW-PURCHASE-TEST',
+                'supplier_id' => $supplierRif,
+                'purchase_date' => '2026-11-27',
+                'exchange_rate' => '',
+                'items' => [[
+                    'description' => 'Producto nuevo por unidad',
+                    'sale_price_usd' => '2',
+                    'fiado_price_usd' => '1.50',
+                    'quantity' => '1.5',
+                    'subtotal' => '3',
+                    'currency' => 'USD',
+                ]],
+            ]);
+            throw new RuntimeException('Una compra no debe crear un producto por unidad con cantidad fraccionaria.');
+        } catch (ApiException) {
+        }
+        if ((int)$pdo->query("SELECT COUNT(*) FROM products WHERE name = 'Producto nuevo por unidad'")->fetchColumn() !== 0) {
+            throw new RuntimeException('Una compra rechazada no debe dejar un producto nuevo huérfano.');
+        }
+
+        $weightProduct = saveEntity($pdo, 'product', [
+            'name' => 'Producto por kilo',
+            'sale_price_usd' => '2',
+            'fiado_price_usd' => '1.50',
+            'unit' => 'kg',
+        ]);
+        savePurchase($pdo, [
+            'id' => 'DECIMAL-KG-PURCHASE-TEST',
+            'supplier_id' => $supplierRif,
+            'purchase_date' => '2026-11-27',
+            'exchange_rate' => '',
+            'items' => [[
+                'description' => $weightProduct,
+                'sale_price_usd' => '2',
+                'fiado_price_usd' => '1.50',
+                'quantity' => '1.5',
+                'subtotal' => '3',
+                'currency' => 'USD',
+            ]],
+        ]);
+        if (abs(availableProductStock($pdo, $weightProduct) - 1.5) > 0.000001) {
+            throw new RuntimeException('Los productos medidos en kilogramos deben aceptar cantidades decimales.');
         }
 
         $componentOne = saveEntity($pdo, 'product', ['name' => 'Componente uno', 'sale_price_usd' => '3', 'fiado_price_usd' => '2']);

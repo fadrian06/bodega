@@ -762,6 +762,86 @@ function ensureDelegatedPermissions(PDO $pdo, array $permissions): void
     }
 }
 
+function ensureProductUnitSchema(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $columns = [];
+        foreach ($pdo->query('SHOW COLUMNS FROM products')->fetchAll(PDO::FETCH_ASSOC) as $column) {
+            $columns[(string)$column['Field']] = $column;
+        }
+        if (!isset($columns['unit'])) {
+            $pdo->exec('ALTER TABLE products ADD unit VARCHAR(8) NULL DEFAULT NULL');
+        } elseif (($columns['unit']['Null'] ?? 'NO') !== 'YES' || ($columns['unit']['Default'] ?? null) !== null) {
+            $pdo->exec('ALTER TABLE products MODIFY unit VARCHAR(8) NULL DEFAULT NULL');
+        }
+        $pdo->exec("UPDATE products SET unit = NULL WHERE unit = 'unit'");
+        if (isset($columns['allow_decimals'])) {
+            $pdo->exec('ALTER TABLE products DROP COLUMN allow_decimals');
+        }
+        return;
+    }
+
+    $columns = [];
+    foreach ($pdo->query('PRAGMA table_info(products)')->fetchAll(PDO::FETCH_ASSOC) as $column) {
+        $columns[(string)$column['name']] = $column;
+    }
+    $unitColumn = $columns['unit'] ?? null;
+    $schema = $pdo->query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'products'")->fetchColumn();
+    $unitConstraintIsCurrent = is_string($schema)
+        && preg_match("/CHECK\\s*\\(\\s*unit\\s+IS\\s+NULL\\s+OR\\s+unit\\s+IN\\s*\\(\\s*'kg'\\s*,\\s*'l'\\s*\\)\\s*\\)/i", $schema) === 1;
+    $needsRebuild = isset($columns['allow_decimals']) || $unitColumn === null
+        || (int)($unitColumn['notnull'] ?? 1) !== 0 || ($unitColumn['dflt_value'] ?? null) !== null
+        || !$unitConstraintIsCurrent;
+    if (!$needsRebuild) {
+        $pdo->exec("UPDATE products SET unit = NULL WHERE unit = 'unit'");
+        return;
+    }
+    if ($pdo->inTransaction()) {
+        throw new RuntimeException('No se puede actualizar el esquema de productos durante una transacción.');
+    }
+
+    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
+    $pdo->exec('PRAGMA foreign_keys = OFF');
+    try {
+        $pdo->beginTransaction();
+        $migrationTable = 'products_unit_migration_' . bin2hex(random_bytes(5));
+        $pdo->exec(<<<SQL
+            CREATE TABLE {$migrationTable} (
+                code TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+                name TEXT UNIQUE COLLATE NOCASE NOT NULL,
+                fiado_price_usd REAL NOT NULL DEFAULT 0,
+                sale_price_usd REAL NOT NULL DEFAULT 0,
+                initial_stock REAL NOT NULL DEFAULT 0 CHECK(initial_stock >= 0),
+                category_name TEXT REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
+                brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
+                presentation TEXT NOT NULL DEFAULT '',
+                aliases TEXT NOT NULL DEFAULT '[]',
+                unit TEXT NULL CHECK(unit IS NULL OR unit IN ('kg', 'l'))
+            )
+            SQL);
+        $unitExpression = isset($columns['unit']) ? "CASE WHEN unit = 'unit' THEN NULL ELSE unit END" : 'NULL';
+        $pdo->exec(<<<SQL
+            INSERT INTO {$migrationTable}(code, name, fiado_price_usd, sale_price_usd, initial_stock, category_name, brand_name, presentation, aliases, unit)
+            SELECT code, name, fiado_price_usd, sale_price_usd, initial_stock, category_name, brand_name, presentation, aliases, {$unitExpression}
+            FROM products
+            SQL);
+        $pdo->exec('DROP TABLE products');
+        $pdo->exec('ALTER TABLE ' . $migrationTable . ' RENAME TO products');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name)');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name)');
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    } finally {
+        if ($foreignKeysEnabled) {
+            $pdo->exec('PRAGMA foreign_keys = ON');
+        }
+    }
+}
+
 function initializeSqliteSchema(PDO $pdo): void
 {
     $pdo->exec('PRAGMA foreign_keys = ON');
@@ -808,8 +888,7 @@ function initializeSqliteSchema(PDO $pdo): void
             brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
             presentation TEXT NOT NULL DEFAULT '',
             aliases TEXT NOT NULL DEFAULT '[]',
-            unit TEXT NOT NULL DEFAULT 'unit' CHECK(unit IN ('unit', 'kg', 'l')),
-            allow_decimals INTEGER NOT NULL DEFAULT 1 CHECK(allow_decimals IN (0, 1))
+            unit TEXT NULL CHECK(unit IS NULL OR unit IN ('kg', 'l'))
         );
         CREATE TABLE IF NOT EXISTS purchases (
             id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
@@ -856,6 +935,7 @@ function initializeSqliteSchema(PDO $pdo): void
         );
         SQL);
     $pdo->exec("INSERT OR IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
+    ensureProductUnitSchema($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensurePurchaseComboSchema($pdo);
@@ -941,8 +1021,7 @@ function initializeMysqlSchema(PDO $pdo): void
                 brand_name VARCHAR(100) NULL,
                 presentation VARCHAR(80) NOT NULL DEFAULT '',
                 aliases TEXT NULL,
-                unit VARCHAR(8) NOT NULL DEFAULT 'unit',
-                allow_decimals TINYINT(1) NOT NULL DEFAULT 1,
+                unit VARCHAR(8) NULL DEFAULT NULL,
                 PRIMARY KEY (code),
                 UNIQUE KEY uq_products_product_key (name),
                 KEY idx_products_category_name (category_name),
@@ -1032,6 +1111,7 @@ function initializeMysqlSchema(PDO $pdo): void
         $pdo->exec($table);
     }
     $pdo->exec("INSERT IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
+    ensureProductUnitSchema($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensureWithdrawalSchema($pdo);
@@ -1525,15 +1605,20 @@ function numberValue(array $data, string $key, float $minimum, ?float $maximum =
     return $value;
 }
 
+function productUnitRequiresWholeQuantity(?string $unit): bool
+{
+    return $unit !== 'kg' && $unit !== 'l';
+}
+
 function validateProductQuantity(PDO $pdo, string $productName, float $quantity): void
 {
-    $stmt = $pdo->prepare('SELECT allow_decimals FROM products WHERE name = ?');
+    $stmt = $pdo->prepare('SELECT unit FROM products WHERE name = ?');
     $stmt->execute([$productName]);
-    $allowDecimals = $stmt->fetchColumn();
-    if ($allowDecimals === false) {
+    $unit = $stmt->fetchColumn();
+    if ($unit === false) {
         throw new ApiException('El producto seleccionado ya no existe.', 404);
     }
-    if ((int)$allowDecimals !== 1 && abs($quantity - round($quantity)) > 0.0000001) {
+    if (productUnitRequiresWholeQuantity($unit === null ? null : (string)$unit) && abs($quantity - round($quantity)) > 0.0000001) {
         throw new ApiException('Este producto solo admite cantidades enteras.');
     }
 }
@@ -1802,7 +1887,7 @@ function dashboardData(PDO $pdo): array
         ORDER BY b.name
         SQL)->fetchAll();
     $products = $pdo->query(<<<'SQL'
-        SELECT p.name AS id, p.name AS product_key, p.code, p.name, p.brand_name, p.presentation, p.aliases, p.fiado_price_usd, p.sale_price_usd, p.unit AS stock_unit, p.allow_decimals,
+        SELECT p.name AS id, p.name AS product_key, p.code, p.name, p.brand_name, p.presentation, p.aliases, p.fiado_price_usd, p.sale_price_usd, p.unit AS stock_unit,
                c.name AS category, p.category_name AS category_id,
                p.initial_stock AS initial_stock,
                p.initial_stock + COALESCE(pt.quantity, 0) + COALESCE(prt.quantity, 0) - COALESCE(ft.quantity, 0) - COALESCE(wth.quantity, 0) - COALESCE(pin.quantity, 0) - COALESCE(fct.quantity, 0) - COALESCE(cwt.quantity, 0) - COALESCE(st.quantity, 0) - COALESCE(sct.quantity, 0) AS stock,
@@ -1902,7 +1987,6 @@ function dashboardData(PDO $pdo): array
         SQL)->fetchAll();
     $productStockByName = [];
     foreach ($products as &$product) {
-        $product['allow_decimals'] = (int)$product['allow_decimals'];
         $product['brand_name'] = (string)($product['brand_name'] ?? '');
         $product['presentation'] = (string)($product['presentation'] ?? '');
         $product['aliases'] = productAliasesFromStorage($product['aliases'] ?? null);
@@ -2760,6 +2844,8 @@ function saveCombo(PDO $pdo, array $data): string
         $quantity = numberValue(['quantity' => decimalInput($quantityInput)], 'quantity', 0.000001);
         if (!$isNewProduct) {
             validateProductQuantity($pdo, $canonicalName, $quantity);
+        } elseif (productUnitRequiresWholeQuantity(null) && abs($quantity - round($quantity)) > 0.0000001) {
+            throw new ApiException('Este producto solo admite cantidades enteras.');
         }
         $normalized[$key] ??= ['product_name' => $canonicalName, 'quantity' => 0.0];
         $normalized[$key]['quantity'] += $quantity;
@@ -2987,15 +3073,11 @@ function saveProduct(PDO $pdo, array $data): string
     $aliases = validateProductAliases($pdo, $name, $originalName, $aliases, $code);
     $salePrice = numberValue(['sale_price_usd' => decimalInput($data['sale_price_usd'] ?? null)], 'sale_price_usd', 0);
     $fiadoPrice = numberValue(['fiado_price_usd' => decimalInput($data['fiado_price_usd'] ?? null)], 'fiado_price_usd', 0);
-    $unit = text($data, 'unit', 8, false) ?: 'unit';
-    if (!in_array($unit, ['unit', 'kg', 'l'], true)) {
+    $unitInput = text($data, 'unit', 8, false) ?: 'unit';
+    if (!in_array($unitInput, ['unit', 'kg', 'l'], true)) {
         throw new ApiException('Selecciona una unidad de medida válida.');
     }
-    $allowDecimalsValue = $data['allow_decimals'] ?? '1';
-    if (!in_array($allowDecimalsValue, [true, false, 1, 0, '1', '0', 'true', 'false', 'on', 'off'], true)) {
-        throw new ApiException('Indica si el producto admite cantidades decimales.');
-    }
-    $allowDecimals = in_array($allowDecimalsValue, [true, 1, '1', 'true', 'on'], true) ? 1 : 0;
+    $unit = $unitInput === 'unit' ? null : $unitInput;
     $categoryName = text($data, 'category_name', 100, false);
     $comboNameCheck = $pdo->prepare('SELECT name FROM combos WHERE name = ?');
     $comboNameCheck->execute([$name]);
@@ -3019,7 +3101,7 @@ function saveProduct(PDO $pdo, array $data): string
         'initial_stock',
         0
     );
-    if ($initialStock !== null && $allowDecimals === 0 && abs($initialStock - round($initialStock)) > 0.0000001) {
+    if ($initialStock !== null && productUnitRequiresWholeQuantity($unit) && abs($initialStock - round($initialStock)) > 0.0000001) {
         throw new ApiException('Este producto solo admite cantidades iniciales enteras.');
     }
 
@@ -3039,8 +3121,8 @@ function saveProduct(PDO $pdo, array $data): string
         try {
             $brandName = registerProductBrand($pdo, $brandName);
             $stockBefore = availableProductStock($pdo, $originalName);
-            $stmt = $pdo->prepare('UPDATE products SET code = ?, name = ?, category_name = ?, unit = ?, allow_decimals = ?, brand_name = ?, presentation = ?, aliases = ? WHERE name = ?');
-            $stmt->execute([$code, $name, $categoryName, $unit, $allowDecimals, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $originalName]);
+            $stmt = $pdo->prepare('UPDATE products SET code = ?, name = ?, category_name = ?, unit = ?, brand_name = ?, presentation = ?, aliases = ? WHERE name = ?');
+            $stmt->execute([$code, $name, $categoryName, $unit, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $originalName]);
             updateProductPrices($pdo, $name, $salePrice, $fiadoPrice);
             if ($initialStock !== null) {
                 $pdo->prepare('UPDATE products SET initial_stock = ? WHERE name = ?')->execute([$initialStock, $name]);
@@ -3064,8 +3146,8 @@ function saveProduct(PDO $pdo, array $data): string
     $pdo->beginTransaction();
     try {
         $brandName = registerProductBrand($pdo, $brandName);
-        $stmt = $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd, initial_stock, category_name, unit, allow_decimals, brand_name, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
-        $stmt->execute([$code, $productKey, $fiadoPrice, $salePrice, $initialStock, $categoryName, $unit, $allowDecimals, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
+        $stmt = $pdo->prepare('INSERT INTO products(code, name, fiado_price_usd, sale_price_usd, initial_stock, category_name, unit, brand_name, presentation, aliases) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)');
+        $stmt->execute([$code, $productKey, $fiadoPrice, $salePrice, $initialStock, $categoryName, $unit, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE)]);
         $pdo->commit();
     } catch (Throwable $error) {
         if ($pdo->inTransaction()) {

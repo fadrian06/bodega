@@ -20,7 +20,8 @@ register_shutdown_function(static function (): void {
             || isset($newColumns['price_usd']) || !isset($newColumns['fiado_price_usd'])
             || !isset($newColumns['sale_price_usd']) || isset($newColumns['category']) || !isset($newColumns['category_name'])
             || isset($newColumns['brand']) || !isset($newColumns['brand_name']) || !isset($newColumns['presentation']) || !isset($newColumns['aliases'])
-            || !isset($newColumns['initial_stock']) || !isset($newColumns['unit']) || !isset($newColumns['allow_decimals'])
+            || !isset($newColumns['initial_stock']) || !isset($newColumns['unit']) || isset($newColumns['allow_decimals'])
+            || (int)($newColumns['unit']['notnull'] ?? 1) !== 0 || ($newColumns['unit']['dflt_value'] ?? null) !== null
             || isset($newColumns['purchase_name']) || isset($newColumns['official_name'])
             || (int)($newColumns['code']['pk'] ?? 0) !== 1 || (int)($newColumns['name']['pk'] ?? 0) !== 0) {
             throw new RuntimeException('El esquema debe guardar initial_stock en products y separar precios, marca y categoría.');

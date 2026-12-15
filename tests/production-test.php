@@ -32,6 +32,20 @@ register_shutdown_function(static function (): void {
         }
 
         $pdo->prepare('INSERT INTO suppliers(name, rif) VALUES (?, ?)')->execute(['Proveedor de prueba', 'J-12345678-9']);
+        saveEntity($pdo, 'product', [
+            'name' => 'Leche',
+            'code' => 'TEST-PROD-LECHE',
+            'sale_price_usd' => '3',
+            'fiado_price_usd' => '2,75',
+            'unit' => 'l',
+        ]);
+        saveEntity($pdo, 'product', [
+            'name' => 'Harina',
+            'code' => 'TEST-PROD-HARINA',
+            'sale_price_usd' => '2,50',
+            'fiado_price_usd' => '2,25',
+            'unit' => 'kg',
+        ]);
         savePurchase($pdo, [
             'id' => 'PRODUCTION-TEST-PURCHASE',
             'supplier_id' => 'J-12345678-9',

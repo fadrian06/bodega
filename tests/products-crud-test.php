@@ -26,6 +26,7 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '1,25',
             'fiado_price_usd' => '1,10',
             'initial_stock' => '5,5',
+            'unit' => 'kg',
         ]);
         if ($productName !== 'Producto editable de prueba' || abs(availableProductStock($pdo, $productName) - 5.5) > 0.0001) {
             throw new RuntimeException('El producto nuevo debe guardar sus existencias iniciales.');
@@ -63,11 +64,10 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '4,00',
             'fiado_price_usd' => '3,50',
             'unit' => 'kg',
-            'allow_decimals' => '0',
         ]);
         $unitProduct = array_values(array_filter(dashboardData($pdo)['products'], static fn(array $item): bool => $item['name'] === $unitProductName))[0] ?? null;
-        if (($unitProduct['stock_unit'] ?? null) !== 'kg' || (int)($unitProduct['allow_decimals'] ?? 1) !== 0) {
-            throw new RuntimeException('La unidad y la preferencia de decimales deben guardarse y aparecer en el catálogo.');
+        if (($unitProduct['stock_unit'] ?? null) !== 'kg' || array_key_exists('allow_decimals', $unitProduct ?? [])) {
+            throw new RuntimeException('La unidad debe guardarse y aparecer en el catálogo sin una preferencia de decimales.');
         }
         saveEntity($pdo, 'product', [
             'original_name' => $unitProductName,
@@ -81,10 +81,44 @@ register_shutdown_function(static function (): void {
         if (($unitProduct['stock_unit'] ?? null) !== 'l') {
             throw new RuntimeException('La unidad de medida debe poder cambiarse al editar el producto.');
         }
+        saveEntity($pdo, 'product', [
+            'original_name' => $unitProductName,
+            'name' => $unitProductName,
+            'sale_price_usd' => '4,00',
+            'fiado_price_usd' => '3,50',
+            'unit' => 'unit',
+            'aliases' => 'Alias kilo',
+        ]);
+        $unitProduct = $pdo->query('SELECT unit FROM products WHERE name = ' . $pdo->quote($unitProductName))->fetchColumn();
+        if ($unitProduct !== null) {
+            throw new RuntimeException('La unidad «unidad» debe guardarse como NULL.');
+        }
+        $wholeProductName = saveEntity($pdo, 'product', [
+            'name' => 'Producto por unidad',
+            'sale_price_usd' => '2,00',
+            'fiado_price_usd' => '1,50',
+            'initial_stock' => '2',
+        ]);
+        try {
+            saveEntity($pdo, 'product', [
+                'name' => 'Producto por unidad fraccionado',
+                'sale_price_usd' => '2,00',
+                'fiado_price_usd' => '1,50',
+                'initial_stock' => '1,5',
+            ]);
+            throw new RuntimeException('La cantidad inicial de un producto por unidad debe ser entera.');
+        } catch (ApiException) {
+        }
+        validateProductQuantity($pdo, $productName, 1.5);
+        try {
+            validateProductQuantity($pdo, $wholeProductName, 1.5);
+            throw new RuntimeException('Un producto por unidad no debe aceptar cantidades fraccionarias.');
+        } catch (ApiException) {
+        }
         try {
             saveEntity($pdo, 'product', [
                 'name' => 'Producto con alias repetido',
-                'aliases' => 'Alias kilo',
+                'aliases' => 'Nombre de compra',
                 'sale_price_usd' => '1',
                 'fiado_price_usd' => '1',
             ]);
@@ -98,6 +132,7 @@ register_shutdown_function(static function (): void {
             'presentation' => '1 KG',
             'aliases' => "Nombre alternativo\nNombre actualizado",
             'category_name' => 'Abarrotes',
+            'unit' => 'kg',
             'sale_price_usd' => '1,25',
             'fiado_price_usd' => '1,10',
         ]);
@@ -143,6 +178,7 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '2,00',
             'fiado_price_usd' => '1,75',
             'initial_stock' => '1',
+            'unit' => 'kg',
         ]);
         $openingStockOnly = array_values(array_filter(
             dashboardData($pdo)['products'],
@@ -157,6 +193,7 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '2,00',
             'fiado_price_usd' => '1,75',
             'initial_stock' => '2,5',
+            'unit' => 'kg',
         ]);
         if (abs(availableProductStock($pdo, $openingStockOnlyName) - 2.5) > 0.0001) {
             throw new RuntimeException('La cantidad disponible inicial debe poder actualizarse desde el producto.');
@@ -239,6 +276,7 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '2,00',
             'fiado_price_usd' => '2,00',
             'initial_stock' => '1,5',
+            'unit' => 'kg',
         ]);
         savePurchase($pdo, [
             'id' => 'PRODUCT-INITIAL-STOCK-PURCHASE',
@@ -324,6 +362,7 @@ register_shutdown_function(static function (): void {
             'original_name' => $productName,
             'name' => 'Producto editable renombrado',
             'category_name' => 'Limpieza',
+            'unit' => 'kg',
             'sale_price_usd' => '2,50',
             'fiado_price_usd' => '2,00',
             'initial_stock' => '5,5',

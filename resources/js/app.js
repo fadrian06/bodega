@@ -335,9 +335,15 @@
     function configureProductQuantity(input, itemType, productName, allowZero = false) {
         if (!input) return;
         const product = productByDescription(productName);
-        const wholeUnitsOnly = itemType !== 'combo' && product && Number(product.allow_decimals) === 0;
+        const wholeUnitsOnly = itemType !== 'combo' && product && (product.stock_unit == null || product.stock_unit === '' || product.stock_unit === 'unit');
         input.step = wholeUnitsOnly ? '1' : 'any';
         input.min = allowZero ? '0' : wholeUnitsOnly ? '1' : '0.000001';
+    }
+
+    function configureInitialStockPrecision(input, unit) {
+        if (!input) return;
+        input.step = !unit || unit === 'unit' ? '1' : 'any';
+        input.min = '0';
     }
 
     function productByDescription(description) {
@@ -365,21 +371,6 @@
         renameLabel('aliases', 'Aliases');
         form.elements.code.required = false;
         form.elements.purchase_name?.closest('.field')?.remove();
-        let toggle = form.querySelector('[name="allow_decimals"]');
-        if (!toggle) {
-            const label = document.createElement('label');
-            label.className = 'checkbox-field product-decimals-toggle';
-            toggle = document.createElement('input');
-            toggle.type = 'checkbox';
-            toggle.name = 'allow_decimals';
-            toggle.checked = Number(itemFor('product', form.querySelector('[name="original_name"]')?.value)?.allow_decimals ?? 1) === 1;
-            const text = document.createElement('span');
-            text.textContent = 'Acepta cantidades decimales';
-            label.append(toggle, text);
-            const stockRow = form.querySelector('.product-stock-row');
-            if (stockRow) stockRow.append(label);
-            else form.querySelector('.product-unit-field')?.after(label);
-        }
         const initialStock = form.elements.initial_stock;
         if (initialStock) {
             initialStock.removeAttribute('placeholder');
@@ -411,12 +402,10 @@
         }
         form.querySelector('.info-callout')?.remove();
         const updateStockPrecision = () => {
-            if (initialStock) {
-                initialStock.step = toggle.checked ? 'any' : '1';
-                initialStock.min = '0';
-            }
+            const unit = form.querySelector('[name="unit"]:checked')?.value || 'unit';
+            configureInitialStockPrecision(initialStock, unit);
         };
-        toggle.addEventListener('change', updateStockPrecision);
+        form.querySelectorAll('[name="unit"]').forEach((input) => input.addEventListener('change', updateStockPrecision));
         updateStockPrecision();
     }
 
@@ -1410,7 +1399,7 @@
         const selectedUnit = item?.stock_unit || item?.unit || 'unit';
         const unitField = `<fieldset class="product-unit-field"><legend>Unidad de medida</legend><div class="product-unit-options">${unitOptions.map((option) => `<label class="product-unit-option"><input type="radio" name="unit" value="${escapeHtml(option.id)}" ${String(option.id).toLowerCase() === String(selectedUnit).toLowerCase() ? 'checked' : ''} required><span>${escapeHtml(option.label)}</span></label>`).join('')}</div></fieldset>`;
         const nameField = field('name', 'Descripción', item?.name || '', 'text', { placeholder: 'Ej. Leche completa', maxLength: 180 });
-        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${nameField}${field('code', 'Código', item?.code || '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80, required: false })}${field('aliases', 'Aliases', (item?.aliases || []).join(', '), 'text', { placeholder: 'Ej. leche entera, leche completa', hint: 'Separa los nombres alternativos con comas', maxLength: 1000, required: false })}${field('category_name', 'Categoría', item?.category_name || '', 'text', { placeholder: 'Ej. Lácteos', maxLength: 100, required: false, list: 'product-category-suggestions' })}<datalist id="product-category-suggestions">${categories}</datalist>${field('brand_name', 'Marca', item?.brand_name || '', 'text', { required: false })}<datalist id="product-brand-suggestions">${brands}</datalist>${field('presentation', 'Presentación', item?.presentation || '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}${unitField}${item ? lowestPurchaseCostField(item) : ''}${field('sale_price_usd', 'Precio de venta ($)', item?.sale_price_usd ?? '', 'number', { placeholder: '1,24' })}${field('fiado_price_usd', 'Precio de fiado ($)', item?.fiado_price_usd ?? '', 'number', { placeholder: '1,24' })}<div class="product-stock-row">${field('initial_stock', 'Cantidad disponible inicial', item?.initial_stock ?? '', 'number', { required: false })}<label class="checkbox-field product-decimals-toggle"><input type="checkbox" name="allow_decimals" ${Number(item?.allow_decimals ?? 1) === 1 ? 'checked' : ''}><span>Acepta cantidades decimales</span></label></div></div><div class="info-callout">${icon('box', 17)}<span>La cantidad disponible se calcula sumando la cantidad inicial, las compras y la producción, y restando las ventas, los insumos utilizados, los fiados y los retiros.</span></div>`;
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${nameField}${field('code', 'Código', item?.code || '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80, required: false })}${field('aliases', 'Aliases', (item?.aliases || []).join(', '), 'text', { placeholder: 'Ej. leche entera, leche completa', hint: 'Separa los nombres alternativos con comas', maxLength: 1000, required: false })}${field('category_name', 'Categoría', item?.category_name || '', 'text', { placeholder: 'Ej. Lácteos', maxLength: 100, required: false, list: 'product-category-suggestions' })}<datalist id="product-category-suggestions">${categories}</datalist>${field('brand_name', 'Marca', item?.brand_name || '', 'text', { required: false })}<datalist id="product-brand-suggestions">${brands}</datalist>${field('presentation', 'Presentación', item?.presentation || '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}${unitField}${item ? lowestPurchaseCostField(item) : ''}${field('sale_price_usd', 'Precio de venta ($)', item?.sale_price_usd ?? '', 'number', { placeholder: '1,24' })}${field('fiado_price_usd', 'Precio de fiado ($)', item?.fiado_price_usd ?? '', 'number', { placeholder: '1,24' })}<div class="product-stock-row">${field('initial_stock', 'Cantidad disponible inicial', item?.initial_stock ?? '', 'number', { required: false })}</div></div><div class="info-callout">${icon('box', 17)}<span>La cantidad disponible se calcula sumando la cantidad inicial, las compras y la producción, y restando las ventas, los insumos utilizados, los fiados y los retiros.</span></div>`;
     }
 
     function productBrandForm(item) {
@@ -1878,9 +1867,9 @@
         if (!container) return;
         const purchaseForm = container.querySelector('[data-entity-form]');
         const productForm = container.querySelector('[data-entity-form][data-entity="product"]');
-        if (productForm?.elements.initial_stock && productForm.elements.allow_decimals) {
-            productForm.elements.initial_stock.step = productForm.elements.allow_decimals.checked ? 'any' : '1';
-            productForm.elements.initial_stock.min = '0';
+        if (productForm?.elements.initial_stock) {
+            const unit = productForm.querySelector('[name="unit"]:checked')?.value || 'unit';
+            configureInitialStockPrecision(productForm.elements.initial_stock, unit);
         }
         if (purchaseForm?.querySelector('[data-repeat="purchase-items"]')) {
             const rate = Number(purchaseForm.elements.exchange_rate?.value || 0);
@@ -2022,7 +2011,6 @@
         if (form.dataset.entity === 'role') {
             result.permissions = [...form.querySelectorAll('input[name="permissions"]:checked')].map((input) => input.value);
         }
-        if (form.dataset.entity === 'product') result.allow_decimals = form.querySelector('[name="allow_decimals"]')?.checked ? '1' : '0';
         const paymentRows = [...form.querySelectorAll('.payment-input-row')];
         if (paymentRows.length || form.querySelector('[data-repeat="purchase-items"]')) {
             result.payments = paymentRows
