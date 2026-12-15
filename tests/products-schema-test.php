@@ -25,6 +25,7 @@ register_shutdown_function(static function (): void {
             || (int)($newColumns['code']['pk'] ?? 0) !== 1 || (int)($newColumns['name']['pk'] ?? 0) !== 0) {
             throw new RuntimeException('El esquema debe guardar initial_stock en products y separar precios, marca y categoría.');
         }
+
         if ($pdo->query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'product_opening_stocks'")->fetchColumn() !== false) {
             throw new RuntimeException('El esquema nuevo no debe crear product_opening_stocks.');
         }

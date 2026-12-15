@@ -359,8 +359,8 @@
             if (labelNode.querySelector('i')) labelNode.firstChild.nodeValue = `${label} `;
             else labelNode.textContent = label;
         };
-        renameLabel('code', 'Código (opcional)');
-        renameLabel('name', 'Nombre del producto');
+        renameLabel('code', 'Código');
+        renameLabel('name', 'Descripción');
         form.elements.name?.closest('.field')?.classList.add('product-description-field');
         renameLabel('aliases', 'Aliases');
         form.elements.code.required = false;
@@ -376,7 +376,9 @@
             const text = document.createElement('span');
             text.textContent = 'Acepta cantidades decimales';
             label.append(toggle, text);
-            form.elements.unit?.closest('.field')?.after(label);
+            const stockRow = form.querySelector('.product-stock-row');
+            if (stockRow) stockRow.append(label);
+            else form.querySelector('.product-unit-field')?.after(label);
         }
         const initialStock = form.elements.initial_stock;
         if (initialStock) {
@@ -1354,9 +1356,7 @@
             case 'client':
                 return `<input type="hidden" name="original_nickname" value="${escapeHtml(item?.nickname || '')}">${field('nickname', 'Apodo del cliente', item?.nickname || '', 'text', { placeholder: 'Ej. La señora Ana', maxLength: 80 })}<div class="info-callout">${icon('credit', 17)}<span>Los clientes se usan para asociar ventas y fiados, y consultar los saldos pendientes.</span></div>`;
             case 'product':
-                return item
-                    ? productForm(item).replace('<div class="info-callout">', `${lowestPurchaseCostField(item)}<div class="info-callout">`)
-                    : productForm(item);
+                return productForm(item);
             case 'product_brand':
                 return productBrandForm(item);
             case 'combo':
@@ -1407,10 +1407,10 @@
         const categories = (state.data.categories || []).map((category) => `<option value="${escapeHtml(category.name)}"></option>`).join('');
         const brands = (state.data.brands || []).map((brand) => `<option value="${escapeHtml(brand.name)}"></option>`).join('');
         const unitOptions = [{ id: 'unit', label: 'Unidad' }, { id: 'kg', label: 'Kilogramo' }, { id: 'l', label: 'Litro' }];
-        const nameField = item
-            ? `<label class="field"><span>Nombre del producto</span><input value="${escapeHtml(item.name)}" readonly><small class="field-hint">El nombre es la referencia interna del producto y no se puede cambiar.</small></label><input type="hidden" name="name" value="${escapeHtml(item.name)}">`
-            : field('name', 'Nombre del producto', '', 'text', { placeholder: 'Ej. Leche completa', maxLength: 180 });
-        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${field('code', 'Código', item?.code || '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80, required: false })}${nameField}${field('category_name', 'Categoría', item?.category_name || '', 'text', { placeholder: 'Ej. Lácteos', maxLength: 100, required: false, list: 'product-category-suggestions' })}<datalist id="product-category-suggestions">${categories}</datalist>${field('brand_name', 'Marca', item?.brand_name || '', 'text', { required: false })}<datalist id="product-brand-suggestions">${brands}</datalist>${field('presentation', 'Presentación', item?.presentation || '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}${selectField('unit', 'Unidad de medida', unitOptions, item?.stock_unit || item?.unit || 'unit', 'Seleccionar unidad')}${field('sale_price_usd', 'Precio de venta ($)', item?.sale_price_usd ?? '', 'number', { placeholder: '1,24' })}${field('fiado_price_usd', 'Precio de fiado ($)', item?.fiado_price_usd ?? '', 'number', { placeholder: '1,24' })}${field('initial_stock', 'Cantidad disponible inicial', item?.initial_stock ?? '', 'number', { required: false })}${field('aliases', 'Aliases', (item?.aliases || []).join(', '), 'text', { placeholder: 'Separa los nombres alternativos con comas', maxLength: 1000, required: false })}<label class="checkbox-field"><input type="checkbox" name="allow_decimals" ${Number(item?.allow_decimals ?? 1) === 1 ? 'checked' : ''}><span>Acepta cantidades decimales</span></label></div><div class="info-callout">${icon('box', 17)}<span>La cantidad inicial se suma a las compras y producciones; las ventas, insumos, fiados y retiros se descuentan.</span></div>`;
+        const selectedUnit = item?.stock_unit || item?.unit || 'unit';
+        const unitField = `<fieldset class="product-unit-field"><legend>Unidad de medida</legend><div class="product-unit-options">${unitOptions.map((option) => `<label class="product-unit-option"><input type="radio" name="unit" value="${escapeHtml(option.id)}" ${String(option.id).toLowerCase() === String(selectedUnit).toLowerCase() ? 'checked' : ''} required><span>${escapeHtml(option.label)}</span></label>`).join('')}</div></fieldset>`;
+        const nameField = field('name', 'Descripción', item?.name || '', 'text', { placeholder: 'Ej. Leche completa', maxLength: 180 });
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><div class="form-grid">${nameField}${field('code', 'Código', item?.code || '', 'text', { placeholder: 'Ej. SKU-001', maxLength: 80, required: false })}${field('aliases', 'Aliases', (item?.aliases || []).join(', '), 'text', { placeholder: 'Separa los nombres alternativos con comas', maxLength: 1000, required: false })}${field('category_name', 'Categoría', item?.category_name || '', 'text', { placeholder: 'Ej. Lácteos', maxLength: 100, required: false, list: 'product-category-suggestions' })}<datalist id="product-category-suggestions">${categories}</datalist>${field('brand_name', 'Marca', item?.brand_name || '', 'text', { required: false })}<datalist id="product-brand-suggestions">${brands}</datalist>${field('presentation', 'Presentación', item?.presentation || '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}${unitField}${item ? lowestPurchaseCostField(item) : ''}${field('sale_price_usd', 'Precio de venta ($)', item?.sale_price_usd ?? '', 'number', { placeholder: '1,24' })}${field('fiado_price_usd', 'Precio de fiado ($)', item?.fiado_price_usd ?? '', 'number', { placeholder: '1,24' })}<div class="product-stock-row">${field('initial_stock', 'Cantidad disponible inicial', item?.initial_stock ?? '', 'number', { required: false })}<label class="checkbox-field product-decimals-toggle"><input type="checkbox" name="allow_decimals" ${Number(item?.allow_decimals ?? 1) === 1 ? 'checked' : ''}><span>Acepta cantidades decimales</span></label></div></div><div class="info-callout">${icon('box', 17)}<span>La cantidad inicial se suma a las compras y producciones; las ventas, insumos, fiados y retiros se descuentan.</span></div>`;
     }
 
     function productBrandForm(item) {

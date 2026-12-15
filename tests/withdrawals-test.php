@@ -154,9 +154,9 @@ register_shutdown_function(static function (): void {
             'sale_price_usd' => '2,00',
             'fiado_price_usd' => '1,75',
         ]);
-        if ($renamedProduct !== $productName
-            || (int)$pdo->query("SELECT COUNT(*) FROM withdrawal_products WHERE product_name = " . $pdo->quote($productName))->fetchColumn() !== 2) {
-            throw new RuntimeException('Renombrar el producto debe conservar las referencias de los retiros.');
+        if ($renamedProduct !== 'Arroz retirado'
+            || (int)$pdo->query("SELECT COUNT(*) FROM withdrawal_products WHERE product_name = " . $pdo->quote($renamedProduct))->fetchColumn() !== 2) {
+            throw new RuntimeException('Renombrar el producto debe actualizar las referencias de los retiros.');
         }
 
         deleteEntity($pdo, 'withdrawal', $giftWithdrawalId);
@@ -256,12 +256,12 @@ register_shutdown_function(static function (): void {
         if (count($multiComboQuantities) !== 2
             || (float)($multiComboQuantities[$renamedProduct] ?? 0) !== 2.0
             || (float)($multiComboQuantities[$comboProductName] ?? 0) !== 1.0
-            || abs(availableProductStock($pdo, $renamedProduct) - 1) > 0.0001
+            || abs(availableProductStock($pdo, $renamedProduct) - 5) > 0.0001
             || abs(availableProductStock($pdo, $comboProductName)) > 0.0001) {
             throw new RuntimeException('Un retiro de varias unidades debe guardar componentes por combo y descontar la cantidad total una sola vez.');
         }
         deleteEntity($pdo, 'withdrawal', $multiComboWithdrawalId);
-        if (abs(availableProductStock($pdo, $renamedProduct) - 5) > 0.0001
+        if (abs(availableProductStock($pdo, $renamedProduct) - 9) > 0.0001
             || abs(availableProductStock($pdo, $comboProductName) - 2) > 0.0001) {
             throw new RuntimeException('Eliminar un retiro de varias unidades debe restaurar todos los componentes del combo.');
         }

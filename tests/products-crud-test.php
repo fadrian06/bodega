@@ -309,6 +309,16 @@ register_shutdown_function(static function (): void {
                 'unit_price_usd' => '1.25',
             ]],
         ]);
+        try {
+            saveEntity($pdo, 'product', [
+                'original_name' => $productName,
+                'name' => $unitProductName,
+                'sale_price_usd' => '2,50',
+                'fiado_price_usd' => '2,00',
+            ]);
+            throw new RuntimeException('No debe permitirse renombrar un producto con el nombre de otro.');
+        } catch (ApiException) {
+        }
 
         $renamedProduct = saveEntity($pdo, 'product', [
             'original_name' => $productName,
@@ -318,8 +328,8 @@ register_shutdown_function(static function (): void {
             'fiado_price_usd' => '2,00',
             'initial_stock' => '5,5',
         ]);
-        if ($renamedProduct !== $productName) {
-            throw new RuntimeException('La edición debe conservar la clave estable del producto.');
+        if ($renamedProduct !== 'Producto editable renombrado') {
+            throw new RuntimeException('La edición debe guardar el nuevo nombre del producto.');
         }
 
         foreach ([
@@ -329,18 +339,21 @@ register_shutdown_function(static function (): void {
         ] as [$query, $id]) {
             $reference = $pdo->prepare($query);
             $reference->execute([$id]);
-            if ($reference->fetchColumn() !== $productName) {
-                throw new RuntimeException('Renombrar el producto debe conservar las referencias internas estables de sus movimientos.');
+            if ($reference->fetchColumn() !== $renamedProduct) {
+                throw new RuntimeException('Renombrar el producto debe actualizar las referencias de sus movimientos.');
             }
         }
-        $renamedProductRow = $pdo->query("SELECT code, name FROM products WHERE name = " . $pdo->quote($productName))->fetch();
-        if (!$renamedProductRow || $renamedProductRow['name'] !== $productName) {
-            throw new RuntimeException('La edición debe conservar el nombre de referencia estable del producto.');
+        $renamedProductRow = $pdo->query("SELECT code, name FROM products WHERE name = " . $pdo->quote($renamedProduct))->fetch();
+        $oldProductLookup = $pdo->prepare('SELECT 1 FROM products WHERE name = ?');
+        $oldProductLookup->execute([$productName]);
+        if (!$renamedProductRow || $renamedProductRow['name'] !== $renamedProduct || $renamedProductRow['code'] !== $generatedCode
+            || $oldProductLookup->fetchColumn() !== false) {
+            throw new RuntimeException('La edición debe guardar el nuevo nombre y conservar el código del producto.');
         }
 
         $product = array_values(array_filter(
             dashboardData($pdo)['products'],
-            static fn(array $item): bool => $item['id'] === $productName
+            static fn(array $item): bool => $item['id'] === $renamedProduct
         ))[0] ?? null;
         if (!$product || abs((float)$product['sale_price_usd'] - 2.5) > 0.0001
             || abs((float)$product['fiado_price_usd'] - 2.0) > 0.0001
@@ -348,7 +361,7 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('La edición debe guardar ambos precios y la categoría y conservar el stock inicial y el calculado.');
         }
         try {
-            deleteEntity($pdo, 'product', $productName);
+            deleteEntity($pdo, 'product', $renamedProduct);
             throw new RuntimeException('No debe permitirse eliminar un producto con existencias iniciales o movimientos.');
         } catch (ApiException) {
         }

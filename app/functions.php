@@ -2973,7 +2973,7 @@ function registerProductBrand(PDO $pdo, string $name): ?string
 function saveProduct(PDO $pdo, array $data): string
 {
     $originalName = text($data, 'original_name', 180, false);
-    $name = $originalName !== '' ? $originalName : text($data, 'name', 180);
+    $name = text($data, 'name', 180);
     $code = text($data, 'code', 80, false);
     if ($code === '' && $originalName !== '') {
         $existingCode = $pdo->prepare('SELECT code FROM products WHERE name = ?');
@@ -3032,16 +3032,21 @@ function saveProduct(PDO $pdo, array $data): string
         if (!$current) {
             throw new ApiException('El producto ya no existe.', 404);
         }
+        $duplicateName = $pdo->prepare('SELECT name FROM products WHERE name = ? AND name <> ?');
+        $duplicateName->execute([$name, $originalName]);
+        if ($duplicateName->fetchColumn() !== false) {
+            throw new ApiException('Ya existe un producto con ese nombre.');
+        }
         $pdo->beginTransaction();
         try {
             $brandName = registerProductBrand($pdo, $brandName);
             $stockBefore = availableProductStock($pdo, $originalName);
-            $stmt = $pdo->prepare('UPDATE products SET code = ?, category_name = ?, unit = ?, allow_decimals = ?, brand_name = ?, presentation = ?, aliases = ? WHERE name = ?');
-            $stmt->execute([$code, $categoryName, $unit, $allowDecimals, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $originalName]);
-            updateProductPrices($pdo, $originalName, $salePrice, $fiadoPrice);
+            $stmt = $pdo->prepare('UPDATE products SET code = ?, name = ?, category_name = ?, unit = ?, allow_decimals = ?, brand_name = ?, presentation = ?, aliases = ? WHERE name = ?');
+            $stmt->execute([$code, $name, $categoryName, $unit, $allowDecimals, $brandName, $presentation, json_encode($aliases, JSON_UNESCAPED_UNICODE | JSON_INVALID_UTF8_SUBSTITUTE), $originalName]);
+            updateProductPrices($pdo, $name, $salePrice, $fiadoPrice);
             if ($initialStock !== null) {
-                $pdo->prepare('UPDATE products SET initial_stock = ? WHERE name = ?')->execute([$initialStock, $originalName]);
-                $stockAfter = availableProductStock($pdo, $originalName);
+                $pdo->prepare('UPDATE products SET initial_stock = ? WHERE name = ?')->execute([$initialStock, $name]);
+                $stockAfter = availableProductStock($pdo, $name);
                 if ($stockAfter < -0.0000001 && $stockAfter < $stockBefore - 0.0000001) {
                     throw new ApiException('No puedes reducir la cantidad disponible inicial por debajo de lo consumido, fiado o retirado.');
                 }
@@ -3053,7 +3058,7 @@ function saveProduct(PDO $pdo, array $data): string
             }
             throw $error;
         }
-        return $originalName;
+        return $name;
     }
 
     $productKey = productStorageKey($pdo, $name, $code);
