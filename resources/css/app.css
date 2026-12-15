@@ -279,6 +279,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .code-button:hover { text-decoration: underline; }
 .date-cell { color: #657369; font-size: 10px; white-space: nowrap; }
 .row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
+.product-row-actions { display: inline-grid; grid-template-columns: repeat(3, 29px); align-items: center; gap: 4px; }
 .row-action { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid transparent; border-radius: 7px; color: #94a097; background: transparent; cursor: pointer; transition: .15s; }
 .row-action:hover { color: #3e7652; border-color: #e4eee3; background: #f5f9f3; }
 .row-action:disabled { opacity: .4; cursor: not-allowed; }
