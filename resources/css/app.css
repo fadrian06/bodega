@@ -469,6 +469,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .fiado-item-row .remove-row, .fiado-item-row .remove-row-placeholder { align-self: center; }
 .combo-item-row { grid-template-columns: minmax(180px, 1fr) minmax(120px, .6fr) 25px; padding-bottom: 11px; }
 .combo-item-row .remove-row, .combo-item-row .remove-row-placeholder { align-self: center; }
+.combo-item-row:first-child .remove-row { height: 34px; align-self: end; }
 .inventory-choice { margin-bottom: 19px; }
 .withdrawal-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 18px; }
 .recipe-panel { margin-bottom: 16px; padding: 17px 19px; }

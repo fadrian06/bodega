@@ -10,7 +10,7 @@ const marker = "    root.addEventListener('scroll',";
 assert(source.includes(marker));
 const script = source.slice(0, source.indexOf(marker)) + `
     state.data = { products: [] };
-    globalThis.comboTest = { formContent, formObject, updateComboPriceFields };
+    globalThis.comboTest = { formContent, formObject, updateComboPriceFields, removeComboItemRow };
 })();`;
 const context = {
     document: {
@@ -42,6 +42,12 @@ for (const [item, checked] of [
 }
 
 const comboMarkup = context.comboTest.formContent('combo');
+assert.match(comboMarkup, /<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">/);
+const editedComboMarkup = context.comboTest.formContent('combo', {
+    name: 'Combo de prueba',
+    items: [{ product_name: 'Harina', quantity: 1 }, { product_name: 'Arroz', quantity: 2 }],
+});
+assert.equal((editedComboMarkup.match(/aria-label="Quitar producto"/g) || []).length, 2);
 assert.match(comboMarkup, /data-new-product-unit/);
 assert.match(comboMarkup, /name="new_product_sale_price_usd"/);
 assert.match(comboMarkup, /name="new_product_fiado_price_usd"/);
@@ -74,6 +80,23 @@ assert.equal(payload.unit, 'kg');
 assert.equal(payload.sale_price_usd, 1.75);
 assert.equal(payload.fiado_price_usd, 2);
 assert.equal(payload.initial_stock, '4.5');
+
+let replacementMarkup = '';
+const onlyComboRow = {
+    set outerHTML(markup) { replacementMarkup = markup; },
+    remove() { assert.fail('La única fila se debe reemplazar, no eliminar.'); },
+};
+context.comboTest.removeComboItemRow({ children: [onlyComboRow] }, onlyComboRow);
+assert.match(replacementMarkup, /name="product_name" type="text" value=""/);
+assert.match(replacementMarkup, /aria-label="Quitar producto"/);
+
+const remainingRow = {};
+const removedComboRow = {
+    remove() { rowsWithTwo.children.splice(rowsWithTwo.children.indexOf(this), 1); },
+};
+const rowsWithTwo = { children: [removedComboRow, remainingRow] };
+context.comboTest.removeComboItemRow(rowsWithTwo, removedComboRow);
+assert.deepEqual(rowsWithTwo.children, [remainingRow]);
 
 const inputs = [{ disabled: false }, { disabled: false }];
 const toggle = { checked: false };
