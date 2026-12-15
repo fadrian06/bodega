@@ -762,86 +762,6 @@ function ensureDelegatedPermissions(PDO $pdo, array $permissions): void
     }
 }
 
-function ensureProductUnitSchema(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = [];
-        foreach ($pdo->query('SHOW COLUMNS FROM products')->fetchAll(PDO::FETCH_ASSOC) as $column) {
-            $columns[(string)$column['Field']] = $column;
-        }
-        if (!isset($columns['unit'])) {
-            $pdo->exec('ALTER TABLE products ADD unit VARCHAR(8) NULL DEFAULT NULL');
-        } elseif (($columns['unit']['Null'] ?? 'NO') !== 'YES' || ($columns['unit']['Default'] ?? null) !== null) {
-            $pdo->exec('ALTER TABLE products MODIFY unit VARCHAR(8) NULL DEFAULT NULL');
-        }
-        $pdo->exec("UPDATE products SET unit = NULL WHERE unit = 'unit'");
-        if (isset($columns['allow_decimals'])) {
-            $pdo->exec('ALTER TABLE products DROP COLUMN allow_decimals');
-        }
-        return;
-    }
-
-    $columns = [];
-    foreach ($pdo->query('PRAGMA table_info(products)')->fetchAll(PDO::FETCH_ASSOC) as $column) {
-        $columns[(string)$column['name']] = $column;
-    }
-    $unitColumn = $columns['unit'] ?? null;
-    $schema = $pdo->query("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'products'")->fetchColumn();
-    $unitConstraintIsCurrent = is_string($schema)
-        && preg_match("/CHECK\\s*\\(\\s*unit\\s+IS\\s+NULL\\s+OR\\s+unit\\s+IN\\s*\\(\\s*'kg'\\s*,\\s*'l'\\s*\\)\\s*\\)/i", $schema) === 1;
-    $needsRebuild = isset($columns['allow_decimals']) || $unitColumn === null
-        || (int)($unitColumn['notnull'] ?? 1) !== 0 || ($unitColumn['dflt_value'] ?? null) !== null
-        || !$unitConstraintIsCurrent;
-    if (!$needsRebuild) {
-        $pdo->exec("UPDATE products SET unit = NULL WHERE unit = 'unit'");
-        return;
-    }
-    if ($pdo->inTransaction()) {
-        throw new RuntimeException('No se puede actualizar el esquema de productos durante una transacción.');
-    }
-
-    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
-    $pdo->exec('PRAGMA foreign_keys = OFF');
-    try {
-        $pdo->beginTransaction();
-        $migrationTable = 'products_unit_migration_' . bin2hex(random_bytes(5));
-        $pdo->exec(<<<SQL
-            CREATE TABLE {$migrationTable} (
-                code TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-                name TEXT UNIQUE COLLATE NOCASE NOT NULL,
-                fiado_price_usd REAL NOT NULL DEFAULT 0,
-                sale_price_usd REAL NOT NULL DEFAULT 0,
-                initial_stock REAL NOT NULL DEFAULT 0 CHECK(initial_stock >= 0),
-                category_name TEXT REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
-                brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
-                presentation TEXT NOT NULL DEFAULT '',
-                aliases TEXT NOT NULL DEFAULT '[]',
-                unit TEXT NULL CHECK(unit IS NULL OR unit IN ('kg', 'l'))
-            )
-            SQL);
-        $unitExpression = isset($columns['unit']) ? "CASE WHEN unit = 'unit' THEN NULL ELSE unit END" : 'NULL';
-        $pdo->exec(<<<SQL
-            INSERT INTO {$migrationTable}(code, name, fiado_price_usd, sale_price_usd, initial_stock, category_name, brand_name, presentation, aliases, unit)
-            SELECT code, name, fiado_price_usd, sale_price_usd, initial_stock, category_name, brand_name, presentation, aliases, {$unitExpression}
-            FROM products
-            SQL);
-        $pdo->exec('DROP TABLE products');
-        $pdo->exec('ALTER TABLE ' . $migrationTable . ' RENAME TO products');
-        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name)');
-        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name)');
-        $pdo->commit();
-    } catch (Throwable $error) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $error;
-    } finally {
-        if ($foreignKeysEnabled) {
-            $pdo->exec('PRAGMA foreign_keys = ON');
-        }
-    }
-}
-
 function initializeSqliteSchema(PDO $pdo): void
 {
     $pdo->exec('PRAGMA foreign_keys = ON');
@@ -935,7 +855,6 @@ function initializeSqliteSchema(PDO $pdo): void
         );
         SQL);
     $pdo->exec("INSERT OR IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
-    ensureProductUnitSchema($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensurePurchaseComboSchema($pdo);
@@ -1111,7 +1030,6 @@ function initializeMysqlSchema(PDO $pdo): void
         $pdo->exec($table);
     }
     $pdo->exec("INSERT IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
-    ensureProductUnitSchema($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensureWithdrawalSchema($pdo);
