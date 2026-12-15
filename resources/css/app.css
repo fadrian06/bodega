@@ -913,6 +913,10 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     .payment-summary [data-payment-balance] { color: #e0b78a; }
     .detail-meta { background: #202a23; }
     .detail-meta strong, .balance-summary strong, .payment-copy strong { color: #d9e3dc; }
+    .product-movement-summary { border-color: #354139; background: #171f1a; }
+    .product-movement-summary span { color: #9aa99f; }
+    .product-movement-summary strong { color: #d9e3dc; }
+    .product-movement-summary > div:first-child strong { color: #a2d0aa; }
     .balance-summary { border-color: #354139; background: #171f1a; }
     .payments-list .payment-row { border-bottom-color: #303b33; }
     .payment-dot { color: #a2d0aa; background: #26392b; }
