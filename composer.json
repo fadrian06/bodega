@@ -12,5 +12,8 @@
     },
     "scripts": {
         "test": "@php tests/run.php"
+    },
+    "require-dev": {
+        "symfony/var-dumper": "^8.2"
     }
 }
