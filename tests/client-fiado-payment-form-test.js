@@ -84,6 +84,10 @@ function input(name) {
 
 context.paymentTest.newClientFiadoPayment('Felipe');
 assert.match(context.paymentModalMarkup, /<span class="eyebrow">FIADOS<\/span><h2>Anotar pagos · Felipe<\/h2>/);
+assert.match(context.paymentModalMarkup, /<p>Anota uno o varios pagos para este fiado\.<\/p>/);
+assert.doesNotMatch(context.paymentModalMarkup, /<p>Registra uno o varios pagos para esta cuenta\.<\/p>/);
+assert.doesNotMatch(source, /Registra uno o varios pagos para esta cuenta\./);
+assert.doesNotMatch(source, /Anota uno o varios pagos para esta cuenta\./);
 assert.doesNotMatch(context.paymentModalMarkup, /Cobrar|COBRO DE FIADOS/);
 assert.equal((context.paymentModalMarkup.match(/Anotar pagos/g) || []).length, 1);
 assert.match(context.paymentModalMarkup, /data-payment-balance-bs[^>]*>[^<]*Bs/);

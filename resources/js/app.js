@@ -2011,9 +2011,9 @@
         const addAction = isClientPayment ? 'add-client-fiado-payment' : 'add-fiado-payment';
         const helpText = isClientPayment
             ? 'Si un pago supera lo que falta por pagar del fiado más antiguo, el excedente se aplicará al siguiente fiado pendiente. Los pagos en bolívares se convierten a dólares con la tasa indicada.'
-            : 'Los pagos se aplican a esta cuenta. Los pagos en bolívares se convierten a dólares con la tasa indicada.';
+            : 'Los pagos se aplican a este fiado. Los pagos en bolívares se convierten a dólares con la tasa indicada.';
         const paymentRow = paymentInputRow('fiado', rate, true, true);
-        showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">FIADOS</span><h2>Anotar pagos · ${escapeHtml(clientName)}</h2><p>Registra uno o varios pagos para esta cuenta.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><form class="modal-form" ${formAttributes}><input type="hidden" name="${hiddenName}" value="${escapeHtml(hiddenId)}">${paymentBalanceMarkup('Saldo pendiente', balance, rate)}<div class="repeat-rows" data-repeat="fiado-payments">${paymentRow}</div>${batchAddControl(addAction, 'pago')}<div class="info-callout">${icon('money', 17)}<span>${helpText}</span></div><div class="modal-footer"><button type="button" class="button button-quiet" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">Guardar pagos ${icon('arrow', 16)}</button></div></form></section></div>`);
+        showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">FIADOS</span><h2>Anotar pagos · ${escapeHtml(clientName)}</h2><p>Anota uno o varios pagos para este fiado.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><form class="modal-form" ${formAttributes}><input type="hidden" name="${hiddenName}" value="${escapeHtml(hiddenId)}">${paymentBalanceMarkup('Saldo pendiente', balance, rate)}<div class="repeat-rows" data-repeat="fiado-payments">${paymentRow}</div>${batchAddControl(addAction, 'pago')}<div class="info-callout">${icon('money', 17)}<span>${helpText}</span></div><div class="modal-footer"><button type="button" class="button button-quiet" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">Guardar pagos ${icon('arrow', 16)}</button></div></form></section></div>`);
         const form = root.querySelector(isClientPayment ? '[data-client-payment-form]' : '[data-payment-form][data-entity="fiado"]');
         normalizeFiadoForm(form);
         preparePaymentSummary(form, balance);
@@ -2161,7 +2161,7 @@
                 const heading = overlay.querySelector('.modal-header h2');
                 if (heading) heading.textContent = heading.textContent.replace('Registrar pagos', 'Anotar pagos');
                 const description = overlay.querySelector('.modal-header p');
-                if (description) description.textContent = 'Registra uno o varios pagos para esta cuenta.';
+                if (description) description.textContent = 'Anota uno o varios pagos para este fiado.';
                 const submit = paymentForm.querySelector('[type="submit"]');
                 if (submit) submit.innerHTML = `Guardar pagos ${icon('arrow', 16)}`;
             }
