@@ -520,9 +520,14 @@
         form?.querySelectorAll('.combo-item-row').forEach((row) => {
             const product = productByDescription(row.querySelector('[name="product_name"]')?.value || '');
             const quantity = decimalNumber(row.querySelector('[name="quantity"]')?.value);
-            if (!product) return;
-            totals.sale += quantity * decimalNumber(product.sale_price_usd);
-            totals.fiado += quantity * decimalNumber(product.fiado_price_usd);
+            const saleUnitPrice = product
+                ? product.sale_price_usd
+                : row.querySelector('[name="new_product_sale_price_usd"]')?.value;
+            const fiadoUnitPrice = product
+                ? product.fiado_price_usd
+                : row.querySelector('[name="new_product_fiado_price_usd"]')?.value;
+            totals.sale += quantity * decimalNumber(saleUnitPrice);
+            totals.fiado += quantity * decimalNumber(fiadoUnitPrice);
         });
         const saleTotal = form?.querySelector('[data-combo-reference="sale"]');
         const fiadoTotal = form?.querySelector('[data-combo-reference="fiado"]');
@@ -1462,7 +1467,7 @@
         const priceFieldsHidden = Number(item?.available_to_customers ?? 1) === 1 ? '' : ' hidden';
         const productSuggestions = (state.data.products || []).flatMap((product) => [...new Set([product.display_name, ...(product.aliases || [])].filter(Boolean))]
             .map((description) => `<option value="${escapeHtml(description)}"></option>`)).join('');
-        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><datalist id="combo-product-suggestions">${productSuggestions}</datalist>${field('name', 'Nombre del combo', item?.name || '', 'text', { placeholder: 'Ej. Cartón de huevos', maxLength: 180 })}<div class="section-divider"><span>Lo que incluye</span><small>Elige un producto o escribe uno nuevo</small></div><div class="repeat-rows" data-repeat="combo-items">${rows.map((row) => comboItemRow(row)).join('')}</div>${batchAddControl('add-combo-item', 'productos')}<div class="combo-price-reference" aria-live="polite"><div><span>Venta de los productos por separado</span><strong data-combo-reference="sale">${money(0)}</strong></div><div><span>Fiado de los productos por separado</span><strong data-combo-reference="fiado">${money(0)}</strong></div><small>Calculado con la cantidad incluida y el precio unitario del catálogo. Las descripciones nuevas aún no registradas no se incluyen; este cálculo no modifica los precios del combo.</small></div><div class="form-grid combo-prices${item ? ' combo-prices-with-cost' : ''}"${priceFieldsHidden}>${field('sale_price_usd', 'Precio de venta del combo ($)', item?.sale_price_usd ?? '', 'number', { placeholder: 'Precio sugerido por productos', data: { 'combo-price': 'sale', 'price-edited': edited } })}${field('fiado_price_usd', 'Precio de fiado del combo ($)', item?.fiado_price_usd ?? '', 'number', { placeholder: 'Precio sugerido por productos', data: { 'combo-price': 'fiado', 'price-edited': edited } })}${item ? lowestPurchaseCostField(item) : ''}</div><div class="info-callout">${icon('box', 17)}<span>Los productos nuevos se agregan al catálogo con la unidad, los precios y la cantidad inicial indicados. La disponibilidad se calcula según el producto que permita armar menos combos.</span></div>`;
+        return `<input type="hidden" name="original_name" value="${escapeHtml(item?.name || '')}"><datalist id="combo-product-suggestions">${productSuggestions}</datalist>${field('name', 'Nombre del combo', item?.name || '', 'text', { placeholder: 'Ej. Cartón de huevos', maxLength: 180 })}<div class="section-divider"><span>Lo que incluye</span><small>Elige un producto o escribe uno nuevo</small></div><div class="repeat-rows" data-repeat="combo-items">${rows.map((row) => comboItemRow(row)).join('')}</div>${batchAddControl('add-combo-item', 'productos')}<div class="combo-price-reference" aria-live="polite"><div><span>Venta de los productos por separado</span><strong data-combo-reference="sale">${money(0)}</strong></div><div><span>Fiado de los productos por separado</span><strong data-combo-reference="fiado">${money(0)}</strong></div><small>Precios referenciales según las cantidades incluidas. Para productos registrados se usan los precios unitarios del catálogo; para los nuevos, los precios indicados en sus campos de venta y fiado. Este cálculo es informativo y no cambia los precios del combo.</small></div><div class="form-grid combo-prices${item ? ' combo-prices-with-cost' : ''}"${priceFieldsHidden}>${field('sale_price_usd', 'Precio de venta del combo ($)', item?.sale_price_usd ?? '', 'number', { placeholder: 'Precio sugerido por productos', data: { 'combo-price': 'sale', 'price-edited': edited } })}${field('fiado_price_usd', 'Precio de fiado del combo ($)', item?.fiado_price_usd ?? '', 'number', { placeholder: 'Precio sugerido por productos', data: { 'combo-price': 'fiado', 'price-edited': edited } })}${item ? lowestPurchaseCostField(item) : ''}</div><div class="info-callout">${icon('box', 17)}<span>Los productos nuevos se agregan al catálogo con la unidad, los precios y la cantidad inicial indicados. La disponibilidad se calcula según el producto que permita armar menos combos.</span></div>`;
     }
 
     let comboProductUnitGroupId = 0;
@@ -2635,8 +2640,10 @@
             updateComputedFields(form?.closest('.modal-card'));
         }
         if (event.target.matches('[data-combo-price]')) event.target.dataset.priceEdited = 'true';
-        if (event.target.closest('.modal-card') && ['quantity', 'subtotal', 'exchange_rate', 'vat_bs', 'unit_price_usd', 'input_quantity', 'payment_amount', 'payment_exchange_rate'].includes(event.target.name)) {
-            if (event.target.matches('.combo-item-row [name="quantity"]')) updateComboPriceReference(event.target.closest('form'));
+        if (event.target.closest('.modal-card') && ['quantity', 'subtotal', 'exchange_rate', 'vat_bs', 'unit_price_usd', 'input_quantity', 'payment_amount', 'payment_exchange_rate', 'new_product_sale_price_usd', 'new_product_fiado_price_usd'].includes(event.target.name)) {
+            if (event.target.matches('.combo-item-row [name="quantity"], .combo-item-row [name="new_product_sale_price_usd"], .combo-item-row [name="new_product_fiado_price_usd"]')) {
+                updateComboPriceReference(event.target.closest('form'));
+            }
             updateComputedFields(event.target.closest('.modal-card'));
         }
     });

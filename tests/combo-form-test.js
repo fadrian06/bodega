@@ -10,7 +10,15 @@ const marker = "    root.addEventListener('scroll',";
 assert(source.includes(marker));
 const script = source.slice(0, source.indexOf(marker)) + `
     state.data = { products: [] };
-    globalThis.comboTest = { formContent, formObject, updateComboPriceFields, removeComboItemRow };
+    globalThis.comboTest = {
+        formContent,
+        formObject,
+        updateComboPriceFields,
+        updateComboPriceReference,
+        removeComboItemRow,
+        setProducts: (products) => { state.data = { products }; },
+        money,
+    };
 })();`;
 const context = {
     document: {
@@ -80,6 +88,30 @@ assert.equal(payload.unit, 'kg');
 assert.equal(payload.sale_price_usd, 1.75);
 assert.equal(payload.fiado_price_usd, 2);
 assert.equal(payload.initial_stock, '4.5');
+
+context.comboTest.setProducts([{ name: 'Harina', sale_price_usd: 3.5, fiado_price_usd: 4.5 }]);
+const makeReferenceRow = (description, quantity, salePrice, fiadoPrice) => {
+    const fields = new Map([
+        ['[name="product_name"]', { value: description }],
+        ['[name="quantity"]', { value: String(quantity) }],
+        ['[name="new_product_sale_price_usd"]', { value: String(salePrice) }],
+        ['[name="new_product_fiado_price_usd"]', { value: String(fiadoPrice) }],
+    ]);
+    return { querySelector: (selector) => fields.get(selector) || null };
+};
+const referenceTotals = { sale: { textContent: '' }, fiado: { textContent: '' } };
+const referenceForm = {
+    querySelectorAll: (selector) => selector === '.combo-item-row' ? [
+        makeReferenceRow('Harina', 2, 20, 30),
+        makeReferenceRow('Galletas nuevas', 3, 1.25, 2),
+    ] : [],
+    querySelector: (selector) => selector === '[data-combo-reference="sale"]'
+        ? referenceTotals.sale
+        : selector === '[data-combo-reference="fiado"]' ? referenceTotals.fiado : null,
+};
+context.comboTest.updateComboPriceReference(referenceForm);
+assert.equal(referenceTotals.sale.textContent, context.comboTest.money(10.75));
+assert.equal(referenceTotals.fiado.textContent, context.comboTest.money(15));
 
 let replacementMarkup = '';
 const onlyComboRow = {
