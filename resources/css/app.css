@@ -444,7 +444,8 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .remove-row:hover { color: #c1665c; background: #fff0ef; }
 .purchase-item-row .remove-row, .purchase-item-row .remove-row-placeholder { align-self: end; margin-bottom: 1px; }
 .payment-input-purchase .remove-row, .payment-input-purchase .remove-row-placeholder { align-self: center; justify-self: center; }
-.payment-input-fiado .remove-row, .payment-input-fiado .remove-row-placeholder { align-self: center; justify-self: center; }
+.payment-input-fiado .remove-row, .payment-input-fiado .remove-row-placeholder { align-self: end; justify-self: center; }
+.payment-input-fiado .remove-row { height: 34px; }
 .remove-row-placeholder { width: 26px; height: 31px; }
 .stock-hint { position: absolute; bottom: 6px; left: 10px; color: #969f98; font-size: 9px; }
 .add-row-button { display: inline-flex; align-items: center; gap: 6px; margin-top: 11px; padding: 6px 0; border: 0; color: #488260; background: transparent; cursor: pointer; font-size: 10px; font-weight: 600; }
@@ -483,6 +484,8 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .payment-balance { display: flex; align-items: center; justify-content: space-between; margin-bottom: 17px; padding: 12px 13px; border: 1px solid #f2e9dc; border-radius: 8px; background: #fdf9f2; }
 .payment-balance span { color: #8b7b68; font-size: 10px; }
 .payment-balance strong { color: #a96d40; font-family: 'Manrope', sans-serif; font-size: 17px; }
+.payment-balance-values { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.payment-balance-values small { color: #9c8068; font-size: 10px; }
 .payment-summary { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 12px 0 4px; padding: 11px 13px; border: 1px solid #ebefea; border-radius: 8px; background: #fbfcfa; }
 .payment-summary > div { display: flex; flex-direction: column; gap: 5px; }
 .payment-summary span { color: #8d9991; font-size: 9px; }
@@ -965,6 +968,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     body.printing-fiado-report #app .page-content { width: auto; padding: 0; }
     body.printing-fiado-report .fiado-report-panel { width: 100%; margin: 0; padding: 0; border: 0; color: #18221b !important; background: #fff !important; box-shadow: none; }
     body.printing-fiado-report .fiado-report-form, body.printing-fiado-report .fiado-report-print { display: none !important; }
+    body.printing-fiado-report .fiado-report-collect { display: none !important; }
     .fiado-report-panel .panel-heading p, .fiado-report-range, .fiado-report-accounts span { color: #536057 !important; }
     .fiado-report-summary > div { border-color: #b7c0b9; background: #fff !important; }
     .fiado-report-table { overflow: visible; }

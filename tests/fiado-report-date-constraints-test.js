@@ -20,6 +20,7 @@ const script = source.slice(0, source.indexOf(marker)) + `
         updateFiadoReportDateConstraints,
         setFiados(fiados) { state.data.fiados = fiados; },
         setReport(report) { state.fiadoReport = report; },
+        setUser(user) { state.user = user; },
     };
     return;
 })();`;
@@ -53,7 +54,7 @@ const singleDayMarkup = context.fiadoReportDateTest.fiadoReportPanel();
 assert.match(singleDayMarkup, /name="from_date" type="date" value="2026-03-10" required\s+min="2026-03-10" max="2026-03-10"/);
 assert.match(singleDayMarkup, /name="to_date" type="date" value="2026-03-10" required\s+min="2026-03-10" max="2026-03-10"/);
 
-context.fiadoReportDateTest.setReport({
+const report = {
     client_count: 1,
     fiado_count: 2,
     balance_usd: 9.5,
@@ -61,6 +62,7 @@ context.fiadoReportDateTest.setReport({
     to_date: '2026-03-10',
     clients: [{
         client_name: 'Ana',
+        client_id: 'Ana',
         fiado_count: 2,
         balance_usd: 9.5,
         fiados: [
@@ -68,9 +70,28 @@ context.fiadoReportDateTest.setReport({
             { id: 43, fiado_date: '2026-03-10', balance_usd: 5 },
         ],
     }],
-});
+};
+context.fiadoReportDateTest.setReport(report);
 const reportMarkup = context.fiadoReportDateTest.fiadoReportPanel();
 assert.match(reportMarkup, /<button[^>]*data-action="details" data-entity="fiado" data-id="42"[^>]*>Fiado #42/);
 assert.match(reportMarkup, /<button[^>]*data-action="details" data-entity="fiado" data-id="43"[^>]*>Fiado #43/);
+assert.doesNotMatch(reportMarkup, /data-action="collect-client-fiados"/);
+
+context.fiadoReportDateTest.setUser({ permissions: ['fiados'] });
+const collectMarkup = context.fiadoReportDateTest.fiadoReportPanel();
+assert.match(collectMarkup, /<button[^>]*class="row-action fiado-report-collect" data-action="collect-client-fiados" data-id="Ana"[^>]*aria-label="Anotar pagos de Ana" title="Anotar pagos"[^>]*>/);
+assert.match(collectMarkup, /<th>TOTAL QUE DEBE<\/th><th><\/th>/);
+assert.match(collectMarkup, /<td><strong class="price-cell">[^<]+<\/strong><\/td><td><button[^>]*class="row-action fiado-report-collect"/);
+
+context.fiadoReportDateTest.setUser({ permissions: [] });
+assert.doesNotMatch(context.fiadoReportDateTest.fiadoReportPanel(), /data-action="collect-client-fiados"/);
+
+context.fiadoReportDateTest.setUser({ permissions: ['fiados'] });
+report.clients[0].balance_usd = 0;
+context.fiadoReportDateTest.setReport(report);
+assert.doesNotMatch(context.fiadoReportDateTest.fiadoReportPanel(), /data-action="collect-client-fiados"/);
+
+const styles = fs.readFileSync(path.join(__dirname, '..', 'resources', 'css', 'app.css'), 'utf8');
+assert.match(styles, /body\.printing-fiado-report \.fiado-report-collect\s*\{\s*display:\s*none\s*!important;/);
 
 console.log('fiado-report-date-constraints-test-passed');

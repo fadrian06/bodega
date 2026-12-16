@@ -572,6 +572,11 @@
         return `<div class="payment-summary" data-payment-summary><div><span>Pagado</span><strong data-payment-paid>—</strong></div><div><span>Pago pendiente</span><strong data-payment-balance>—</strong></div></div>`;
     }
 
+    function paymentBalanceMarkup(label, balance, rate) {
+        const balanceBs = Number(rate) > 0 ? money(balance * Number(rate), 'BS') : 'Bs —';
+        return `<div class="payment-balance"><span>${label}</span><div class="payment-balance-values"><strong>${money(balance)}</strong><small data-payment-balance-bs>${balanceBs}</small></div></div>`;
+    }
+
     function preparePaymentSummary(form, total, paid = 0) {
         if (!form) return;
         form.dataset.paymentTotalUsd = total === null || total === undefined ? '' : String(total);
@@ -609,6 +614,11 @@
         }
         const balance = form.querySelector('.payment-balance strong');
         if (balance && totalValue !== '' && Number.isFinite(total)) balance.textContent = money(pending);
+        const balanceBs = form.querySelector('[data-payment-balance-bs]');
+        if (balanceBs && totalValue !== '' && Number.isFinite(total)) {
+            const exchangeRate = Number(form.querySelector('[name="exchange_rate"]')?.value || state.exchangeRate || 0);
+            balanceBs.textContent = exchangeRate > 0 ? money(pending * exchangeRate, 'BS') : 'Bs —';
+        }
     }
 
     function productUnit(product) {
@@ -676,17 +686,39 @@
         form?.querySelectorAll('.fiado-item-row select option[value=""]').forEach((option) => {
             if (option.textContent.trim() === 'Seleccionar producto o combo') option.textContent = 'Seleccionar descripción';
         });
-        form?.querySelectorAll('.payment-input-fiado').forEach((row, index) => {
+        normalizePaymentRows(form);
+    }
+
+    function normalizePaymentRows(form) {
+        const keepFirstPaymentRemove = form?.matches('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-payment-form][data-entity="sale"]') || false;
+        const updateFiadoRate = form?.matches('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-entity-form][data-entity="fiado"]') || false;
+        form?.querySelectorAll('.payment-input-row').forEach((row, index) => {
             if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
+            if (index === 0) {
+                [['payment_amount', 'Monto pagado'], ['payment_currency', 'Moneda'], ['payment_exchange_rate', 'Tasa $ → Bs']].forEach(([name, text]) => {
+                    const fieldNode = row.querySelector(`[name="${name}"]`)?.closest('.field');
+                    if (!fieldNode || fieldNode.querySelector(':scope > span:first-child')) return;
+                    const label = document.createElement('span');
+                    label.textContent = text;
+                    fieldNode.prepend(label);
+                });
+            }
+            if (updateFiadoRate) updateFiadoPaymentRateReadOnly(row);
             const firstRowRemove = index === 0 ? row.querySelector('[data-action="remove-row"]') : null;
-            if (firstRowRemove) firstRowRemove.replaceWith(Object.assign(document.createElement('span'), { className: 'remove-row-placeholder' }));
+            if (firstRowRemove && !keepFirstPaymentRemove) firstRowRemove.replaceWith(Object.assign(document.createElement('span'), { className: 'remove-row-placeholder' }));
         });
+    }
+
+    function updateFiadoPaymentRateReadOnly(row) {
+        const rateInput = row?.querySelector('[name="payment_exchange_rate"]');
+        const currency = row?.querySelector('[name="payment_currency"]')?.value;
+        if (rateInput) rateInput.readOnly = currency === 'USD';
     }
 
     function paymentInputRow(entity, rate = '', required = false, removable = false, payment = {}) {
         const currencySelect = `<label class="field"><span>Moneda</span><select name="payment_currency"><option value="USD" ${payment.currency !== 'BS' ? 'selected' : ''}>$</option><option value="BS" ${payment.currency === 'BS' ? 'selected' : ''}>Bs</option></select><span class="select-caret">${icon('chevrondown', 15)}</span></label>`;
         const amount = field('payment_amount', 'Monto pagado', payment.amount ?? '', 'number', { placeholder: '0', required });
-        const exchangeRate = entity === 'purchase' ? '' : field('payment_exchange_rate', 'Tasa $ → Bs', rate, 'number', { placeholder: 'Ej. 36,50', required: false });
+        const exchangeRate = entity === 'purchase' ? '' : field('payment_exchange_rate', 'Tasa $ → Bs', rate, 'number', { placeholder: 'Ej. 36,50', required: false, showOptional: false });
         const removeControl = entity === 'sale' || removable
             ? `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar pago">${icon('trash', 16)}</button>`
             : '<span class="remove-row-placeholder" aria-hidden="true"></span>';
@@ -1209,7 +1241,12 @@
         const report = state.fiadoReport;
         const clients = report?.clients || [];
         const results = report
-            ? `<div class="fiado-report-summary"><div><span>Clientes con saldo pendiente</span><strong>${number(report.client_count, 0)}</strong></div><div><span>Fiados por cobrar</span><strong>${number(report.fiado_count, 0)}</strong></div><div><span>Total pendiente</span><strong>${money(report.balance_usd)}</strong></div></div><p class="fiado-report-range">Fiados del ${dateLabel(report.from_date)} al ${dateLabel(report.to_date)}. Se descuentan todos los pagos registrados de esas cuentas.</p>${clients.length ? `<div class="table-scroll fiado-report-table"><table><thead><tr><th>CLIENTE</th><th>FIADOS PENDIENTES DEL RANGO</th><th>TOTAL QUE DEBE</th></tr></thead><tbody>${clients.map((client) => `<tr><td><span class="entity-primary"><strong>${escapeHtml(client.client_name)}</strong><small>${countText(client.fiado_count, 'fiado pendiente', 'fiados pendientes')}</small></span></td><td><div class="fiado-report-accounts">${client.fiados.map((fiado) => `<div><button type="button" class="code-button" data-action="details" data-entity="fiado" data-id="${escapeHtml(fiado.id)}" aria-label="Ver detalle del fiado #${escapeHtml(fiado.id)}">Fiado #${escapeHtml(fiado.id)} · ${dateLabel(fiado.fiado_date)}</button><strong>${money(fiado.balance_usd)}</strong></div>`).join('')}</div></td><td><strong class="price-cell">${money(client.balance_usd)}</strong></td></tr>`).join('')}</tbody></table></div>` : emptyState('credit', 'No hay saldos pendientes en este rango', 'Prueba con otras fechas o revisa los fiados registrados.')}`
+            ? `<div class="fiado-report-summary"><div><span>Clientes con saldo pendiente</span><strong>${number(report.client_count, 0)}</strong></div><div><span>Fiados por cobrar</span><strong>${number(report.fiado_count, 0)}</strong></div><div><span>Total pendiente</span><strong>${money(report.balance_usd)}</strong></div></div><p class="fiado-report-range">Fiados del ${dateLabel(report.from_date)} al ${dateLabel(report.to_date)}. Se descuentan todos los pagos registrados de esas cuentas.</p>${clients.length ? `<div class="table-scroll fiado-report-table"><table><thead><tr><th>CLIENTE</th><th>FIADOS PENDIENTES DEL RANGO</th><th>TOTAL QUE DEBE</th><th></th></tr></thead><tbody>${clients.map((client) => {
+                const collectButton = hasPermission('fiados') && Number(client.balance_usd) > 0.005
+                    ? `<button type="button" class="row-action fiado-report-collect" data-action="collect-client-fiados" data-id="${escapeHtml(client.client_id)}" aria-label="Anotar pagos de ${escapeHtml(client.client_name)}" title="Anotar pagos">${icon('money', 16)}</button>`
+                    : '';
+                return `<tr><td><span class="entity-primary"><strong>${escapeHtml(client.client_name)}</strong><small>${countText(client.fiado_count, 'fiado pendiente', 'fiados pendientes')}</small></span></td><td><div class="fiado-report-accounts">${client.fiados.map((fiado) => `<div><button type="button" class="code-button" data-action="details" data-entity="fiado" data-id="${escapeHtml(fiado.id)}" aria-label="Ver detalle del fiado #${escapeHtml(fiado.id)}">Fiado #${escapeHtml(fiado.id)} · ${dateLabel(fiado.fiado_date)}</button><strong>${money(fiado.balance_usd)}</strong></div>`).join('')}</div></td><td><strong class="price-cell">${money(client.balance_usd)}</strong></td><td>${collectButton}</td></tr>`;
+            }).join('')}</tbody></table></div>` : emptyState('credit', 'No hay saldos pendientes en este rango', 'Prueba con otras fechas o revisa los fiados registrados.')}`
             : '<p class="fiado-report-empty">Elige un rango para consultar cuánto deben los clientes por los fiados anotados en esas fechas.</p>';
         return `<section class="panel fiado-report-panel"><div class="panel-heading"><div><h2>Listado de pagos pendientes</h2><p>Consulta cuánto debe cada cliente por sus fiados en un período.</p></div>${report ? `<button class="button button-outline fiado-report-print" type="button" data-action="print-fiado-report">${icon('receipt', 16)} Imprimir</button>` : ''}</div><form class="fiado-report-form" data-fiado-report-form><div class="fiado-report-dates">${field('from_date', 'Desde', fromDate, 'date', fromOptions)}${field('to_date', 'Hasta', toDate, 'date', toOptions)}</div><button class="button button-primary" type="submit" ${state.fiadoReportLoading ? 'disabled aria-busy="true"' : ''}>${state.fiadoReportLoading ? 'Consultando…' : 'Generar listado'}</button></form>${state.fiadoReportError ? `<p class="form-error" role="alert">${escapeHtml(state.fiadoReportError)}</p>` : ''}<div class="fiado-report-results">${results}</div></section>`;
     }
@@ -1292,7 +1329,7 @@
             const balance = fiadoBalance + sales.reduce((sum, sale) => sum + Math.max(0, Number(sale.balance_usd)), 0);
             const balanceText = balance > 0.005 ? money(balance) : 'Sin pago pendiente';
             const collectButton = hasPermission('fiados') && fiadoBalance > 0.005
-                ? `<button type="button" class="row-action" data-action="collect-client-fiados" data-id="${escapeHtml(item.id)}" aria-label="Cobrar fiados de ${escapeHtml(item.nickname)}" title="Cobrar fiados">${icon('money', 16)}</button>`
+                ? `<button type="button" class="row-action" data-action="collect-client-fiados" data-id="${escapeHtml(item.id)}" aria-label="Anotar pagos de ${escapeHtml(item.nickname)}" title="Anotar pagos">${icon('money', 16)}</button>`
                 : '';
             return `<tr><td><div class="entity-cell"><span class="table-avatar avatar-tone-${toneIndex(item.id)}">${escapeHtml(initials(item.nickname))}</span><span class="entity-primary"><strong>${escapeHtml(item.nickname)}</strong></span></div></td><td><span class="count-chip">${countText(records.length, 'fiado', 'fiados')} · ${countText(sales.length, 'venta', 'ventas')}</span></td><td><span class="balance-cell ${balance > 0.005 ? 'balance-open' : 'balance-paid'}">${balanceText}</span></td><td>${rowActions('client', item.id, false, 0, collectButton)}</td></tr>`;
         }).join('')}</tbody></table></div>`;
@@ -1429,6 +1466,9 @@
         const paymentAction = ['purchase', 'fiado'].includes(entity) && Number(paymentBalance) > 0.005
             ? `<button class="row-action" data-action="new-payment" data-entity="${entity}" data-id="${escapeHtml(id)}" aria-label="${paymentLabel}" title="${paymentLabel}">${icon('money', 16)}</button>`
             : '';
+        if (entity === 'client') {
+            return `<div class="row-actions">${extraActions}<button class="row-action" data-action="edit" data-entity="client" data-id="${escapeHtml(id)}" aria-label="Editar">${icon('edit', 16)}</button><button class="row-action row-action-delete" data-action="delete" data-entity="client" data-id="${escapeHtml(id)}" aria-label="Eliminar">${icon('trash', 16)}</button></div>`;
+        }
         return `<div class="row-actions">${hasDetails ? `<button class="row-action" data-action="details" data-entity="${entity}" data-id="${escapeHtml(id)}" aria-label="Ver ${entity}" title="Ver detalle">${icon('eye', 16)}</button>` : ''}${paymentAction}<button class="row-action" data-action="edit" data-entity="${entity}" data-id="${escapeHtml(id)}" aria-label="Editar">${icon('edit', 16)}</button><button class="row-action row-action-delete" data-action="delete" data-entity="${entity}" data-id="${escapeHtml(id)}" aria-label="Eliminar">${icon('trash', 16)}</button>${extraActions}</div>`;
     }
 
@@ -1477,7 +1517,8 @@
         const dataAttributes = Object.entries(options.data || {}).map(([key, dataValue]) => `data-${key}="${escapeHtml(dataValue)}"`).join(' ');
         const hint = options.hint ? `<small class="field-hint">${options.hint}</small>` : '';
         const pattern = options.pattern && !decimal ? `pattern="${options.pattern}"` : '';
-        return `<label class="field"><span>${label}${options.required === false ? ' <i>(opcional)</i>' : ''}</span><input name="${name}" type="${type}" value="${escapeHtml(value)}" ${required} ${placeholder} ${min} ${max} ${step} ${maxLength} ${list} ${inputMode} ${dataAttributes} ${pattern}>${hint}</label>`;
+        const optionalLabel = options.required === false && options.showOptional !== false ? ' <i>(opcional)</i>' : '';
+        return `<label class="field"><span>${label}${optionalLabel}</span><input name="${name}" type="${type}" value="${escapeHtml(value)}" ${required} ${placeholder} ${min} ${max} ${step} ${maxLength} ${list} ${inputMode} ${dataAttributes} ${pattern}>${hint}</label>`;
     }
 
     function selectField(name, label, options, selected = '', placeholder = 'Seleccionar', required = true) {
@@ -1593,6 +1634,17 @@
     function removeComboItemRow(rows, row) {
         if (rows.children.length === 1) {
             row.outerHTML = comboItemRow();
+            return;
+        }
+        row.remove();
+    }
+
+    function removeFiadoPaymentRow(rows, row) {
+        if (rows.children.length === 1) {
+            const rate = row.querySelector('[name="payment_exchange_rate"]')?.value || (state.exchangeRate ? String(state.exchangeRate) : '');
+            const currency = row.querySelector('[name="payment_currency"]')?.value;
+            const required = Boolean(row.querySelector('[name="payment_amount"]')?.required);
+            row.outerHTML = paymentInputRow('fiado', rate, required, true, { currency });
             return;
         }
         row.remove();
@@ -1853,8 +1905,16 @@
         const title = `${paymentVerb} · ${escapeHtml(paymentTarget)}`;
         const idField = entity === 'purchase' ? 'purchase_id' : 'fiado_id';
         const fixedRate = entity === 'purchase' ? `<input type="hidden" name="exchange_rate" value="${escapeHtml(rate)}">` : '';
-        const content = `<input type="hidden" name="${idField}" value="${escapeHtml(record.id)}">${fixedRate}<div class="payment-balance"><span>Pago pendiente</span><strong>${money(Math.max(0, record.balance_usd))}</strong></div><div class="repeat-rows" data-repeat="${entity}-payments">${paymentInputRow(entity, rate)}</div>${batchAddControl(`add-${entity}-payment`, 'pagos')}<div class="info-callout">${icon('money', 17)}<span>Los pagos en bolívares se convierten a dólares usando la tasa indicada. Puedes registrar varios pagos a la vez.</span></div>`;
+        const pendingBalance = Math.max(0, Number(record.balance_usd));
+        const balanceMarkup = entity === 'fiado'
+            ? paymentBalanceMarkup('Pago pendiente', pendingBalance, rate)
+            : `<div class="payment-balance"><span>Pago pendiente</span><strong>${money(pendingBalance)}</strong></div>`;
+        const paymentRow = paymentInputRow(entity, rate, entity === 'fiado', entity === 'fiado');
+        const content = `<input type="hidden" name="${idField}" value="${escapeHtml(record.id)}">${fixedRate}${balanceMarkup}<div class="repeat-rows" data-repeat="${entity}-payments">${paymentRow}</div>${batchAddControl(`add-${entity}-payment`, 'pagos')}<div class="info-callout">${icon('money', 17)}<span>Los pagos en bolívares se convierten a dólares usando la tasa indicada. Puedes registrar varios pagos a la vez.</span></div>`;
         showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">${type.toUpperCase()}</span><h2>${title}</h2><p>${entity === 'purchase' ? 'Registra' : 'Anota'} uno o varios pagos.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><form class="modal-form" data-payment-form data-entity="${entity}">${content}<div class="modal-footer"><button type="button" class="button button-quiet" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">${paymentVerb} ${icon('arrow', 16)}</button></div></form></section></div>`);
+        const form = root.querySelector(`[data-payment-form][data-entity="${entity}"]`);
+        normalizePaymentRows(form);
+        if (entity === 'fiado') preparePaymentSummary(form, pendingBalance);
     }
 
     function newClientFiadoPayment(clientId) {
@@ -1867,8 +1927,8 @@
         if (!fiados.length || balance <= 0.005) return toast('Este cliente no tiene fiados pendientes.', 'error');
 
         const rate = state.exchangeRate ? String(state.exchangeRate) : '';
-        const paymentRow = paymentInputRow('fiado', rate, true);
-        showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">COBRO DE FIADOS</span><h2>Cobrar · ${escapeHtml(client.nickname)}</h2><p>Anota uno o varios pagos para las cuentas pendientes de este cliente.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><form class="modal-form" data-client-payment-form data-entity="fiado"><input type="hidden" name="client_id" value="${escapeHtml(client.id)}"><div class="payment-balance"><span>Total pendiente de fiados</span><strong>${money(balance)}</strong></div><div class="repeat-rows" data-repeat="fiado-payments">${paymentRow}</div>${batchAddControl('add-client-fiado-payment', 'pago')}<div class="info-callout">${icon('money', 17)}<span>Los pagos se aplicarán primero al fiado pendiente más antiguo; cualquier saldo restante se abonará a los siguientes (${countText(fiados.length, 'fiado pendiente', 'fiados pendientes')}).</span></div><div class="modal-footer"><button type="button" class="button button-quiet" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">Anotar pagos ${icon('arrow', 16)}</button></div></form></section></div>`);
+        const paymentRow = paymentInputRow('fiado', rate, true, true);
+        showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">ANOTAR PAGOS</span><h2>Anotar pagos · ${escapeHtml(client.nickname)}</h2><p>Anota uno o varios pagos para las cuentas pendientes de este cliente.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><form class="modal-form" data-client-payment-form data-entity="fiado"><input type="hidden" name="client_id" value="${escapeHtml(client.id)}">${paymentBalanceMarkup('Total pendiente de fiados', balance, rate)}<div class="repeat-rows" data-repeat="fiado-payments">${paymentRow}</div>${batchAddControl('add-client-fiado-payment', 'pago')}<div class="info-callout">${icon('money', 17)}<span>Si el pago supera lo que falta por pagar del fiado más antiguo, el excedente se aplicará al siguiente fiado pendiente.</span></div><div class="modal-footer"><button type="button" class="button button-quiet" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">Anotar pagos ${icon('arrow', 16)}</button></div></form></section></div>`);
         const form = root.querySelector('[data-client-payment-form]');
         normalizeFiadoForm(form);
         preparePaymentSummary(form, balance);
@@ -2687,12 +2747,14 @@
             if (entity === 'purchase') preparePurchaseForm(form);
             if (entity === 'sale') prepareSaleForm(form);
             if (entity === 'fiado') normalizeFiadoForm(form);
+            else normalizePaymentRows(form);
             return updateComputedFields(button.closest('.modal-card'));
         }
         if (action === 'remove-row') {
             const rows = button.closest('[data-repeat]');
             const comboRows = rows.matches('[data-repeat="combo-items"]');
-            if (rows.children.length < 2 && !comboRows && !rows.matches('[data-repeat="purchase-items"], [data-repeat="purchase-payments"]')) {
+            const fiadoPaymentRows = rows.matches('[data-repeat="fiado-payments"]') && rows.closest('[data-client-payment-form], [data-payment-form][data-entity="fiado"]');
+            if (rows.children.length < 2 && !comboRows && !fiadoPaymentRows && !rows.matches('[data-repeat="purchase-items"], [data-repeat="purchase-payments"]')) {
                 const rowType = rows.dataset.repeat.includes('payment') ? 'pago' : rows.dataset.repeat.includes('input') ? 'insumo' : 'producto';
                 return toast(`Debe quedar al menos un ${rowType}.`, 'error');
             }
@@ -2700,6 +2762,9 @@
             if (comboRows) {
                 removeComboItemRow(rows, button.closest('.repeat-row'));
                 prepareComboForm(rows.closest('form'));
+            } else if (fiadoPaymentRows) {
+                removeFiadoPaymentRow(rows, button.closest('.repeat-row'));
+                normalizeFiadoForm(rows.closest('form'));
             } else {
                 button.closest('.repeat-row').remove();
             }
@@ -2786,6 +2851,9 @@
     });
 
     root.addEventListener('change', (event) => {
+        if (event.target.matches('[name="payment_currency"]') && event.target.closest('.payment-input-fiado')) {
+            updateFiadoPaymentRateReadOnly(event.target.closest('.payment-input-fiado'));
+        }
         if (event.target.matches('[data-fiado-report-form] [name="from_date"], [data-fiado-report-form] [name="to_date"]')) {
             updateFiadoReportDateConstraints(event.target.closest('[data-fiado-report-form]'));
             return;
