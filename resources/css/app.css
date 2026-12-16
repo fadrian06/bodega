@@ -288,7 +288,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .code-button:hover { text-decoration: underline; }
 .date-cell { color: #657369; font-size: 10px; white-space: nowrap; }
 .row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
-.product-row-actions { display: inline-grid; grid-template-columns: repeat(3, 29px); align-items: center; gap: 4px; }
+.product-row-actions, .combo-row-actions { display: inline-grid; grid-template-columns: repeat(3, 29px); align-items: center; gap: 4px; }
 .row-action { display: grid; width: 29px; height: 29px; place-items: center; border: 1px solid transparent; border-radius: 7px; color: #94a097; background: transparent; cursor: pointer; transition: .15s; }
 .row-action:hover { color: #3e7652; border-color: #e4eee3; background: #f5f9f3; }
 .row-action:disabled { opacity: .4; cursor: not-allowed; }
@@ -507,6 +507,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .product-movement-note { margin: 14px 22px 0; }
 .stock-movement-table table { min-width: 610px; }
 .stock-movement-table th:nth-child(3), .stock-movement-table td:nth-child(3), .stock-movement-table th:last-child, .stock-movement-table td:last-child { text-align: right; white-space: nowrap; }
+.combo-movement-components { padding: 0 22px 10px; color: #78867b; font-size: 10px; line-height: 1.7; }
 .stock-movement-in { color: #548365 !important; font-weight: 600; }
 .stock-movement-out { color: #bb6560 !important; font-weight: 600; }
 .balance-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 15px 22px 4px; padding: 12px 13px; border: 1px solid #ebefea; border-radius: 9px; background: #fbfcfa; }
@@ -936,6 +937,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     .product-movement-summary span { color: #9aa99f; }
     .product-movement-summary strong { color: #d9e3dc; }
     .product-movement-summary > div:first-child strong { color: #a2d0aa; }
+    .combo-movement-components { color: #aab8ae; }
     .combo-price-reference { border-color: #354139; background: #171f1a; }
     .combo-price-reference span, .combo-price-reference small { color: #9aa99f; }
     .combo-price-reference strong { color: #a2d0aa; }

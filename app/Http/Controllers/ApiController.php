@@ -121,6 +121,13 @@ final readonly class ApiController implements RequestHandlerInterface
                 $productName = text(['product_id' => $query['product_id'] ?? ''], 'product_id', 180);
                 respond(['history' => productStockMovements($pdo, $productName)]);
             }
+            if ($action === 'combo_movements' && $method === 'GET') {
+                requirePermission($pdo, 'combos');
+                $comboName = text(['combo_id' => $query['combo_id'] ?? ''], 'combo_id', 180);
+                $permissions = userPermissions($pdo, (string)$_SESSION['user_email']);
+                $history = comboStockMovements($pdo, $comboName);
+                respond(['history' => filterComboStockMovementsByPermissions($history, $permissions)]);
+            }
             if ($action === 'fiado_report' && $method === 'GET') {
                 requirePermission($pdo, 'fiados');
                 respond(['report' => fiadoReceivablesReport($pdo, [

@@ -1912,7 +1912,16 @@ function dashboardData(PDO $pdo): array
         $productStockByName[mb_strtolower((string)$product['product_key'])] = $product;
     }
     unset($product);
-    $combos = $pdo->query('SELECT name AS id, name, sale_price_usd, fiado_price_usd, available_to_customers FROM combos ORDER BY name')->fetchAll();
+    $combos = $pdo->query(<<<'SQL'
+        SELECT c.name AS id, c.name, c.sale_price_usd, c.fiado_price_usd, c.available_to_customers,
+               CASE WHEN NOT EXISTS (SELECT 1 FROM purchase_combos WHERE combo_name = c.name)
+                          AND NOT EXISTS (SELECT 1 FROM sale_combos WHERE combo_name = c.name)
+                          AND NOT EXISTS (SELECT 1 FROM fiado_combos WHERE combo_name = c.name)
+                          AND NOT EXISTS (SELECT 1 FROM withdrawal_combos WHERE combo_name = c.name)
+                    THEN 1 ELSE 0 END AS can_delete
+        FROM combos c
+        ORDER BY c.name
+        SQL)->fetchAll();
     $comboPurchaseCosts = $pdo->query(<<<'SQL'
         SELECT pci.combo_name,
                (CASE WHEN pci.currency = 'BS' THEN pci.subtotal / NULLIF(p.exchange_rate, 0) ELSE pci.subtotal END) / NULLIF(pci.quantity, 0) AS unit_cost_usd,
@@ -1941,6 +1950,7 @@ function dashboardData(PDO $pdo): array
     }
     foreach ($combos as &$combo) {
         $combo['available_to_customers'] = (int)$combo['available_to_customers'];
+        $combo['can_delete'] = (int)$combo['can_delete'];
         $lowestComboPurchase = $lowestComboPurchaseByName[mb_strtolower((string)$combo['name'])] ?? null;
         $combo['lowest_purchase_cost_usd'] = $lowestComboPurchase['cost_usd'] ?? null;
         $combo['lowest_purchase_supplier_name'] = $lowestComboPurchase['supplier_name'] ?? null;
@@ -2466,6 +2476,120 @@ function productStockMovements(PDO $pdo, string $productName): array
         'stock' => availableProductStock($pdo, $productName),
         'movements' => $movements,
     ];
+}
+
+function comboStockMovements(PDO $pdo, string $comboName): array
+{
+    $comboQuery = $pdo->prepare('SELECT name FROM combos WHERE name = ?');
+    $comboQuery->execute([$comboName]);
+    $comboName = $comboQuery->fetchColumn();
+    if ($comboName === false) {
+        throw new ApiException('El combo seleccionado ya no existe.', 404);
+    }
+    $comboName = (string)$comboName;
+
+    $componentQuery = $pdo->prepare(<<<'SQL'
+        SELECT product.name AS product_name, product.brand_name, product.presentation,
+               component.quantity
+        FROM combo_products component
+        JOIN products product ON product.name = component.product_name
+        WHERE component.combo_name = ?
+        ORDER BY product.name
+        SQL);
+    $componentQuery->execute([$comboName]);
+    $components = [];
+    foreach ($componentQuery->fetchAll() as $component) {
+        $component['quantity'] = (float)$component['quantity'];
+        $component['product_display'] = implode(' → ', array_values(array_filter(
+            [(string)($component['brand_name'] ?? ''), (string)$component['product_name'], (string)($component['presentation'] ?? '')],
+            static fn(string $part): bool => $part !== ''
+        )));
+        $components[] = $component;
+    }
+
+    $stmt = $pdo->prepare(<<<'SQL'
+        SELECT movement_date AS date, movement_type AS type, record_reference,
+               reason, counterparty, quantity
+        FROM (
+            SELECT purchase.date AS movement_date, purchase.time AS movement_time,
+                   'purchase' AS movement_type, purchase.id AS record_reference,
+                   NULL AS reason,
+                   COALESCE(NULLIF(supplier.name, ''), 'Proveedor no disponible') AS counterparty,
+                   item.quantity, item.id AS sort_id
+            FROM purchase_combos item
+            JOIN purchases purchase ON purchase.id = item.purchase_id
+            LEFT JOIN suppliers supplier ON supplier.rif = purchase.supplier_rif
+            WHERE item.combo_name = ?
+            UNION ALL
+            SELECT sale.date, '', 'sale', sale.id, NULL,
+                   COALESCE(NULLIF(sale.client_nickname, ''), 'Cliente no disponible'),
+                   item.quantity, item.id
+            FROM sale_combos item
+            JOIN sales sale ON sale.id = item.sale_id
+            WHERE item.combo_name = ?
+            UNION ALL
+            SELECT fiado.date, '', 'fiado', fiado.id, NULL,
+                   COALESCE(NULLIF(client.nickname, ''), 'Cliente no disponible'),
+                   item.quantity, item.id
+            FROM fiado_combos item
+            JOIN fiados fiado ON fiado.id = item.fiado_id
+            LEFT JOIN clients client ON client.nickname = fiado.client_nickname
+            WHERE item.combo_name = ?
+            UNION ALL
+            SELECT withdrawal.date, '', 'withdrawal', withdrawal.id,
+                   withdrawal.reason, NULL, item.quantity, item.id
+            FROM withdrawal_combos item
+            JOIN withdrawals withdrawal ON withdrawal.id = item.withdrawal_id
+            WHERE item.combo_name = ?
+        ) movements
+        ORDER BY movement_date, movement_time, sort_id, movement_type
+        SQL);
+    $stmt->execute(array_fill(0, 4, $comboName));
+
+    $reasonLabels = ['personal' => 'Consumo', 'gift' => 'Regalo', 'lost' => 'Extravío', 'damaged' => 'Dañado'];
+    $movements = [];
+    foreach ($stmt->fetchAll() as $row) {
+        $type = (string)$row['type'];
+        $reference = (string)$row['record_reference'];
+        $counterparty = (string)($row['counterparty'] ?? '');
+        $isDecrease = in_array($type, ['sale', 'fiado', 'withdrawal'], true);
+        $quantity = abs((float)$row['quantity']) * ($isDecrease ? -1 : 1);
+        $label = match ($type) {
+            'purchase' => "Compra a {$counterparty}",
+            'sale' => "Venta a {$counterparty}",
+            'fiado' => "Fiado de {$counterparty}",
+            'withdrawal' => 'Retiro por ' . ($reasonLabels[(string)$row['reason']] ?? 'Retiro'),
+            default => "Movimiento #{$reference}",
+        };
+        $movements[] = [
+            'type' => $type,
+            'date' => (string)$row['date'],
+            'label' => $label,
+            'quantity' => $quantity,
+        ];
+    }
+
+    return [
+        'combo' => ['name' => $comboName],
+        'available' => availableComboStock($pdo, $comboName),
+        'components' => $components,
+        'movements' => $movements,
+    ];
+}
+
+function filterComboStockMovementsByPermissions(array $history, array $permissions): array
+{
+    $movementPermissions = [
+        'purchase' => 'purchases',
+        'sale' => 'sales',
+        'fiado' => 'fiados',
+        'withdrawal' => 'withdrawals',
+    ];
+    $history['movements'] = array_values(array_filter(
+        $history['movements'],
+        static fn(array $movement): bool => in_array($movementPermissions[$movement['type']] ?? '', $permissions, true)
+    ));
+    return $history;
 }
 
 function availableProductStock(PDO $pdo, string $productName): float

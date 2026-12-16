@@ -1195,7 +1195,10 @@
             const customerAvailable = Number(item.available_to_customers) === 1;
             const salePrice = customerAvailable ? money(item.sale_price_usd) : '—';
             const fiadoPrice = customerAvailable ? money(item.fiado_price_usd) : '—';
-            return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>${customerAvailable ? 'Disponible para clientes' : 'Solo en compras'}</small><small>${countText(item.items.length, 'producto incluido', 'productos incluidos')}</small></span></td><td>${includedProducts}</td><td><span class="entity-primary">${purchaseCost}</span></td><td><span class="count-chip">${countText(item.available, 'combo', 'combos')}</span></td><td><strong class="price-cell">${salePrice}</strong></td><td><strong class="price-cell">${fiadoPrice}</strong></td><td>${rowActions('combo', item.id)}</td></tr>`;
+            const deleteAction = Number(item.can_delete) === 1
+                ? `<button class="row-action row-action-delete" data-action="delete" data-entity="combo" data-id="${escapeHtml(item.id)}" aria-label="Eliminar combo ${escapeHtml(item.name)}" title="Eliminar combo">${icon('trash', 16)}</button>`
+                : '<span aria-hidden="true"></span>';
+            return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.name)}</strong><small>${customerAvailable ? 'Disponible para clientes' : 'Solo en compras'}</small><small>${countText(item.items.length, 'producto incluido', 'productos incluidos')}</small></span></td><td>${includedProducts}</td><td><span class="entity-primary">${purchaseCost}</span></td><td><span class="count-chip">${countText(item.available, 'combo', 'combos')}</span></td><td><strong class="price-cell">${salePrice}</strong></td><td><strong class="price-cell">${fiadoPrice}</strong></td><td><div class="combo-row-actions"><button class="row-action" data-action="combo-movements" data-id="${escapeHtml(item.id)}" aria-label="Ver movimientos de cantidad de ${escapeHtml(item.name)}" title="Ver movimientos de cantidad">${icon('receipt', 16)}</button><button class="row-action" data-action="edit" data-entity="combo" data-id="${escapeHtml(item.id)}" aria-label="Editar combo ${escapeHtml(item.name)}" title="Editar combo ${escapeHtml(item.name)}">${icon('edit', 16)}</button>${deleteAction}</div></td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -1848,6 +1851,28 @@
         }
     }
 
+    async function showComboMovements(comboId) {
+        const combo = (state.data?.combos || []).find((item) => String(item.id) === String(comboId));
+        if (!combo) return toast('El combo ya no está disponible.', 'error');
+
+        try {
+            const response = await request(`${API}?action=combo_movements&combo_id=${encodeURIComponent(comboId)}`);
+            const history = response.history;
+            const rows = history.movements.length
+                ? history.movements.map((movement) => {
+                    const change = Number(movement.quantity);
+                    const changeClass = change > 0 ? 'stock-movement-in' : change < 0 ? 'stock-movement-out' : '';
+                    const signedChange = `${change > 0 ? '+' : change < 0 ? '−' : ''}${quantityText(Math.abs(change), comboId, 'combo')}`;
+                    return `<tr><td><span class="date-cell">${movement.date ? dateLabel(movement.date) : '—'}</span></td><td>${escapeHtml(movement.label)}</td><td class="${changeClass}">${signedChange}</td></tr>`;
+                }).join('')
+                : '<tr><td colspan="3">Todavía no hay movimientos registrados para este combo.</td></tr>';
+            const components = history.components.map((component) => `${escapeHtml(component.product_display || component.product_name)} × ${quantityText(component.quantity, component.product_name)}`).join('<br>') || 'Sin productos incluidos';
+            showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide product-movement-modal" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">MOVIMIENTOS DE CANTIDAD</span><h2>${escapeHtml(history.combo.name)}</h2><p>Movimientos registrados para este combo, según los permisos de tu rol.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><div class="details-body"><div class="product-movement-summary"><div><span>Combos disponibles</span><strong>${countText(history.available, 'combo', 'combos')}</strong></div><div><span>Productos incluidos actualmente</span><strong>${countText(history.components.length, 'producto', 'productos')}</strong></div></div><div class="info-callout product-movement-note">${icon('calendar', 17)}<span>La disponibilidad se calcula con las existencias de los productos incluidos; sus movimientos directos también pueden cambiarla. Este historial solo muestra las operaciones permitidas para tu rol.</span></div><div class="detail-section"><div class="section-divider"><span>Movimientos de cantidad</span><small>${countText(history.movements.length, 'movimiento', 'movimientos')}</small></div><div class="combo-movement-components">${components}</div><div class="table-scroll detail-table stock-movement-table"><table><thead><tr><th>FECHA</th><th>MOVIMIENTO</th><th>CANTIDAD</th></tr></thead><tbody>${rows}</tbody></table></div></div></div><div class="modal-footer detail-footer"><button class="button button-quiet" data-action="close-modal">Cerrar</button></div></section></div>`);
+        } catch (error) {
+            toast(error.message, 'error');
+        }
+    }
+
     function showModal(content, focusFirst = true) {
         dismissInterfaceTooltip();
         const overlay = document.querySelector('#overlay-root');
@@ -2486,6 +2511,7 @@
         if (action === 'delete') return deleteRecord(entity, id);
         if (action === 'details') return showDetails(entity, id);
         if (action === 'product-movements') return showProductMovements(id);
+        if (action === 'combo-movements') return showComboMovements(id);
         if (action === 'combine-fiados') {
             const fiado = itemFor('fiado', id);
             if (!fiado) return;

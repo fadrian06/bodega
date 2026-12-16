@@ -38,17 +38,19 @@ const context = {
 vm.runInNewContext(script, context);
 
 const combos = [
-    { id: 'z', name: 'Combo Z', available: 5, items: [], lowest_purchase_cost_usd: 2, lowest_purchase_supplier_name: 'Proveedor Z', lowest_purchase_exchange_rate: 0 },
-    { id: 'a', name: 'Combo A', available: 2, items: [], lowest_purchase_cost_usd: 3, lowest_purchase_supplier_name: 'Proveedor A', lowest_purchase_exchange_rate: 100 },
-    { id: 'empty', name: 'Combo Agotado', available: 0, items: [], lowest_purchase_cost_usd: 3, lowest_purchase_supplier_name: 'Proveedor A' },
-    { id: 'no-supplier', name: 'Combo sin proveedor', available: 1, items: [], lowest_purchase_cost_usd: 4, lowest_purchase_supplier_name: null },
+    { id: 'z', name: 'Combo Z', available: 5, can_delete: 1, items: [], lowest_purchase_cost_usd: 2, lowest_purchase_supplier_name: 'Proveedor Z', lowest_purchase_exchange_rate: 0 },
+    { id: 'a', name: 'Combo A', available: 2, can_delete: 1, items: [], lowest_purchase_cost_usd: 3, lowest_purchase_supplier_name: 'Proveedor A', lowest_purchase_exchange_rate: 100 },
+    { id: 'empty', name: 'Combo Agotado', available: 0, can_delete: 0, items: [], lowest_purchase_cost_usd: 3, lowest_purchase_supplier_name: 'Proveedor A' },
+    { id: 'no-supplier', name: 'Combo sin proveedor', available: 1, can_delete: 0, items: [], lowest_purchase_cost_usd: 4, lowest_purchase_supplier_name: null },
 ];
 
 const zeroRateMarkup = context.comboTableTest.comboTable([combos[0]]);
 assert.doesNotMatch(zeroRateMarkup, /Tasa Bs/);
 assert.match(zeroRateMarkup, /Proveedor Z/);
 assert.match(zeroRateMarkup, /\$\s?2/);
+assert.match(zeroRateMarkup, /class="combo-row-actions"><button class="row-action" data-action="combo-movements".*data-action="edit".*data-action="delete"/);
 assert.match(context.comboTableTest.comboTable([combos[1]]), /Tasa Bs 100/);
+assert.match(context.comboTableTest.comboTable([combos[2]]), /class="combo-row-actions"><button class="row-action" data-action="combo-movements".*data-action="edit".*<span aria-hidden="true"><\/span><\/div>/);
 
 assert.equal(typeof context.comboTableTest.comboStockStatus, 'function');
 assert.deepEqual(
