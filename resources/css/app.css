@@ -960,9 +960,10 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 }
 
 @media print {
-    body.printing-fiado-report, body.printing-fiado-report * { visibility: hidden !important; }
-    body.printing-fiado-report .fiado-report-panel, body.printing-fiado-report .fiado-report-panel * { visibility: visible !important; }
-    body.printing-fiado-report .fiado-report-panel { position: absolute !important; top: 0; left: 0; width: 100%; margin: 0; padding: 0; border: 0; color: #18221b !important; background: #fff !important; box-shadow: none; }
+    body.printing-fiado-report #app .app-shell > :not(.main-area), body.printing-fiado-report #app .main-area > :not(.page-content), body.printing-fiado-report #app .page-content > :not(.fiado-report-panel) { display: none !important; }
+    body.printing-fiado-report #app .app-shell, body.printing-fiado-report #app .main-area, body.printing-fiado-report #app .page-content { min-height: 0 !important; height: auto !important; margin: 0 !important; }
+    body.printing-fiado-report #app .page-content { width: auto; padding: 0; }
+    body.printing-fiado-report .fiado-report-panel { width: 100%; margin: 0; padding: 0; border: 0; color: #18221b !important; background: #fff !important; box-shadow: none; }
     body.printing-fiado-report .fiado-report-form, body.printing-fiado-report .fiado-report-print { display: none !important; }
     .fiado-report-panel .panel-heading p, .fiado-report-range, .fiado-report-accounts span { color: #536057 !important; }
     .fiado-report-summary > div { border-color: #b7c0b9; background: #fff !important; }

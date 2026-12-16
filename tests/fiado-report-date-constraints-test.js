@@ -19,6 +19,7 @@ const script = source.slice(0, source.indexOf(marker)) + `
         fiadoReportPanel,
         updateFiadoReportDateConstraints,
         setFiados(fiados) { state.data.fiados = fiados; },
+        setReport(report) { state.fiadoReport = report; },
     };
     return;
 })();`;
@@ -51,5 +52,25 @@ context.fiadoReportDateTest.setFiados([{ fiado_date: '2026-03-10' }]);
 const singleDayMarkup = context.fiadoReportDateTest.fiadoReportPanel();
 assert.match(singleDayMarkup, /name="from_date" type="date" value="2026-03-10" required\s+min="2026-03-10" max="2026-03-10"/);
 assert.match(singleDayMarkup, /name="to_date" type="date" value="2026-03-10" required\s+min="2026-03-10" max="2026-03-10"/);
+
+context.fiadoReportDateTest.setReport({
+    client_count: 1,
+    fiado_count: 2,
+    balance_usd: 9.5,
+    from_date: '2026-03-10',
+    to_date: '2026-03-10',
+    clients: [{
+        client_name: 'Ana',
+        fiado_count: 2,
+        balance_usd: 9.5,
+        fiados: [
+            { id: 42, fiado_date: '2026-03-10', balance_usd: 4.5 },
+            { id: 43, fiado_date: '2026-03-10', balance_usd: 5 },
+        ],
+    }],
+});
+const reportMarkup = context.fiadoReportDateTest.fiadoReportPanel();
+assert.match(reportMarkup, /<button[^>]*data-action="details" data-entity="fiado" data-id="42"[^>]*>Fiado #42/);
+assert.match(reportMarkup, /<button[^>]*data-action="details" data-entity="fiado" data-id="43"[^>]*>Fiado #43/);
 
 console.log('fiado-report-date-constraints-test-passed');
