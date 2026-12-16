@@ -1123,17 +1123,95 @@
         return sortItemsBySupplier(combos, direction);
     }
 
-    function fiadoReportPanel() {
+    function shiftDate(value, days) {
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(String(value || ''))) return '';
+        const date = new Date(`${value}T00:00:00Z`);
+        if (!Number.isFinite(date.getTime())) return '';
+        date.setUTCDate(date.getUTCDate() + days);
+        return date.toISOString().slice(0, 10);
+    }
+
+    function minimumDate(...values) {
+        return values.filter(Boolean).sort()[0] || '';
+    }
+
+    function maximumDate(...values) {
+        return values.filter(Boolean).sort().at(-1) || '';
+    }
+
+    function fiadoReportDateBounds() {
+        const dates = (state.data?.fiados || [])
+            .map((fiado) => String(fiado.fiado_date || ''))
+            .filter((date) => /^\d{4}-\d{2}-\d{2}$/.test(date))
+            .sort();
+        return { oldest: dates[0] || '', newest: dates[dates.length - 1] || '' };
+    }
+
+    function clampDate(value, minimum, maximum) {
+        const date = /^\d{4}-\d{2}-\d{2}$/.test(String(value || '')) ? String(value) : minimum;
+        return date < minimum ? minimum : date > maximum ? maximum : date;
+    }
+
+    function fiadoReportDates() {
         const today = localDateInputValue();
-        const dates = state.fiadoReportDates;
-        const fromDate = dates.from_date || `${today.slice(0, 7)}-01`;
-        const toDate = dates.to_date || today;
+        const reportDates = state.fiadoReportDates;
+        const bounds = fiadoReportDateBounds();
+        let fromDate = reportDates.from_date || `${today.slice(0, 7)}-01`;
+        let toDate = reportDates.to_date || today;
+        if (!bounds.oldest) return { ...bounds, fromDate, toDate };
+        if (bounds.oldest === bounds.newest) {
+            return { ...bounds, fromDate: bounds.oldest, toDate: bounds.newest };
+        }
+
+        fromDate = clampDate(fromDate, bounds.oldest, shiftDate(bounds.newest, -1));
+        toDate = clampDate(toDate, shiftDate(bounds.oldest, 1), bounds.newest);
+        if (fromDate >= toDate) {
+            fromDate = bounds.oldest;
+            toDate = bounds.newest;
+        }
+        return { ...bounds, fromDate, toDate };
+    }
+
+    function updateFiadoReportDateConstraints(form) {
+        const fromInput = form?.elements.from_date;
+        const toInput = form?.elements.to_date;
+        if (!fromInput || !toInput) return;
+
+        const { oldest, newest } = fiadoReportDateBounds();
+        if (!oldest || !newest) {
+            fromInput.min = '';
+            fromInput.max = '';
+            toInput.min = '';
+            toInput.max = '';
+            return;
+        }
+        fromInput.min = oldest;
+        toInput.max = newest;
+        if (oldest === newest) {
+            fromInput.max = newest;
+            toInput.min = oldest;
+            return;
+        }
+        fromInput.max = minimumDate(shiftDate(toInput.value, -1), shiftDate(newest, -1));
+        toInput.min = maximumDate(shiftDate(fromInput.value, 1), shiftDate(oldest, 1));
+    }
+
+    function fiadoReportPanel() {
+        const { oldest, newest, fromDate, toDate } = fiadoReportDates();
+        const fromMax = oldest === newest
+            ? newest
+            : minimumDate(shiftDate(toDate, -1), shiftDate(newest, -1));
+        const toMin = oldest === newest
+            ? oldest
+            : maximumDate(shiftDate(fromDate, 1), shiftDate(oldest, 1));
+        const fromOptions = oldest ? { min: oldest, max: fromMax } : {};
+        const toOptions = newest ? { min: toMin, max: newest } : {};
         const report = state.fiadoReport;
         const clients = report?.clients || [];
         const results = report
             ? `<div class="fiado-report-summary"><div><span>Clientes con saldo pendiente</span><strong>${number(report.client_count, 0)}</strong></div><div><span>Fiados por cobrar</span><strong>${number(report.fiado_count, 0)}</strong></div><div><span>Total pendiente</span><strong>${money(report.balance_usd)}</strong></div></div><p class="fiado-report-range">Fiados del ${dateLabel(report.from_date)} al ${dateLabel(report.to_date)}. Se descuentan todos los pagos registrados de esas cuentas.</p>${clients.length ? `<div class="table-scroll fiado-report-table"><table><thead><tr><th>CLIENTE</th><th>FIADOS PENDIENTES DEL RANGO</th><th>TOTAL QUE DEBE</th></tr></thead><tbody>${clients.map((client) => `<tr><td><span class="entity-primary"><strong>${escapeHtml(client.client_name)}</strong><small>${countText(client.fiado_count, 'fiado pendiente', 'fiados pendientes')}</small></span></td><td><div class="fiado-report-accounts">${client.fiados.map((fiado) => `<div><span>Fiado #${escapeHtml(fiado.id)} · ${dateLabel(fiado.fiado_date)}</span><strong>${money(fiado.balance_usd)}</strong></div>`).join('')}</div></td><td><strong class="price-cell">${money(client.balance_usd)}</strong></td></tr>`).join('')}</tbody></table></div>` : emptyState('credit', 'No hay saldos pendientes en este rango', 'Prueba con otras fechas o revisa los fiados registrados.')}`
             : '<p class="fiado-report-empty">Elige un rango para consultar cuánto deben los clientes por los fiados anotados en esas fechas.</p>';
-        return `<section class="panel fiado-report-panel"><div class="panel-heading"><div><h2>Listado de pagos pendientes</h2><p>Consulta cuánto debe cada cliente por sus fiados en un período.</p></div>${report ? `<button class="button button-outline fiado-report-print" type="button" data-action="print-fiado-report">${icon('receipt', 16)} Imprimir</button>` : ''}</div><form class="fiado-report-form" data-fiado-report-form><div class="fiado-report-dates">${field('from_date', 'Desde', fromDate, 'date')}${field('to_date', 'Hasta', toDate, 'date')}</div><button class="button button-primary" type="submit" ${state.fiadoReportLoading ? 'disabled aria-busy="true"' : ''}>${state.fiadoReportLoading ? 'Consultando…' : 'Generar listado'}</button></form>${state.fiadoReportError ? `<p class="form-error" role="alert">${escapeHtml(state.fiadoReportError)}</p>` : ''}<div class="fiado-report-results">${results}</div></section>`;
+        return `<section class="panel fiado-report-panel"><div class="panel-heading"><div><h2>Listado de pagos pendientes</h2><p>Consulta cuánto debe cada cliente por sus fiados en un período.</p></div>${report ? `<button class="button button-outline fiado-report-print" type="button" data-action="print-fiado-report">${icon('receipt', 16)} Imprimir</button>` : ''}</div><form class="fiado-report-form" data-fiado-report-form><div class="fiado-report-dates">${field('from_date', 'Desde', fromDate, 'date', fromOptions)}${field('to_date', 'Hasta', toDate, 'date', toOptions)}</div><button class="button button-primary" type="submit" ${state.fiadoReportLoading ? 'disabled aria-busy="true"' : ''}>${state.fiadoReportLoading ? 'Consultando…' : 'Generar listado'}</button></form>${state.fiadoReportError ? `<p class="form-error" role="alert">${escapeHtml(state.fiadoReportError)}</p>` : ''}<div class="fiado-report-results">${results}</div></section>`;
     }
 
     function summaryHint(view) {
@@ -1390,7 +1468,8 @@
         }
         const required = options.required === false ? '' : 'required';
         const placeholder = options.placeholder ? `placeholder="${escapeHtml(options.placeholder)}"` : '';
-        const min = options.min !== undefined ? `min="${options.min}"` : '';
+        const min = options.min !== undefined ? `min="${escapeHtml(options.min)}"` : '';
+        const max = options.max !== undefined ? `max="${escapeHtml(options.max)}"` : '';
         const step = options.step ? `step="${options.step}"` : '';
         const maxLength = options.maxLength && !decimal ? `maxlength="${options.maxLength}"` : '';
         const list = options.list ? `list="${options.list}"` : '';
@@ -1398,7 +1477,7 @@
         const dataAttributes = Object.entries(options.data || {}).map(([key, dataValue]) => `data-${key}="${escapeHtml(dataValue)}"`).join(' ');
         const hint = options.hint ? `<small class="field-hint">${options.hint}</small>` : '';
         const pattern = options.pattern && !decimal ? `pattern="${options.pattern}"` : '';
-        return `<label class="field"><span>${label}${options.required === false ? ' <i>(opcional)</i>' : ''}</span><input name="${name}" type="${type}" value="${escapeHtml(value)}" ${required} ${placeholder} ${min} ${step} ${maxLength} ${list} ${inputMode} ${dataAttributes} ${pattern}>${hint}</label>`;
+        return `<label class="field"><span>${label}${options.required === false ? ' <i>(opcional)</i>' : ''}</span><input name="${name}" type="${type}" value="${escapeHtml(value)}" ${required} ${placeholder} ${min} ${max} ${step} ${maxLength} ${list} ${inputMode} ${dataAttributes} ${pattern}>${hint}</label>`;
     }
 
     function selectField(name, label, options, selected = '', placeholder = 'Seleccionar', required = true) {
@@ -2654,6 +2733,10 @@
     });
 
     root.addEventListener('input', (event) => {
+        if (event.target.matches('[data-fiado-report-form] [name="from_date"], [data-fiado-report-form] [name="to_date"]')) {
+            updateFiadoReportDateConstraints(event.target.closest('[data-fiado-report-form]'));
+            return;
+        }
         if (event.target.matches('[data-search]')) {
             const search = event.target;
             const query = search.value;
@@ -2703,6 +2786,10 @@
     });
 
     root.addEventListener('change', (event) => {
+        if (event.target.matches('[data-fiado-report-form] [name="from_date"], [data-fiado-report-form] [name="to_date"]')) {
+            updateFiadoReportDateConstraints(event.target.closest('[data-fiado-report-form]'));
+            return;
+        }
         if (event.target.matches('[data-product-status-filter], [data-combo-status-filter]')) {
             const isComboFilter = event.target.matches('[data-combo-status-filter]');
             const changedStatus = event.target.value;
