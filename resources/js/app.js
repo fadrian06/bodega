@@ -246,7 +246,7 @@
         } catch {}
     }
 
-    let state = { view: savedView(), data: null, user: null, brandName: 'la bodeguita', exchangeRate: 36.5, csrf: '', googleClientId: '', googleNonce: '', query: '', productStatusFilter: ['available', 'low', 'empty'], productSupplierSortDirection: '', toastTimer: null, busy: false, fiadoReport: null, fiadoReportDates: {}, fiadoReportError: '', fiadoReportLoading: false };
+    let state = { view: savedView(), data: null, user: null, brandName: 'la bodeguita', exchangeRate: 36.5, csrf: '', googleClientId: '', googleNonce: '', query: '', productStatusFilter: ['available', 'low', 'empty'], productSupplierSortDirection: '', comboStatusFilter: ['available', 'low', 'empty'], comboSupplierSortDirection: '', toastTimer: null, busy: false, fiadoReport: null, fiadoReportDates: {}, fiadoReportError: '', fiadoReportLoading: false };
     let googleScriptPromise = null;
     let confirmationResolver = null;
     let confirmationPreviousFocus = null;
@@ -1057,20 +1057,25 @@
         const config = meta[view];
         const items = view === 'recipes' ? state.data?.productionRecipes || [] : state.data?.[view] || [];
         const query = normalizeSearchText(state.query.trim());
-        const statusFilteredItems = view === 'products' ? filterProductsByStatus(items, state.productStatusFilter) : items;
+        const statusFilteredItems = view === 'products'
+            ? filterProductsByStatus(items, state.productStatusFilter)
+            : view === 'combos' ? filterCombosByStatus(items, state.comboStatusFilter) : items;
         const filtered = query ? statusFilteredItems.filter((item) => normalizeSearchText(JSON.stringify(item)).includes(query)) : statusFilteredItems;
-        const displayedItems = view === 'products' ? sortProductsBySupplier(filtered, state.productSupplierSortDirection) : filtered;
-        const hasActiveFilter = view === 'products' && state.productStatusFilter.length < 3;
+        const displayedItems = view === 'products'
+            ? sortProductsBySupplier(filtered, state.productSupplierSortDirection)
+            : view === 'combos' ? sortCombosBySupplier(filtered, state.comboSupplierSortDirection) : filtered;
+        const hasActiveFilter = (view === 'products' && state.productStatusFilter.length < 3)
+            || (view === 'combos' && state.comboStatusFilter.length < 3);
         const label = config.singular[0].toUpperCase() + config.singular.slice(1);
         const createLabel = view === 'users' ? 'Registrar usuario' : view === 'products' ? 'Agregar producto' : view === 'brands' ? 'Agregar marca' : view === 'combos' ? 'Agregar combo' : view === 'recipes' ? 'Registrar receta' : view === 'categories' ? 'Agregar categoría' : view === 'purchases' ? 'Registrar compra' : view === 'sales' ? 'Registrar venta' : view === 'fiados' ? 'Anotar fiado' : view === 'withdrawals' ? 'Anotar retiro' : view === 'productions' ? 'Registrar producción' : view === 'suppliers' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : view === 'roles' ? 'Agregar rol' : `Nuevo ${config.singular}`;
         const createButton = `<button class="button button-primary" data-action="create" data-entity="${config.entity}">${icon('plus', 18)}<span>${createLabel}</span></button>`;
         const emptyAction = query || hasActiveFilter ? '' : `<button class="button button-primary button-small" data-action="create" data-entity="${config.entity}">${icon('plus', 16)} ${createLabel}</button>`;
-        const emptyTitle = query ? 'No encontramos resultados' : hasActiveFilter ? 'No hay productos con ese estado' : `Todavía no hay ${config.title.toLocaleLowerCase('es')}`;
-        const emptyDescription = query ? 'Prueba con otro término de búsqueda.' : hasActiveFilter ? 'Prueba con otro estado para ver más productos.' : view === 'purchases' ? 'Registra tu primera compra para empezar a llevar el control.' : view === 'sales' ? 'Registra tu primera venta para descontar productos del inventario y consultar el historial.' : view === 'fiados' ? 'Anota tu primer fiado para empezar a llevar el control.' : view === 'products' ? 'Agrega productos desde aquí o al registrar compras y producciones. Puedes indicar la cantidad disponible inicial y se actualizará con esos movimientos menos los fiados y retiros.' : view === 'combos' ? 'Agrega combos con productos existentes o escribe productos nuevos; su cantidad disponible se calcula automáticamente según lo que incluyen.' : view === 'withdrawals' ? 'Registra productos o combos que retires del inventario por consumo, regalo o extravío.' : view === 'productions' ? 'Registra lo que produces y usa recetas para reutilizar insumos.' : view === 'recipes' ? 'Crea recetas reutilizables con el producto que elaboras y sus insumos.' : `Crea tu primer ${config.singular} para empezar a llevar el control.`;
+        const emptyTitle = query ? 'No encontramos resultados' : hasActiveFilter ? `No hay ${view === 'combos' ? 'combos' : 'productos'} con ese estado` : `Todavía no hay ${config.title.toLocaleLowerCase('es')}`;
+        const emptyDescription = query ? 'Prueba con otro término de búsqueda.' : hasActiveFilter ? `Prueba con otro estado para ver más ${view === 'combos' ? 'combos' : 'productos'}.` : view === 'purchases' ? 'Registra tu primera compra para empezar a llevar el control.' : view === 'sales' ? 'Registra tu primera venta para descontar productos del inventario y consultar el historial.' : view === 'fiados' ? 'Anota tu primer fiado para empezar a llevar el control.' : view === 'products' ? 'Agrega productos desde aquí o al registrar compras y producciones. Puedes indicar la cantidad disponible inicial y se actualizará con esos movimientos menos los fiados y retiros.' : view === 'combos' ? 'Agrega combos con productos existentes o escribe productos nuevos; su cantidad disponible se calcula automáticamente según lo que incluyen.' : view === 'withdrawals' ? 'Registra productos o combos que retires del inventario por consumo, regalo o extravío.' : view === 'productions' ? 'Registra lo que produces y usa recetas para reutilizar insumos.' : view === 'recipes' ? 'Crea recetas reutilizables con el producto que elaboras y sus insumos.' : `Crea tu primer ${config.singular} para empezar a llevar el control.`;
         return `<section class="collection-heading"><div><div class="heading-kicker"><span>${icon(config.icon, 15)}</span> ADMINISTRACIÓN</div><h1>${config.title}</h1><p>${config.description}</p></div><div class="heading-actions">${createButton}</div></section>
             <section class="collection-summary"><div class="summary-intro"><span class="summary-icon">${icon(config.icon, 20)}</span><span><strong>${number(items.length, 0)} ${items.length === 1 ? config.singular : config.title.toLocaleLowerCase('es')}</strong><small>${summaryHint(view)}</small></span></div><div class="summary-count"><span class="summary-dot"></span>Información actualizada</div></section>
             ${view === 'fiados' ? fiadoReportPanel() : ''}
-            <section class="panel table-panel"><div class="table-toolbar"><div><h2>${view === 'purchases' ? 'Historial de compras' : view === 'fiados' ? 'Cuentas de clientes' : `Listado de ${config.title.toLocaleLowerCase('es')}`}</h2><p>${filtered.length} ${filtered.length === 1 ? label.toLocaleLowerCase('es') : config.title.toLocaleLowerCase('es')}</p></div><div class="table-toolbar-controls">${view === 'products' ? `<div class="table-filter" role="group" aria-label="Filtrar productos por estado"><label><input type="checkbox" data-product-status-filter value="available" ${state.productStatusFilter.includes('available') ? 'checked' : ''}><span>Disponible</span></label><label><input type="checkbox" data-product-status-filter value="low" ${state.productStatusFilter.includes('low') ? 'checked' : ''}><span>Por reponer</span></label><label><input type="checkbox" data-product-status-filter value="empty" ${state.productStatusFilter.includes('empty') ? 'checked' : ''}><span>Agotado</span></label></div>` : ''}<label class="table-search">${icon('search', 17)}<input type="search" placeholder="Buscar ${config.title.toLocaleLowerCase('es')}..." value="${escapeHtml(state.query)}" data-search aria-label="Buscar ${config.title.toLocaleLowerCase('es')}"></label></div></div>
+            <section class="panel table-panel"><div class="table-toolbar"><div><h2>${view === 'purchases' ? 'Historial de compras' : view === 'fiados' ? 'Cuentas de clientes' : `Listado de ${config.title.toLocaleLowerCase('es')}`}</h2><p>${filtered.length} ${filtered.length === 1 ? label.toLocaleLowerCase('es') : config.title.toLocaleLowerCase('es')}</p></div><div class="table-toolbar-controls">${view === 'products' || view === 'combos' ? `<div class="table-filter" role="group" aria-label="Filtrar ${view === 'combos' ? 'combos' : 'productos'} por estado"><label><input type="checkbox" data-${view === 'combos' ? 'combo' : 'product'}-status-filter value="available" ${(view === 'combos' ? state.comboStatusFilter : state.productStatusFilter).includes('available') ? 'checked' : ''}><span>Disponible</span></label><label><input type="checkbox" data-${view === 'combos' ? 'combo' : 'product'}-status-filter value="low" ${(view === 'combos' ? state.comboStatusFilter : state.productStatusFilter).includes('low') ? 'checked' : ''}><span>Por reponer</span></label><label><input type="checkbox" data-${view === 'combos' ? 'combo' : 'product'}-status-filter value="empty" ${(view === 'combos' ? state.comboStatusFilter : state.productStatusFilter).includes('empty') ? 'checked' : ''}><span>Agotado</span></label></div>` : ''}<label class="table-search">${icon('search', 17)}<input type="search" placeholder="Buscar ${config.title.toLocaleLowerCase('es')}..." value="${escapeHtml(state.query)}" data-search aria-label="Buscar ${config.title.toLocaleLowerCase('es')}"></label></div></div>
                 ${filtered.length ? renderTable(view, displayedItems) : emptyState(query ? 'search' : config.icon, emptyTitle, emptyDescription, emptyAction)}
             </section>`;
     }
@@ -1080,14 +1085,24 @@
         return stock < 1 ? 'empty' : stock < 5 ? 'low' : 'available';
     }
 
+    function comboStockStatus(combo) {
+        const available = Number(combo.available);
+        return available < 1 ? 'empty' : available < 5 ? 'low' : 'available';
+    }
+
     function filterProductsByStatus(products, status) {
         const selectedStatuses = Array.isArray(status) ? status : status === 'all' ? ['available', 'low', 'empty'] : [status];
         return products.filter((product) => selectedStatuses.includes(productStockStatus(product)));
     }
 
-    function sortProductsBySupplier(products, direction) {
-        if (!['asc', 'desc'].includes(direction)) return products;
-        return [...products].sort((left, right) => {
+    function filterCombosByStatus(combos, status) {
+        const selectedStatuses = Array.isArray(status) ? status : status === 'all' ? ['available', 'low', 'empty'] : [status];
+        return combos.filter((combo) => selectedStatuses.includes(comboStockStatus(combo)));
+    }
+
+    function sortItemsBySupplier(items, direction) {
+        if (!['asc', 'desc'].includes(direction)) return items;
+        return [...items].sort((left, right) => {
             const leftSupplier = String(left.lowest_purchase_supplier_name || '').trim();
             const rightSupplier = String(right.lowest_purchase_supplier_name || '').trim();
             if (!leftSupplier || !rightSupplier) {
@@ -1098,6 +1113,14 @@
             if (supplierOrder !== 0) return direction === 'desc' ? -supplierOrder : supplierOrder;
             return String(left.name || '').localeCompare(String(right.name || ''), 'es', { sensitivity: 'base' });
         });
+    }
+
+    function sortProductsBySupplier(products, direction) {
+        return sortItemsBySupplier(products, direction);
+    }
+
+    function sortCombosBySupplier(combos, direction) {
+        return sortItemsBySupplier(combos, direction);
     }
 
     function fiadoReportPanel() {
@@ -1162,11 +1185,13 @@
     }
 
     function comboTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>COMBO</th><th>LO QUE INCLUYE</th><th>COSTO MÁS BARATO</th><th>DISPONIBLES</th><th>PRECIO DE VENTA</th><th>PRECIO DE FIADO</th><th></th></tr></thead><tbody>${items.map((item) => {
+        const sortDirection = state.comboSupplierSortDirection;
+        const sortLabel = sortDirection === 'asc' ? 'Ordenar combos por proveedor del costo más barato de Z a A' : 'Ordenar combos por proveedor del costo más barato de A a Z';
+        return `<div class="table-scroll"><table><thead><tr><th>COMBO</th><th>LO QUE INCLUYE</th><th aria-sort="${sortDirection === 'asc' ? 'ascending' : sortDirection === 'desc' ? 'descending' : 'none'}"><button type="button" class="table-sort-button" data-action="sort-combos-by-supplier" title="Ordenar por proveedor del costo más barato" aria-label="${sortLabel}">COSTO MÁS BARATO <span aria-hidden="true">${sortDirection === 'asc' ? '↑' : sortDirection === 'desc' ? '↓' : '↕'}</span></button></th><th>DISPONIBLES</th><th>PRECIO DE VENTA</th><th>PRECIO DE FIADO</th><th></th></tr></thead><tbody>${items.map((item) => {
             const includedProducts = item.items.map((product) => `${escapeHtml(product.product_display || product.product_name)} × ${quantityText(product.quantity, product.product_key || product.product_name)}`).join('<br>');
             const purchaseCost = item.lowest_purchase_cost_usd == null
                 ? '<strong class="price-cell">—</strong>'
-                : `<strong class="price-cell">${money(item.lowest_purchase_cost_usd)}</strong><small>${escapeHtml(item.lowest_purchase_supplier_name || 'Proveedor no registrado')}</small><small>Tasa Bs ${number(item.lowest_purchase_exchange_rate, 2)} / $</small>`;
+                : `<strong class="price-cell">${money(item.lowest_purchase_cost_usd)}</strong><small>${escapeHtml(item.lowest_purchase_supplier_name || 'Proveedor no registrado')}</small>${Number(item.lowest_purchase_exchange_rate) > 0 ? `<small>Tasa Bs ${number(item.lowest_purchase_exchange_rate, 2)} / $</small>` : ''}`;
             const customerAvailable = Number(item.available_to_customers) === 1;
             const salePrice = customerAvailable ? money(item.sale_price_usd) : '—';
             const fiadoPrice = customerAvailable ? money(item.fiado_price_usd) : '—';
@@ -2355,7 +2380,7 @@
         try {
             await request(`${API}?action=logout`, { method: 'POST', body: JSON.stringify({}) });
             clearSavedView();
-            state = { view: 'dashboard', data: null, user: null, brandName: 'la bodeguita', csrf: '', query: '', productStatusFilter: ['available', 'low', 'empty'], productSupplierSortDirection: '', toastTimer: null, busy: false, fiadoReport: null, fiadoReportDates: {}, fiadoReportError: '', fiadoReportLoading: false };
+            state = { view: 'dashboard', data: null, user: null, brandName: 'la bodeguita', csrf: '', query: '', productStatusFilter: ['available', 'low', 'empty'], productSupplierSortDirection: '', comboStatusFilter: ['available', 'low', 'empty'], comboSupplierSortDirection: '', toastTimer: null, busy: false, fiadoReport: null, fiadoReportDates: {}, fiadoReportError: '', fiadoReportLoading: false };
             await boot();
             clearSavedScrollPositions();
         } catch (error) {
@@ -2419,13 +2444,16 @@
         const button = event.target.closest('[data-action]');
         if (!button) return;
         const { action, entity, id } = button.dataset;
-        if (action === 'sort-products-by-supplier') {
-            state.productSupplierSortDirection = state.productSupplierSortDirection === 'asc' ? 'desc' : 'asc';
+        if (action === 'sort-products-by-supplier' || action === 'sort-combos-by-supplier') {
+            const isComboSort = action === 'sort-combos-by-supplier';
+            const sortState = isComboSort ? 'comboSupplierSortDirection' : 'productSupplierSortDirection';
+            const view = isComboSort ? 'combos' : 'products';
+            state[sortState] = state[sortState] === 'asc' ? 'desc' : 'asc';
             const page = root.querySelector('.page-content');
             if (page) {
-                page.innerHTML = renderCollection('products');
+                page.innerHTML = renderCollection(view);
                 normalizeInterfaceCopy(page);
-                root.querySelector('[data-action="sort-products-by-supplier"]')?.focus();
+                root.querySelector(`[data-action="${action}"]`)?.focus();
             }
             return;
         }
@@ -2649,14 +2677,18 @@
     });
 
     root.addEventListener('change', (event) => {
-        if (event.target.matches('[data-product-status-filter]')) {
+        if (event.target.matches('[data-product-status-filter], [data-combo-status-filter]')) {
+            const isComboFilter = event.target.matches('[data-combo-status-filter]');
             const changedStatus = event.target.value;
-            state.productStatusFilter = Array.from(root.querySelectorAll('[data-product-status-filter]:checked'), (input) => input.value);
+            const filterSelector = isComboFilter ? '[data-combo-status-filter]' : '[data-product-status-filter]';
+            const view = isComboFilter ? 'combos' : 'products';
+            const filterState = isComboFilter ? 'comboStatusFilter' : 'productStatusFilter';
+            state[filterState] = Array.from(root.querySelectorAll(`${filterSelector}:checked`), (input) => input.value);
             const page = root.querySelector('.page-content');
             if (page) {
-                page.innerHTML = renderCollection('products');
+                page.innerHTML = renderCollection(view);
                 normalizeInterfaceCopy(page);
-                root.querySelector(`[data-product-status-filter="${changedStatus}"]`)?.focus();
+                root.querySelector(`${filterSelector}[value="${changedStatus}"]`)?.focus();
             }
             return;
         }
