@@ -87,6 +87,7 @@ assert.deepEqual(
 
 context.productTableTest.setState({ products }, ['available', 'low', 'empty'], 'asc');
 const sortedMarkup = context.productTableTest.renderCollection('products');
+assert.match(sortedMarkup, /data-action="print-products" aria-label="Imprimir listado de productos"/);
 assert.match(sortedMarkup, /<div class="table-filter" role="group" aria-label="Filtrar productos por estado">/);
 assert.match(sortedMarkup, /type="checkbox" data-product-status-filter value="available" checked><span>Disponible<\/span>/);
 assert.match(sortedMarkup, /type="checkbox" data-product-status-filter value="low" checked><span>Por reponer<\/span>/);

@@ -964,7 +964,38 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     .auth-note svg { color: #9ac2a0; }
 }
 
+@page product-combo-list { size: landscape; margin: 12mm; }
+
 @media print {
+    html.printing-products, html.printing-combos { page: product-combo-list; }
+    body.printing-products, body.printing-combos { background: #fff !important; }
+    body.printing-products #app .app-shell > :not(.main-area), body.printing-combos #app .app-shell > :not(.main-area), body.printing-products #app .main-area > :not(.page-content), body.printing-combos #app .main-area > :not(.page-content), body.printing-products #app .page-content > :not(.collection-heading):not(.table-panel), body.printing-combos #app .page-content > :not(.collection-heading):not(.table-panel) { display: none !important; }
+    body.printing-products #app .app-shell, body.printing-combos #app .app-shell, body.printing-products #app .main-area, body.printing-combos #app .main-area, body.printing-products #app .page-content, body.printing-combos #app .page-content { min-height: 0 !important; height: auto !important; margin: 0 !important; }
+    body.printing-products #app .main-area, body.printing-combos #app .main-area { width: auto; margin-left: 0; }
+    body.printing-products #app .page-content, body.printing-combos #app .page-content { width: auto; padding: 0; }
+    body.printing-products .collection-heading, body.printing-combos .collection-heading { margin: 0 0 12px; color: #18221b !important; }
+    body.printing-products .collection-heading .heading-actions, body.printing-combos .collection-heading .heading-actions, body.printing-products .table-toolbar-controls, body.printing-combos .table-toolbar-controls, body.printing-products .interface-tooltip, body.printing-combos .interface-tooltip { display: none !important; }
+    body.printing-products .collection-heading p, body.printing-combos .collection-heading p { color: #536057 !important; }
+    body.printing-products .table-panel, body.printing-combos .table-panel { overflow: visible; margin: 0; padding: 0; border: 0; color: #18221b !important; background: #fff !important; box-shadow: none; }
+    body.printing-products .table-toolbar, body.printing-combos .table-toolbar { min-height: 0; padding: 0 0 8px; }
+    body.printing-products .table-scroll, body.printing-combos .table-scroll { overflow: visible; }
+    body.printing-products .product-table, body.printing-combos .combo-table { width: 100%; min-width: 0; }
+    body.printing-products .product-table th:last-child, body.printing-products .product-table td:last-child, body.printing-combos .combo-table th:last-child, body.printing-combos .combo-table td:last-child { display: none; }
+    body.printing-products .table-sort-button span, body.printing-combos .table-sort-button span { display: none; }
+    body.printing-products th, body.printing-products td, body.printing-combos th, body.printing-combos td { padding: 7px 8px; border-color: #c5ccc6; color: #243128 !important; background: #fff !important; }
+    body.printing-products th, body.printing-combos th { font-size: 8px; }
+    body.printing-products td, body.printing-combos td { font-size: 9px; }
+    body.printing-products .entity-primary strong, body.printing-combos .entity-primary strong { overflow: visible; color: #243128 !important; text-overflow: clip; white-space: normal; }
+    body.printing-products .entity-primary small, body.printing-combos .entity-primary small { color: #536057 !important; }
+    body.printing-products .table-toolbar h2, body.printing-combos .table-toolbar h2 { color: #18221b !important; }
+    body.printing-products .table-toolbar p, body.printing-combos .table-toolbar p { color: #536057 !important; }
+    body.printing-products thead, body.printing-combos thead { display: table-header-group; }
+    body.printing-products tbody tr, body.printing-combos tbody tr { break-inside: avoid; page-break-inside: avoid; }
+    body.printing-products .stock-ok, body.printing-products .status-active, body.printing-products .status-paid, body.printing-combos .stock-ok, body.printing-combos .status-active, body.printing-combos .status-paid { color: #315d3d !important; background: #edf5ed !important; }
+    body.printing-products .stock-low, body.printing-products .status-pending, body.printing-products .status-partial, body.printing-combos .stock-low, body.printing-combos .status-pending, body.printing-combos .status-partial { color: #79552f !important; background: #fbf3e9 !important; }
+    body.printing-products .stock-empty, body.printing-products .status-inactive, body.printing-combos .stock-empty, body.printing-combos .status-inactive { color: #813d39 !important; background: #fcf0ef !important; }
+    body.printing-products .product-search-match, body.printing-combos .product-search-match { color: #624b12 !important; background: #fff0a8 !important; }
+
     body.printing-fiado-report #app .app-shell > :not(.main-area), body.printing-fiado-report #app .main-area > :not(.page-content), body.printing-fiado-report #app .page-content > :not(.fiado-report-panel) { display: none !important; }
     body.printing-fiado-report #app .app-shell, body.printing-fiado-report #app .main-area, body.printing-fiado-report #app .page-content { min-height: 0 !important; height: auto !important; margin: 0 !important; }
     body.printing-fiado-report #app .page-content { width: auto; padding: 0; }

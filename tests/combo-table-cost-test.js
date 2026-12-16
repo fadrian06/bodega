@@ -87,6 +87,7 @@ assert.deepEqual(
 
 context.comboTableTest.setState({ combos }, ['available', 'low', 'empty'], 'asc');
 const sortedMarkup = context.comboTableTest.renderCollection('combos');
+assert.match(sortedMarkup, /data-action="print-combos" aria-label="Imprimir listado de combos"/);
 assert.match(sortedMarkup, /role="group" aria-label="Filtrar combos por estado"/);
 assert.match(sortedMarkup, /type="checkbox" data-combo-status-filter value="available" checked><span>Disponible<\/span>/);
 assert.match(sortedMarkup, /type="checkbox" data-combo-status-filter value="low" checked><span>Por reponer<\/span>/);

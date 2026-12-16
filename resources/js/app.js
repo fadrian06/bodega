@@ -281,12 +281,26 @@
         alert: '<path d="m10.3 3.9-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3l-8-14a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/>',
         chevrondown: '<path d="m6 9 6 6 6-6"/>',
         receipt: '<path d="M4 3h16v18l-3-2-3 2-3-2-3 2-4-2V3Z"/><path d="M8 8h8M8 12h8M8 16h3"/>',
+        printer: '<path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/>',
         download: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/>',
         upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M12 16V4m-5 5 5-5 5 5"/>',
     };
 
     function icon(name, size = 20) {
         return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name] || icons.spark}</svg>`;
+    }
+
+    function printCollection(view) {
+        if (!['products', 'combos'].includes(view)) return;
+
+        const className = `printing-${view}`;
+        document.documentElement.classList.add(className);
+        document.body.classList.add(className);
+        window.addEventListener('afterprint', () => {
+            document.documentElement.classList.remove(className);
+            document.body.classList.remove(className);
+        }, { once: true });
+        return window.print();
     }
 
     function escapeHtml(value = '') {
@@ -1174,6 +1188,9 @@
         const label = config.singular[0].toUpperCase() + config.singular.slice(1);
         const createLabel = view === 'users' ? 'Registrar usuario' : view === 'products' ? 'Agregar producto' : view === 'brands' ? 'Agregar marca' : view === 'combos' ? 'Agregar combo' : view === 'recipes' ? 'Registrar receta' : view === 'categories' ? 'Agregar categoría' : view === 'purchases' ? 'Registrar compra' : view === 'sales' ? 'Registrar venta' : view === 'fiados' ? 'Anotar fiado' : view === 'withdrawals' ? 'Anotar retiro' : view === 'productions' ? 'Registrar producción' : view === 'suppliers' ? 'Agregar proveedor' : view === 'clients' ? 'Agregar cliente' : view === 'roles' ? 'Agregar rol' : `Nuevo ${config.singular}`;
         const createButton = `<button class="button button-primary" data-action="create" data-entity="${config.entity}">${icon('plus', 18)}<span>${createLabel}</span></button>`;
+        const printButton = ['products', 'combos'].includes(view)
+            ? `<button class="button button-outline" type="button" data-action="print-${view}" aria-label="Imprimir listado de ${view === 'products' ? 'productos' : 'combos'}">${icon('printer', 18)}<span>Imprimir</span></button>`
+            : '';
         const emptyAction = query || hasActiveFilter ? '' : `<button class="button button-primary button-small" data-action="create" data-entity="${config.entity}">${icon('plus', 16)} ${createLabel}</button>`;
         const emptyTitle = query ? 'No encontramos resultados' : hasActiveFilter
             ? `No hay ${view === 'combos' ? 'combos' : view === 'fiados' ? 'fiados' : 'productos'} con ese estado${view === 'fiados' ? ' de pago' : ''}`
@@ -1183,7 +1200,7 @@
             : view === 'purchases' ? 'Registra tu primera compra para empezar a llevar el control.' : view === 'sales' ? 'Registra tu primera venta para descontar productos del inventario y consultar el historial.' : view === 'fiados' ? 'Anota tu primer fiado para empezar a llevar el control.' : view === 'products' ? 'Agrega productos desde aquí o al registrar compras y producciones. Puedes indicar la cantidad disponible inicial y se actualizará con esos movimientos menos los fiados y retiros.' : view === 'combos' ? 'Agrega combos con productos existentes o escribe productos nuevos; su cantidad disponible se calcula automáticamente según lo que incluyen.' : view === 'withdrawals' ? 'Registra productos o combos que retires del inventario por consumo, regalo o extravío.' : view === 'productions' ? 'Registra lo que produces y usa recetas para reutilizar insumos.' : view === 'recipes' ? 'Crea recetas reutilizables con el producto que elaboras y sus insumos.' : `Crea tu primer ${config.singular} para empezar a llevar el control.`;
         const tableTitle = view === 'purchases' ? 'Historial de compras' : view === 'fiados' ? 'Historial de fiados' : `Listado de ${config.title.toLocaleLowerCase('es')}`;
         const searchLabel = view === 'fiados' ? 'historial de fiados' : config.title.toLocaleLowerCase('es');
-        return `<section class="collection-heading"><div><div class="heading-kicker"><span>${icon(config.icon, 15)}</span> ADMINISTRACIÓN</div><h1>${config.title}</h1><p>${config.description}</p></div><div class="heading-actions">${createButton}</div></section>
+        return `<section class="collection-heading"><div><div class="heading-kicker"><span>${icon(config.icon, 15)}</span> ADMINISTRACIÓN</div><h1>${config.title}</h1><p>${config.description}</p></div><div class="heading-actions">${printButton}${createButton}</div></section>
             <section class="collection-summary"><div class="summary-intro"><span class="summary-icon">${icon(config.icon, 20)}</span><span><strong>${number(items.length, 0)} ${items.length === 1 ? config.singular : config.title.toLocaleLowerCase('es')}</strong><small>${summaryHint(view)}</small></span></div><div class="summary-count"><span class="summary-dot"></span>Información actualizada</div></section>
             ${view === 'fiados' ? fiadoReportPanel() : ''}
             <section class="panel table-panel"><div class="table-toolbar"><div><h2>${tableTitle}</h2><p>${filtered.length} ${filtered.length === 1 ? label.toLocaleLowerCase('es') : config.title.toLocaleLowerCase('es')}</p></div><div class="table-toolbar-controls">${view === 'products' || view === 'combos' ? `<div class="table-filter" role="group" aria-label="Filtrar ${view === 'combos' ? 'combos' : 'productos'} por estado"><label><input type="checkbox" data-${view === 'combos' ? 'combo' : 'product'}-status-filter value="available" ${(view === 'combos' ? state.comboStatusFilter : state.productStatusFilter).includes('available') ? 'checked' : ''}><span>Disponible</span></label><label><input type="checkbox" data-${view === 'combos' ? 'combo' : 'product'}-status-filter value="low" ${(view === 'combos' ? state.comboStatusFilter : state.productStatusFilter).includes('low') ? 'checked' : ''}><span>Por reponer</span></label><label><input type="checkbox" data-${view === 'combos' ? 'combo' : 'product'}-status-filter value="empty" ${(view === 'combos' ? state.comboStatusFilter : state.productStatusFilter).includes('empty') ? 'checked' : ''}><span>Agotado</span></label></div>` : ''}${view === 'fiados' ? fiadoPaymentFilterMarkup() : ''}<label class="table-search">${icon('search', 17)}<input type="search" placeholder="Buscar ${searchLabel}..." value="${escapeHtml(state.query)}" data-search aria-label="Buscar en ${searchLabel}"></label></div></div>
@@ -1382,7 +1399,7 @@
         const sortDirection = state.comboSupplierSortDirection;
         const query = normalizeSearchText(state.query.trim());
         const sortLabel = sortDirection === 'asc' ? 'Ordenar combos por proveedor del costo más barato de Z a A' : 'Ordenar combos por proveedor del costo más barato de A a Z';
-        return `<div class="table-scroll"><table><thead><tr><th>COMBO</th><th>LO QUE INCLUYE</th><th aria-sort="${sortDirection === 'asc' ? 'ascending' : sortDirection === 'desc' ? 'descending' : 'none'}"><button type="button" class="table-sort-button" data-action="sort-combos-by-supplier" title="Ordenar por proveedor del costo más barato" aria-label="${sortLabel}">COSTO MÁS BARATO <span aria-hidden="true">${sortDirection === 'asc' ? '↑' : sortDirection === 'desc' ? '↓' : '↕'}</span></button></th><th>DISPONIBLES</th><th>PRECIO DE VENTA</th><th>PRECIO DE FIADO</th><th></th></tr></thead><tbody>${items.map((item) => {
+        return `<div class="table-scroll"><table class="combo-table"><thead><tr><th>COMBO</th><th>LO QUE INCLUYE</th><th aria-sort="${sortDirection === 'asc' ? 'ascending' : sortDirection === 'desc' ? 'descending' : 'none'}"><button type="button" class="table-sort-button" data-action="sort-combos-by-supplier" title="Ordenar por proveedor del costo más barato" aria-label="${sortLabel}">COSTO MÁS BARATO <span aria-hidden="true">${sortDirection === 'asc' ? '↑' : sortDirection === 'desc' ? '↓' : '↕'}</span></button></th><th>DISPONIBLES</th><th>PRECIO DE VENTA</th><th>PRECIO DE FIADO</th><th></th></tr></thead><tbody>${items.map((item) => {
             const products = item.items || [];
             const matchingProducts = query
                 ? products.map((product, index) => ({ product, index, matches: productDisplayMatchesQuery(product, query) }))
@@ -2811,6 +2828,7 @@
             window.addEventListener('afterprint', () => document.body.classList.remove('printing-fiado-report'), { once: true });
             return window.print();
         }
+        if (action === 'print-products' || action === 'print-combos') return printCollection(action === 'print-products' ? 'products' : 'combos');
         if (action === 'collect-client-fiados') return newClientFiadoPayment(id);
         if (action === 'new-payment') return newSimplePayment(entity, id);
         if (action === 'delete-payment') return deletePayment(entity, id);
