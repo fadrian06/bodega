@@ -286,6 +286,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .email-cell { color: #758279; font-size: 10px; }
 .code-button { padding: 0; border: 0; color: #3a7450; background: none; cursor: pointer; font-size: 11px; font-weight: 700; }
 .code-button:hover { text-decoration: underline; }
+.product-search-match { padding: .05em .18em; border-radius: 3px; color: #624b12; background: #fff0a8; font-weight: 600; }
 .date-cell { color: #657369; font-size: 10px; white-space: nowrap; }
 .row-actions { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; }
 .product-row-actions, .combo-row-actions { display: inline-grid; grid-template-columns: repeat(3, 29px); align-items: center; gap: 4px; }
@@ -857,6 +858,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     .table-search input { color: #e1e9e3; }
     thead { color: #a2b0a7; background: #202a23; }
     td { border-top-color: #303b33; color: #bdc9c1; }
+    .product-search-match { color: #f3dc8e; background: #51451d; }
     .entity-primary strong, .balance-cell, .price-cell, .stock-number { color: #dce6df; }
     .avatar-tone-0 { color: #abd5ae; background: #2a3d2c; }
     .avatar-tone-1 { color: #dec18d; background: #3a3224; }

@@ -12,13 +12,13 @@ const script = source.replace(marker, `
     state.data = {
         clients: [{ id: 'Felipe', nickname: 'Felipe' }],
         fiados: [
-            { id: 1, client_id: 'Felipe', client_name: 'Felipe', fiado_date: '2026-01-01', balance_usd: 30 },
-            { id: 2, client_id: 'Felipe', client_name: 'Felipe', fiado_date: '2026-01-02', balance_usd: 27.59 },
+            { id: 1, client_id: 'Felipe', client_name: 'Felipe', fiado_date: '2026-01-01', total_usd: 30, paid_usd: 0, balance_usd: 30, items: [], payments: [] },
+            { id: 2, client_id: 'Felipe', client_name: 'Felipe', fiado_date: '2026-01-02', total_usd: 27.59, paid_usd: 0, balance_usd: 27.59, items: [], payments: [] },
         ],
     };
     state.exchangeRate = 50;
     showModal = (content) => { globalThis.paymentModalMarkup = content; };
-    globalThis.paymentTest = { newClientFiadoPayment, newSimplePayment, updateComputedFields, normalizeFiadoForm, removeFiadoPaymentRow, money, clientTable, setUser(user) { state.user = user; } };
+    globalThis.paymentTest = { newClientFiadoPayment, newSimplePayment, showDetails, updateComputedFields, normalizeFiadoForm, removeFiadoPaymentRow, money, clientTable, setUser(user) { state.user = user; } };
     return;
 `);
 
@@ -83,8 +83,9 @@ function input(name) {
 }
 
 context.paymentTest.newClientFiadoPayment('Felipe');
-assert.match(context.paymentModalMarkup, /<span class="eyebrow">ANOTAR PAGOS<\/span><h2>Anotar pagos · Felipe<\/h2>/);
+assert.match(context.paymentModalMarkup, /<span class="eyebrow">FIADOS<\/span><h2>Anotar pagos · Felipe<\/h2>/);
 assert.doesNotMatch(context.paymentModalMarkup, /Cobrar|COBRO DE FIADOS/);
+assert.equal((context.paymentModalMarkup.match(/Anotar pagos/g) || []).length, 1);
 assert.match(context.paymentModalMarkup, /data-payment-balance-bs[^>]*>[^<]*Bs/);
 assert.match(context.paymentModalMarkup, /class="remove-row" data-action="remove-row" aria-label="Quitar pago"/);
 assert.doesNotMatch(context.paymentModalMarkup, /Tasa \$ → Bs <i>\(opcional\)<\/i>/);
@@ -213,10 +214,17 @@ context.paymentTest.removeFiadoPaymentRow(rowsWithTwoPayments, removedPaymentRow
 assert.deepEqual(rowsWithTwoPayments.children, [remainingPaymentRow]);
 
 context.paymentTest.newSimplePayment('fiado', 1);
+assert.match(context.paymentModalMarkup, /<span class="eyebrow">FIADOS<\/span><h2>Anotar pagos · Felipe<\/h2>/);
+assert.equal((context.paymentModalMarkup.match(/Anotar pagos/g) || []).length, 1);
 assert.match(context.paymentModalMarkup, /data-payment-balance-bs[^>]*>[^<]*Bs/);
 assert.match(context.paymentModalMarkup, /class="remove-row" data-action="remove-row" aria-label="Quitar pago"/);
 assert.doesNotMatch(context.paymentModalMarkup, /Tasa \$ → Bs <i>\(opcional\)<\/i>/);
 assert.equal(simpleBalance.textContent, context.paymentTest.money(30));
 assert.equal(simpleBalanceBs.textContent, context.paymentTest.money(30 * 50, 'BS'));
+
+context.paymentTest.showDetails('fiado', 1);
+assert.match(context.paymentModalMarkup, /data-action="new-payment" data-entity="fiado" data-id="1"[\s\S]*?Anotar pagos/);
+assert.doesNotMatch(context.paymentModalMarkup, /Registrar pago/);
+assert.equal((context.paymentModalMarkup.match(/Anotar pagos/g) || []).length, 1);
 
 console.log('client-fiado-payment-form-test-passed');

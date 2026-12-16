@@ -15,11 +15,12 @@ const script = source.slice(0, source.indexOf(marker)) + `
         comboStockStatus: typeof comboStockStatus === 'function' ? comboStockStatus : null,
         filterCombosByStatus: typeof filterCombosByStatus === 'function' ? filterCombosByStatus : null,
         sortCombosBySupplier: typeof sortCombosBySupplier === 'function' ? sortCombosBySupplier : null,
-        setState(data, statusFilter, sortDirection) {
+        setState(data, statusFilter, sortDirection, query = '') {
             state.data = data;
             state.user = { permissions: ['combos'] };
             state.comboStatusFilter = statusFilter;
             state.comboSupplierSortDirection = sortDirection;
+            state.query = query;
         },
     };
     return;
@@ -51,6 +52,24 @@ assert.match(zeroRateMarkup, /\$\s?2/);
 assert.match(zeroRateMarkup, /class="combo-row-actions"><button class="row-action" data-action="combo-movements".*data-action="edit".*data-action="delete"/);
 assert.match(context.comboTableTest.comboTable([combos[1]]), /Tasa Bs 100/);
 assert.match(context.comboTableTest.comboTable([combos[2]]), /class="combo-row-actions"><button class="row-action" data-action="combo-movements".*data-action="edit".*<span aria-hidden="true"><\/span><\/div>/);
+
+const comboWithProducts = {
+    ...combos[0],
+    id: 'products',
+    name: 'Combo con productos',
+    items: ['Pan', 'Arroz', 'Café molido', 'Leche entera', 'Azúcar'].map((productName) => ({
+        product_display: productName,
+        product_name: productName,
+        product_key: productName,
+        quantity: 1,
+    })),
+};
+context.comboTableTest.setState({ combos: [comboWithProducts] }, ['available', 'low', 'empty'], '', 'leche');
+const matchingProductsMarkup = context.comboTableTest.comboTable([comboWithProducts]);
+assert.match(matchingProductsMarkup, /<mark class="product-search-match">Leche<\/mark> entera/);
+assert.ok(matchingProductsMarkup.indexOf('<mark class="product-search-match">Leche</mark>') < matchingProductsMarkup.indexOf('Pan ×'));
+assert.match(matchingProductsMarkup, /2 productos más/);
+assert.doesNotMatch(matchingProductsMarkup, /Café molido|Azúcar/);
 
 assert.equal(typeof context.comboTableTest.comboStockStatus, 'function');
 assert.deepEqual(
