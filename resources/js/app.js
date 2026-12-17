@@ -716,7 +716,7 @@
 
     function updateQuantityLabel(row, productName, itemType = 'product') {
         const label = row?.querySelector('[data-quantity-label]');
-        if (label) label.textContent = row?.classList.contains('purchase-item-row') ? 'Cantidad' : quantityLabel(productName, itemType);
+        if (label) label.textContent = row?.classList.contains('purchase-item-row') || row?.classList.contains('fiado-item-row') ? 'Cantidad' : quantityLabel(productName, itemType);
         const costLabel = row?.querySelector('[data-cost-unit-label]');
         if (costLabel) costLabel.textContent = 'unitario';
         const purchaseCostLabel = row?.querySelector('[data-purchase-cost-label]');
@@ -741,13 +741,23 @@
     }
 
     function normalizeFiadoForm(form) {
+        const mode = customerPricingMode(form);
+        const priceLabel = mode === 'compra' ? 'Costo de compra ($)' : mode === 'venta' ? 'Precio de venta ($)' : 'Precio de fiado ($)';
         form?.querySelectorAll('.fiado-item-row').forEach((row, index) => {
+            if (index === 0) {
+                [['inventory_item', 'Descripción'], ['quantity', 'Cantidad'], ['unit_price_usd', priceLabel]].forEach(([name, text]) => {
+                    const fieldNode = row.querySelector(`[name="${name}"]`)?.closest('.field');
+                    if (!fieldNode || fieldNode.querySelector(':scope > span:first-child')) return;
+                    const label = document.createElement('span');
+                    label.textContent = text;
+                    if (name === 'quantity') label.dataset.quantityLabel = '';
+                    fieldNode.prepend(label);
+                });
+            }
             row.querySelectorAll('.field > span:first-child').forEach((label) => {
                 if (label.textContent.trim() === 'Producto o combo') label.textContent = 'Descripción';
                 if (index > 0) label.remove();
             });
-            const firstRowRemove = index === 0 ? row.querySelector('[data-action="remove-row"]') : null;
-            if (firstRowRemove) firstRowRemove.replaceWith(Object.assign(document.createElement('span'), { className: 'remove-row-placeholder' }));
         });
         form?.querySelectorAll('.fiado-item-row select option[value=""]').forEach((option) => {
             if (option.textContent.trim() === 'Seleccionar producto o combo') option.textContent = 'Seleccionar descripción';
@@ -757,7 +767,7 @@
     }
 
     function normalizePaymentRows(form) {
-        const keepFirstPaymentRemove = form?.matches('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-payment-form][data-entity="sale"]') || false;
+        const keepFirstPaymentRemove = form?.matches('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-payment-form][data-entity="sale"], [data-entity-form][data-entity="fiado"]') || false;
         const updateFiadoRate = form?.matches('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-entity-form][data-entity="fiado"]') || false;
         form?.querySelectorAll('.payment-input-row').forEach((row, index) => {
             if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
@@ -1827,6 +1837,14 @@
         row.remove();
     }
 
+    function removeFiadoItemRow(rows, row) {
+        if (rows.children.length === 1) {
+            row.outerHTML = fiadoItemRow();
+            return;
+        }
+        row.remove();
+    }
+
     function removeFiadoPaymentRow(rows, row) {
         if (rows.children.length === 1) {
             const rate = row.querySelector('[name="payment_exchange_rate"]')?.value || (state.exchangeRate ? String(state.exchangeRate) : '');
@@ -1952,11 +1970,11 @@
         const rows = item?.items?.length ? item.items : [{ product_id: '', quantity: 1, unit_price_usd: '' }];
         const advanceRate = state.exchangeRate ? String(state.exchangeRate) : '';
         const paymentTitle = item?.id ? 'Anotar pagos' : 'Adelantar pagos';
-        const payments = `<div class="section-divider"><span>${paymentTitle}</span><small>Opcional</small></div><div class="repeat-rows" data-repeat="fiado-payments">${paymentInputRow('fiado', advanceRate)}</div>${batchAddControl('add-fiado-payment', 'pago')}`;
-        return `<input type="hidden" name="id" value="${item?.id || ''}"><datalist id="fiado-client-suggestions">${clientSuggestions}</datalist><div class="form-grid">${field('client_id', 'Cliente', item?.client_id || '', 'text', { placeholder: 'Escribe o elige un apodo', list: 'fiado-client-suggestions', maxLength: 80, hint: 'Si escribes un apodo nuevo, se agregará al listado de Clientes.' })}${field('fiado_date', 'Fecha del fiado', item?.fiado_date || new Date().toISOString().slice(0, 10), 'date')}</div><div class="section-divider"><span>Productos fiados</span><small class="fiado-stock-note">La cantidad disponible se reduce con ventas, insumos, fiados y retiros.</small><small class="customer-pricing-hint" data-customer-pricing-hint>El precio sugerido del catálogo se puede editar en esta operación.</small></div><div class="repeat-rows" data-repeat="fiado-items">${rows.map((row, index) => fiadoItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-fiado-item', 'producto')}<div class="form-total" data-fiado-total><span>Total del fiado</span><strong>$0.00</strong></div>${payments}`;
+        const payments = `<div class="section-divider"><span>${paymentTitle}</span><small>Opcional</small></div><div class="repeat-rows" data-repeat="fiado-payments">${paymentInputRow('fiado', advanceRate, false, true)}</div>${batchAddControl('add-fiado-payment', 'pago')}`;
+        return `<input type="hidden" name="id" value="${item?.id || ''}"><datalist id="fiado-client-suggestions">${clientSuggestions}</datalist><div class="form-grid">${field('client_id', 'Cliente', item?.client_id || '', 'text', { placeholder: 'Escribe o elige un apodo', list: 'fiado-client-suggestions', maxLength: 80, hint: 'Si escribes un apodo nuevo, se agregará al listado de Clientes.' })}${field('fiado_date', 'Fecha del fiado', item?.fiado_date || new Date().toISOString().slice(0, 10), 'date')}</div><div class="section-divider"><span>Productos fiados</span><small class="fiado-stock-note">La cantidad disponible se reduce con ventas, insumos, fiados y retiros.</small><small class="customer-pricing-hint" data-customer-pricing-hint>El precio sugerido del catálogo se puede editar en esta operación.</small></div><div class="repeat-rows" data-repeat="fiado-items">${rows.map((row) => fiadoItemRow(row)).join('')}</div>${batchAddControl('add-fiado-item', 'producto')}<div class="form-total" data-fiado-total><span>Total del fiado</span><strong>$0.00</strong></div>${payments}`;
     }
 
-    function fiadoItemRow(row = {}, removable = true) {
+    function fiadoItemRow(row = {}) {
         const selectedItem = row.item_type === 'combo'
             ? (state.data.combos || []).find((combo) => combo.name === row.product_id)
             : productByDescription(row.product_id);
@@ -1970,9 +1988,9 @@
             const value = inventoryValue(option.type, option.name);
             return `<option value="${escapeHtml(value)}" ${value === selected ? 'selected' : ''}>${escapeHtml(option.label)}</option>`;
         }).join('');
-        const removeControl = removable ? `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button>` : '<span class="remove-row-placeholder" aria-hidden="true"></span>';
+        const removeControl = `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button>`;
         const unitPrice = row.unit_price_usd !== '' && row.unit_price_usd != null ? row.unit_price_usd : selectedItem ? currentPrice : '';
-        return `<div class="repeat-row fiado-item-row"><label class="field"><span>Descripción</span><select name="inventory_item" required><option value="">Seleccionar descripción</option>${options.some((option) => option.type === 'product') ? `<optgroup label="Productos">${optionMarkup('product')}</optgroup>` : ''}${options.some((option) => option.type === 'combo') ? `<optgroup label="Combos">${optionMarkup('combo')}</optgroup>` : ''}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label><label class="field"><span data-quantity-label>${quantityLabel(row.product_id, row.item_type)}</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.000001" step="any" required></label>${field('unit_price_usd', 'Precio de fiado ($)', unitPrice, 'number', { required: false })}${removeControl}</div>`;
+        return `<div class="repeat-row fiado-item-row"><label class="field"><span>Descripción</span><select name="inventory_item" required><option value="">Seleccionar descripción</option>${options.some((option) => option.type === 'product') ? `<optgroup label="Productos">${optionMarkup('product')}</optgroup>` : ''}${options.some((option) => option.type === 'combo') ? `<optgroup label="Combos">${optionMarkup('combo')}</optgroup>` : ''}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label><label class="field"><span data-quantity-label>Cantidad</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.000001" step="any" required></label>${field('unit_price_usd', 'Precio de fiado ($)', unitPrice, 'number', { required: false })}${removeControl}</div>`;
     }
 
     function productionForm(item) {
@@ -2967,8 +2985,9 @@
         if (action === 'remove-row') {
             const rows = button.closest('[data-repeat]');
             const comboRows = rows.matches('[data-repeat="combo-items"]');
-            const fiadoPaymentRows = rows.matches('[data-repeat="fiado-payments"]') && rows.closest('[data-client-payment-form], [data-payment-form][data-entity="fiado"]');
-            if (rows.children.length < 2 && !comboRows && !fiadoPaymentRows && !rows.matches('[data-repeat="purchase-items"], [data-repeat="purchase-payments"]')) {
+            const fiadoItemRows = rows.matches('[data-repeat="fiado-items"]');
+            const fiadoPaymentRows = rows.matches('[data-repeat="fiado-payments"]') && rows.closest('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-entity-form][data-entity="fiado"]');
+            if (rows.children.length < 2 && !comboRows && !fiadoItemRows && !fiadoPaymentRows && !rows.matches('[data-repeat="purchase-items"], [data-repeat="purchase-payments"]')) {
                 const rowType = rows.dataset.repeat.includes('payment') ? 'pago' : rows.dataset.repeat.includes('input') ? 'insumo' : 'producto';
                 return toast(`Debe quedar al menos un ${rowType}.`, 'error');
             }
@@ -2976,6 +2995,9 @@
             if (comboRows) {
                 removeComboItemRow(rows, button.closest('.repeat-row'));
                 prepareComboForm(rows.closest('form'));
+            } else if (fiadoItemRows) {
+                removeFiadoItemRow(rows, button.closest('.repeat-row'));
+                normalizeFiadoForm(rows.closest('form'));
             } else if (fiadoPaymentRows) {
                 removeFiadoPaymentRow(rows, button.closest('.repeat-row'));
                 normalizeFiadoForm(rows.closest('form'));

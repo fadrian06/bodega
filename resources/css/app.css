@@ -470,7 +470,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .payment-input-sale, .payment-input-fiado { grid-template-columns: minmax(0, 1fr) minmax(75px, .45fr) minmax(120px, .7fr) 25px; }
 .fiado-item-row { grid-template-columns: minmax(160px, 1fr) minmax(75px, .48fr) minmax(110px, .75fr) 25px; padding-bottom: 20px; }
 .fiado-item-row .stock-hint { left: 10px; }
-.fiado-item-row .remove-row, .fiado-item-row .remove-row-placeholder { align-self: center; }
+.fiado-item-row .remove-row, .fiado-item-row .remove-row-placeholder { align-self: end; margin-bottom: 1px; }
 .combo-item-row { grid-template-columns: minmax(180px, 1fr) minmax(120px, .6fr) 25px; padding-bottom: 11px; }
 .combo-item-row .remove-row, .combo-item-row .remove-row-placeholder { align-self: center; }
 .combo-item-row:first-child .remove-row { height: 34px; align-self: end; }
