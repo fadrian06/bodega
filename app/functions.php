@@ -227,7 +227,7 @@ function ensureSalesSchema(PDO $pdo): void
                 CREATE TABLE IF NOT EXISTS sales (
                     id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
                     date DATE NOT NULL,
-                    client_nickname VARCHAR(80) NOT NULL,
+                    client_nickname VARCHAR(80) NULL,
                     PRIMARY KEY (id),
                     KEY idx_sales_date (date),
                     KEY idx_sales_client (client_nickname),
@@ -290,6 +290,7 @@ function ensureSalesSchema(PDO $pdo): void
         foreach ($tables as $table) {
             $pdo->exec($table);
         }
+        ensureSalesClientOptional($pdo);
         return;
     }
 
@@ -297,7 +298,7 @@ function ensureSalesSchema(PDO $pdo): void
         CREATE TABLE IF NOT EXISTS sales (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             date TEXT NOT NULL,
-            client_nickname TEXT NOT NULL REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT
+            client_nickname TEXT NULL REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT
         );
         CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(date);
         CREATE INDEX IF NOT EXISTS idx_sales_client ON sales(client_nickname);
@@ -336,6 +337,64 @@ function ensureSalesSchema(PDO $pdo): void
         );
         CREATE INDEX IF NOT EXISTS idx_sale_combo_products_product ON sale_combo_products(product_name);
         SQL);
+    ensureSalesClientOptional($pdo);
+}
+
+function ensureSalesClientOptional(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $column = $pdo->prepare(<<<'SQL'
+            SELECT IS_NULLABLE
+            FROM information_schema.columns
+            WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?
+            SQL);
+        $column->execute(['sales', 'client_nickname']);
+        if ($column->fetchColumn() === 'NO') {
+            $pdo->exec('ALTER TABLE sales MODIFY client_nickname VARCHAR(80) NULL');
+        }
+        return;
+    }
+
+    $column = null;
+    foreach ($pdo->query('PRAGMA table_info(sales)')->fetchAll() as $candidate) {
+        if ($candidate['name'] === 'client_nickname') {
+            $column = $candidate;
+            break;
+        }
+    }
+    if ($column === null || (int)$column['notnull'] === 0) {
+        return;
+    }
+
+    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
+    if ($foreignKeysEnabled) {
+        $pdo->exec('PRAGMA foreign_keys = OFF');
+    }
+    try {
+        $pdo->beginTransaction();
+        $pdo->exec(<<<'SQL'
+            CREATE TABLE sales_nullable (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                date TEXT NOT NULL,
+                client_nickname TEXT NULL REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT
+            )
+            SQL);
+        $pdo->exec('INSERT INTO sales_nullable(id, date, client_nickname) SELECT id, date, client_nickname FROM sales');
+        $pdo->exec('DROP TABLE sales');
+        $pdo->exec('ALTER TABLE sales_nullable RENAME TO sales');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(date)');
+        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_sales_client ON sales(client_nickname)');
+        $pdo->commit();
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    } finally {
+        if ($foreignKeysEnabled) {
+            $pdo->exec('PRAGMA foreign_keys = ON');
+        }
+    }
 }
 
 function ensureWithdrawalSchema(PDO $pdo): void
@@ -4599,7 +4658,7 @@ function saveSale(PDO $pdo, array $data): int
         $existingCombos->execute([$id]);
         $existingComboNames = array_map('strval', $existingCombos->fetchAll(PDO::FETCH_COLUMN));
     }
-    $clientNickname = text($data, 'client_id', 80);
+    $clientNickname = text($data, 'client_id', 80, false);
     $date = validDate($data, 'sale_date');
     $items = $data['items'] ?? [];
     if (!is_array($items) || count($items) < 1 || count($items) > 100) {
@@ -4622,8 +4681,8 @@ function saveSale(PDO $pdo, array $data): int
 
     $pdo->beginTransaction();
     try {
-        $pricingMode = getClientPricingMode($pdo, $clientNickname);
-        $clientValue = $clientNickname;
+        $pricingMode = $clientNickname === '' ? 'normal' : getClientPricingMode($pdo, $clientNickname);
+        $clientValue = $clientNickname === '' ? null : $clientNickname;
         if ($id > 0) {
             $exists = $pdo->prepare('SELECT id FROM sales WHERE id = ?');
             $exists->execute([$id]);

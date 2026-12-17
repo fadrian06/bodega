@@ -484,11 +484,22 @@
     function prepareSaleForm(form) {
         if (!form) return;
         form.querySelectorAll('.sale-item-row').forEach((row, index) => {
-            if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
+            if (index === 0) {
+                [['inventory_item', 'Descripción'], ['quantity', 'Cantidad'], ['unit_price_usd', 'Precio']].forEach(([name, text]) => {
+                    const fieldNode = row.querySelector(`[name="${name}"]`)?.closest('.field');
+                    if (!fieldNode || fieldNode.querySelector(':scope > span:first-child')) return;
+                    const label = document.createElement('span');
+                    label.textContent = text;
+                    if (name === 'quantity') label.dataset.quantityLabel = '';
+                    fieldNode.prepend(label);
+                });
+            } else {
+                row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
+            }
+            const selected = parseInventoryValue(row.querySelector('[name="inventory_item"]')?.value || '');
+            updateQuantityLabel(row, selected.name, selected.item_type);
         });
-        form.querySelectorAll('.payment-input-sale').forEach((row, index) => {
-            if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
-        });
+        normalizePaymentRows(form);
         updateCustomerPricing(form);
     }
 
@@ -525,13 +536,7 @@
             priceInput.required = mode === 'normal' && operation === 'sale';
             if (resetPrices || mode !== 'normal') priceInput.value = price == null ? '' : String(price);
             const label = priceInput.closest('.field')?.querySelector('span:first-child');
-            if (label) {
-                label.textContent = operation === 'fiado'
-                    ? 'Precio'
-                    : mode === 'compra'
-                        ? 'Costo de compra ($)'
-                        : 'Precio de venta ($)';
-            }
+            if (label) label.textContent = 'Precio';
         });
         const hint = form.querySelector('[data-customer-pricing-hint]');
         if (hint) {
@@ -766,7 +771,7 @@
     }
 
     function normalizePaymentRows(form) {
-        const keepFirstPaymentRemove = form?.matches('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-payment-form][data-entity="sale"], [data-entity-form][data-entity="fiado"]') || false;
+        const keepFirstPaymentRemove = form?.matches('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-payment-form][data-entity="sale"], [data-entity-form][data-entity="fiado"], [data-entity-form][data-entity="sale"]') || false;
         const updateFiadoRate = form?.matches('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-entity-form][data-entity="fiado"]') || false;
         form?.querySelectorAll('.payment-input-row').forEach((row, index) => {
             if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
@@ -1586,9 +1591,26 @@
     }
 
     function saleTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>CLIENTE</th><th>FECHA</th><th>PRODUCTOS / COMBOS</th><th>TOTAL</th><th>ESTADO</th><th></th></tr></thead><tbody>${items.map((item) => {
-            const descriptions = item.items.map((row) => `${escapeHtml(row.description)} × ${quantityText(row.quantity, row.description, row.item_type)}`).join('<br>');
-            return `<tr><td><strong>${escapeHtml(item.client_name || 'Cliente histórico')}</strong></td><td><span class="date-cell">${dateLabel(item.sale_date)}</span></td><td><span class="entity-primary"><strong>${countText(item.item_count, 'producto', 'productos')}</strong><small>${descriptions}</small></span></td><td><strong class="price-cell">${money(item.total_usd)}</strong></td><td><span class="status-pill status-paid"><i></i>Pagada</span></td><td>${rowActions('sale', item.id, true)}</td></tr>`;
+        const query = normalizeSearchText(state.query.trim());
+        return `<div class="table-scroll"><table><thead><tr><th>CLIENTE</th><th>FECHA</th><th>PRODUCTOS</th><th>TOTAL</th><th></th></tr></thead><tbody>${items.map((item) => {
+            const productItems = item.items || [];
+            const matchingProducts = query
+                ? productItems.map((row, index) => ({ row, index, matches: productDisplayMatchesQuery(row, query) }))
+                    .sort((left, right) => Number(right.matches) - Number(left.matches) || left.index - right.index)
+                    .map(({ row }) => row)
+                : productItems;
+            const visibleProducts = matchingProducts.slice(0, 3);
+            const descriptions = visibleProducts.map((row) => {
+                const productName = row.product_display || row.description || row.product_name || '';
+                const displayedName = productDisplayMatchesQuery(row, query)
+                    ? highlightSearchMatch(productName, query)
+                    : escapeHtml(productName);
+                return `${displayedName} × ${quantityText(row.quantity, row.description || row.product_id, row.item_type)}`;
+            }).join('<br>');
+            const remainingProducts = productItems.length - visibleProducts.length;
+            const moreProducts = remainingProducts > 0 ? `<br>${countText(remainingProducts, 'producto más', 'productos más')}` : '';
+            const productCount = Number(item.item_count ?? productItems.length);
+            return `<tr><td><span class="entity-primary"><strong>${escapeHtml(item.client_name || '—')}</strong><small>${countText(productCount, 'producto vendido', 'productos vendidos')}</small></span></td><td><span class="date-cell">${dateLabel(item.sale_date)}</span></td><td><span class="entity-primary"><small>${descriptions}${moreProducts}</small></span></td><td><strong class="price-cell">${money(item.total_usd)}</strong></td><td>${rowActions('sale', item.id, true)}</td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -1616,7 +1638,8 @@
             const combineButton = matchingFiados.length > 1
                 ? `<button type="button" class="row-action" data-action="combine-fiados" data-id="${escapeHtml(item.id)}" aria-label="Combinar fiados" title="Combinar fiados">${icon('merge', 16)}</button>`
                 : '';
-            return `<tr><td><div class="entity-cell"><span class="table-avatar avatar-tone-${toneIndex(item.client_id)}">${escapeHtml(initials(item.client_name))}</span><span class="entity-primary"><strong>${escapeHtml(item.client_name)}</strong></span></div></td><td><span class="date-cell">${dateLabel(item.fiado_date)}</span></td><td><span class="entity-primary"><small>${products}${moreProducts}</small></span></td><td><strong class="price-cell">${money(item.total_usd)}</strong></td><td>${paidStatus}</td><td>${rowActions('fiado', item.id, true, item.balance_usd, combineButton)}</td></tr>`;
+            const productCount = Number(item.item_count ?? productItems.length);
+            return `<tr><td><div class="entity-cell"><span class="table-avatar avatar-tone-${toneIndex(item.client_id)}">${escapeHtml(initials(item.client_name))}</span><span class="entity-primary"><strong>${escapeHtml(item.client_name)}</strong><small>${countText(productCount, 'producto fiado', 'productos fiados')}</small></span></div></td><td><span class="date-cell">${dateLabel(item.fiado_date)}</span></td><td><span class="entity-primary"><small>${products}${moreProducts}</small></span></td><td><strong class="price-cell">${money(item.total_usd)}</strong></td><td>${paidStatus}</td><td>${rowActions('fiado', item.id, true, item.balance_usd, combineButton)}</td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -1844,6 +1867,25 @@
         row.remove();
     }
 
+    function removeSaleItemRow(rows, row) {
+        if (rows.children.length === 1) {
+            row.outerHTML = saleItemRow();
+            return;
+        }
+        row.remove();
+    }
+
+    function removeSalePaymentRow(rows, row) {
+        if (rows.children.length === 1) {
+            const rate = row.querySelector('[name="payment_exchange_rate"]')?.value || (state.exchangeRate ? String(state.exchangeRate) : '');
+            const currency = row.querySelector('[name="payment_currency"]')?.value;
+            const required = Boolean(row.querySelector('[name="payment_amount"]')?.required);
+            row.outerHTML = paymentInputRow('sale', rate, required, true, { currency });
+            return;
+        }
+        row.remove();
+    }
+
     function removeFiadoPaymentRow(rows, row) {
         if (rows.children.length === 1) {
             const rate = row.querySelector('[name="payment_exchange_rate"]')?.value || (state.exchangeRate ? String(state.exchangeRate) : '');
@@ -1903,7 +1945,7 @@
         const clientSuggestions = (state.data.clients || []).map((client) => `<option value="${escapeHtml(client.nickname)}"></option>`).join('');
         const rate = state.exchangeRate ? String(state.exchangeRate) : '';
         const paymentRows = `<div class="section-divider"><span>Pagos de la venta</span><small>El total debe quedar pagado</small></div><div class="repeat-rows" data-repeat="sale-payments">${paymentInputRow('sale', rate, !item?.id)}</div>${batchAddControl('add-sale-payment', 'pago')}`;
-        return `<input type="hidden" name="id" value="${item?.id || ''}"><div class="form-grid"><div class="sale-client-field">${field('client_id', 'Cliente', item?.client_id || '', 'text', { placeholder: 'Escribe o elige un cliente', list: 'sale-client-suggestions', maxLength: 80, hint: 'Si escribes un cliente nuevo, se agregará al listado de Clientes.' })}<datalist id="sale-client-suggestions">${clientSuggestions}</datalist></div>${field('sale_date', 'Fecha de la venta', item?.sale_date || localDateInputValue(), 'date')}</div><div class="section-divider"><span>Productos o combos vendidos</span><small class="customer-pricing-hint" data-customer-pricing-hint>El precio sugerido del catálogo se puede editar en esta operación.</small></div><div class="repeat-rows" data-repeat="sale-items">${rows.map((row, index) => saleItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-sale-item', 'producto')}<div class="form-total" data-sale-total><span>Total de la venta</span><strong data-sale-total-value>${money(0)}</strong></div>${paymentRows}`;
+        return `<input type="hidden" name="id" value="${item?.id || ''}"><div class="form-grid"><div class="sale-client-field">${field('client_id', 'Cliente', item?.client_id || '', 'text', { placeholder: 'Escribe o elige un cliente', list: 'sale-client-suggestions', maxLength: 80, required: false, hint: 'Déjalo vacío si no deseas asociar la venta a un cliente. Si escribes un nombre nuevo, se agregará al listado.' })}<datalist id="sale-client-suggestions">${clientSuggestions}</datalist></div>${field('sale_date', 'Fecha de la venta', item?.sale_date || localDateInputValue(), 'date')}</div><div class="section-divider"><span>Productos vendidos</span><small class="customer-pricing-hint" data-customer-pricing-hint>El precio sugerido del catálogo se puede editar en esta operación.</small></div><div class="repeat-rows" data-repeat="sale-items">${rows.map((row) => saleItemRow(row)).join('')}</div>${batchAddControl('add-sale-item', 'producto')}<div class="form-total" data-sale-total><span>Total de la venta</span><strong data-sale-total-value>${money(0)}</strong></div>${paymentRows}`;
     }
 
     function saleItemRow(row = {}, removable = true) {
@@ -1916,8 +1958,8 @@
             const value = inventoryValue(option.type, option.name);
             return `<option value="${escapeHtml(value)}" ${value === selected ? 'selected' : ''}>${escapeHtml(option.label)}</option>`;
         }).join('');
-        const removeButton = removable ? `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar artículo">${icon('trash', 16)}</button>` : '';
-        return `<div class="repeat-row sale-item-row"><label class="field"><span>Descripción</span><select name="inventory_item" required><option value="">Seleccionar descripción</option>${options.some((option) => option.type === 'product') ? `<optgroup label="Productos">${optionMarkup('product')}</optgroup>` : ''}${options.some((option) => option.type === 'combo') ? `<optgroup label="Combos">${optionMarkup('combo')}</optgroup>` : ''}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label><label class="field"><span data-quantity-label>${quantityLabel(row.product_id, row.item_type)}</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.000001" step="any" placeholder="Ej. 1,5" required></label>${field('unit_price_usd', 'Precio de venta ($)', row.unit_price_usd ?? '', 'number', { placeholder: '1,24' })}${removeButton}</div>`;
+        const removeButton = `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button>`;
+        return `<div class="repeat-row sale-item-row"><label class="field"><span>Descripción</span><select name="inventory_item" required><option value="">Seleccionar descripción</option>${options.some((option) => option.type === 'product') ? `<optgroup label="Productos">${optionMarkup('product')}</optgroup>` : ''}${options.some((option) => option.type === 'combo') ? `<optgroup label="Combos">${optionMarkup('combo')}</optgroup>` : ''}</select><span class="select-caret">${icon('chevrondown', 15)}</span></label><label class="field"><span data-quantity-label>${quantityLabel(row.product_id, row.item_type)}</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.000001" step="any" placeholder="Ej. 1,5" required></label>${field('unit_price_usd', 'Precio', row.unit_price_usd ?? '', 'number', { placeholder: '1,24' })}${removeButton}</div>`;
     }
 
     function inventoryValue(type, name) {
@@ -2175,18 +2217,21 @@
         const payments = item.payments.length
             ? `<div class="detail-section"><div class="section-divider"><span>Pagos recibidos</span></div><div class="payments-list">${item.payments.map((payment) => `<div class="payment-row"><span class="payment-dot">${icon('check', 14)}</span><span class="payment-copy"><strong>${money(payment.amount, payment.currency)}</strong><small>${dateLabel(String(payment.paid_at).slice(0, 10))}${payment.currency === 'BS' ? ` · tasa ${number(payment.exchange_rate, 4)}` : ''}</small></span><span class="payment-usd">${money(payment.amount_usd)}</span>${isSale ? '' : `<button class="row-action row-action-delete" data-action="delete-payment" data-entity="${entity}" data-id="${escapeHtml(payment.id)}" aria-label="Eliminar pago">${icon('trash', 15)}</button>`}</div>`).join('')}</div></div>`
             : `<div class="detail-section"><div class="section-divider"><span>Pagos recibidos</span></div><div class="no-payments"><span>${icon('money', 18)}</span><span>No hay pagos registrados todavía.</span></div></div>`;
-        const metadata = isPurchase ? `<div><span>Proveedor</span><strong>${escapeHtml(item.supplier_name)}</strong></div><div><span>Cliente</span><strong>${escapeHtml(item.customer_name || '—')}</strong></div><div><span>Fecha y hora</span><strong>${dateLabel(date)} · ${escapeHtml(item.purchase_time || '—')}</strong></div><div><span>Tasa de compra</span><strong>${Number(item.exchange_rate) > 0 ? `1 $ = ${number(item.exchange_rate, 4)} Bs` : '—'}</strong></div>` : isSale ? `<div><span>Cliente</span><strong>${escapeHtml(item.client_name || 'Cliente histórico')}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>` : `<div><span>Cliente</span><strong>${escapeHtml(item.client_name)}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>`;
+        const metadata = isPurchase ? `<div><span>Proveedor</span><strong>${escapeHtml(item.supplier_name)}</strong></div><div><span>Cliente</span><strong>${escapeHtml(item.customer_name || '—')}</strong></div><div><span>Fecha y hora</span><strong>${dateLabel(date)} · ${escapeHtml(item.purchase_time || '—')}</strong></div><div><span>Tasa de compra</span><strong>${Number(item.exchange_rate) > 0 ? `1 $ = ${number(item.exchange_rate, 4)} Bs` : '—'}</strong></div>` : isSale ? `<div><span>Cliente</span><strong>${escapeHtml(item.client_name || 'Desconocido')}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>` : `<div><span>Cliente</span><strong>${escapeHtml(item.client_name)}</strong></div><div><span>Fecha</span><strong>${dateLabel(date)}</strong></div>`;
         const hasVat = isPurchase && Number(item.vat_usd) > 0;
         const purchaseBreakdown = hasVat ? `<div><span>Total neto</span><strong>${item.net_usd === null ? '—' : money(item.net_usd)} · ${item.net_bs === null ? '—' : money(item.net_bs, 'BS')}</strong></div><div><span>I.V.A.</span><strong>${money(item.vat_usd)} · ${item.vat_bs === null ? '—' : money(item.vat_bs, 'BS')}</strong></div>` : '';
+        const saleTotalBs = Number(state.exchangeRate) > 0 ? money(Number(total) * Number(state.exchangeRate), 'BS') : '—';
         const summary = isPurchase
             ? `<div class="balance-summary">${purchaseBreakdown}<div><span>Total de compra</span><strong>${money(total)} · ${item.total_bs === null ? '—' : money(item.total_bs, 'BS')}</strong></div><div><span>Pagado</span><strong class="balance-paid-text">${money(paid)}</strong></div><div><span>Pago pendiente</span><strong class="${balance > 0.005 ? 'balance-open-text' : 'balance-paid-text'}">${money(balance)}</strong></div></div>`
             : isSale
-                ? `<div class="balance-summary"><div><span>Total de la venta</span><strong>${money(total)}</strong></div><div><span>Pagada</span><strong class="balance-paid-text">${money(paid)}</strong></div></div>`
+                ? `<div class="balance-summary sale-balance-summary"><div><span>Total de la venta</span><strong>${money(total)} · ${saleTotalBs}</strong></div><div><span>Pagado</span><strong class="balance-paid-text">${money(paid)}</strong></div></div>`
                 : `<div class="balance-summary"><div><span>Total fiado</span><strong>${money(total)}</strong></div><div><span>Pagado</span><strong class="balance-paid-text">${money(paid)}</strong></div><div><span>Pago pendiente</span><strong class="${balance > 0.005 ? 'balance-open-text' : 'balance-paid-text'}">${balance > 0.005 ? money(balance) : 'Pagado'}</strong></div></div>`;
         const eyebrow = isPurchase ? 'COMPRA' : isSale ? 'VENTA' : 'FIADO';
         const itemLabel = isPurchase ? 'Productos comprados' : isSale ? 'Productos vendidos' : 'Productos fiados';
-        const unitLabel = isPurchase ? 'COSTO UNITARIO' : isSale ? 'PRECIO DE VENTA' : 'PRECIO';
-        showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide details-modal" data-entity="${entity}" data-id="${safeItemId}" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">DETALLE DE ${eyebrow}</span><h2>${title}</h2><p>Revisa productos, pagos y el pago pendiente.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><div class="detail-meta">${metadata}</div><div class="detail-section"><div class="section-divider"><span>${itemLabel}</span><small>${item.items.length} ${item.items.length === 1 ? 'artículo' : 'artículos'}</small></div><div class="table-scroll detail-table"><table><thead><tr><th>DESCRIPCIÓN</th><th>CANTIDAD</th><th>${unitLabel}</th><th>SUBTOTAL</th></tr></thead><tbody>${rows}</tbody></table></div></div>${summary}${payments}<div class="modal-footer detail-footer"><button class="button button-quiet" data-action="close-modal">Cerrar</button>${isSale ? `<button class="button button-outline" data-action="edit" data-entity="${entity}" data-id="${safeItemId}">${icon('edit', 16)} Editar venta</button>` : ''}${balance > 0.005 ? `<button class="button button-primary" data-action="new-payment" data-entity="${entity}" data-id="${safeItemId}">${icon('plus', 16)} ${paymentActionLabel}</button>` : ''}</div></section></div>`);
+        const unitLabel = isPurchase ? 'COSTO UNITARIO' : isSale ? 'PRECIO' : 'PRECIO';
+        const itemSection = `<div class="detail-section"><div class="section-divider"><span>${itemLabel}</span><small>${item.items.length} ${item.items.length === 1 ? 'artículo' : 'artículos'}</small></div><div class="table-scroll detail-table"><table><thead><tr><th>DESCRIPCIÓN</th><th>CANTIDAD</th><th>${unitLabel}</th><th>SUBTOTAL</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+        const overview = isSale ? `<div class="sale-detail-overview">${itemSection}${summary}</div>` : `${itemSection}${summary}`;
+        showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide details-modal" data-entity="${entity}" data-id="${safeItemId}" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">DETALLE DE ${eyebrow}</span><h2>${title}</h2><p>Revisa productos, pagos y el pago pendiente.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><div class="detail-meta">${metadata}</div>${overview}${payments}<div class="modal-footer detail-footer"><button class="button button-quiet" data-action="close-modal">Cerrar</button>${balance > 0.005 ? `<button class="button button-primary" data-action="new-payment" data-entity="${entity}" data-id="${safeItemId}">${icon('plus', 16)} ${paymentActionLabel}</button>` : ''}</div></section></div>`);
     }
 
     async function showProductMovements(productId) {
@@ -2986,7 +3031,9 @@
             const comboRows = rows.matches('[data-repeat="combo-items"]');
             const fiadoItemRows = rows.matches('[data-repeat="fiado-items"]');
             const fiadoPaymentRows = rows.matches('[data-repeat="fiado-payments"]') && rows.closest('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-entity-form][data-entity="fiado"]');
-            if (rows.children.length < 2 && !comboRows && !fiadoItemRows && !fiadoPaymentRows && !rows.matches('[data-repeat="purchase-items"], [data-repeat="purchase-payments"]')) {
+            const saleItemRows = rows.matches('[data-repeat="sale-items"]');
+            const salePaymentRows = rows.matches('[data-repeat="sale-payments"]');
+            if (rows.children.length < 2 && !comboRows && !fiadoItemRows && !fiadoPaymentRows && !saleItemRows && !salePaymentRows && !rows.matches('[data-repeat="purchase-items"], [data-repeat="purchase-payments"]')) {
                 const rowType = rows.dataset.repeat.includes('payment') ? 'pago' : rows.dataset.repeat.includes('input') ? 'insumo' : 'producto';
                 return toast(`Debe quedar al menos un ${rowType}.`, 'error');
             }
@@ -3000,6 +3047,12 @@
             } else if (fiadoPaymentRows) {
                 removeFiadoPaymentRow(rows, button.closest('.repeat-row'));
                 normalizeFiadoForm(rows.closest('form'));
+            } else if (saleItemRows) {
+                removeSaleItemRow(rows, button.closest('.repeat-row'));
+                prepareSaleForm(rows.closest('form'));
+            } else if (salePaymentRows) {
+                removeSalePaymentRow(rows, button.closest('.repeat-row'));
+                prepareSaleForm(rows.closest('form'));
             } else {
                 button.closest('.repeat-row').remove();
             }

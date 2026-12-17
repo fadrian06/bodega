@@ -76,6 +76,50 @@ register_shutdown_function(static function (): void {
             }
         };
 
+        if (!$mysql) {
+            $migrationPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+            $migrationPdo->exec('PRAGMA foreign_keys = ON');
+            $migrationPdo->exec(<<<'SQL'
+                CREATE TABLE clients (nickname TEXT PRIMARY KEY NOT NULL);
+                CREATE TABLE products (name TEXT PRIMARY KEY NOT NULL);
+                CREATE TABLE combos (name TEXT PRIMARY KEY NOT NULL);
+                CREATE TABLE sales (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    date TEXT NOT NULL,
+                    client_nickname TEXT NOT NULL REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT
+                );
+                CREATE TABLE sale_payments (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
+                    amount REAL NOT NULL,
+                    currency TEXT NOT NULL,
+                    exchange_rate REAL NOT NULL,
+                    paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+                );
+                INSERT INTO clients(nickname) VALUES ('Cliente existente');
+                INSERT INTO sales(id, date, client_nickname) VALUES (7, '2026-11-28', 'Cliente existente');
+                INSERT INTO sale_payments(sale_id, amount, currency, exchange_rate) VALUES (7, 4, 'USD', 1);
+                SQL);
+            ensureSalesSchema($migrationPdo);
+            $legacySale = $migrationPdo->query('SELECT date, client_nickname FROM sales WHERE id = 7')->fetch();
+            if (!$legacySale || $legacySale['date'] !== '2026-11-28' || $legacySale['client_nickname'] !== 'Cliente existente'
+                || (int)$migrationPdo->query('SELECT COUNT(*) FROM sale_payments WHERE sale_id = 7')->fetchColumn() !== 1) {
+                throw new RuntimeException('La migración debe preservar las ventas existentes y sus pagos.');
+            }
+            $migrationPdo->exec("INSERT INTO sales(date, client_nickname) VALUES ('2026-11-30', NULL)");
+            if ($migrationPdo->query('PRAGMA foreign_key_check')->fetch()) {
+                throw new RuntimeException('La migración debe conservar las relaciones foráneas de las ventas.');
+            }
+        }
+
+        $clientColumn = $mysql
+            ? $pdo->query("SHOW COLUMNS FROM sales LIKE 'client_nickname'")->fetch()
+            : array_values(array_filter($pdo->query('PRAGMA table_info(sales)')->fetchAll(), static fn(array $column): bool => $column['name'] === 'client_nickname'))[0] ?? null;
+        $clientOptional = $mysql ? ($clientColumn['Null'] ?? '') === 'YES' : (int)($clientColumn['notnull'] ?? 1) === 0;
+        if (!$clientOptional) {
+            throw new RuntimeException('Las ventas deben permitir que el cliente sea nulo.');
+        }
+
         $pdo->prepare('INSERT INTO users(email) VALUES (?)')->execute(['sales-test@gmail.com']);
         $_SESSION['user_email'] = 'sales-test@gmail.com';
         foreach ([['Arroz venta', 10], ['Jabón venta', 20]] as $index => [$name, $stock]) {
@@ -123,11 +167,6 @@ register_shutdown_function(static function (): void {
         if ((int)$pdo->query("SELECT COUNT(*) FROM clients WHERE nickname = 'Cliente venta'")->fetchColumn() !== 1) {
             throw new RuntimeException('Registrar una venta debe crear el cliente escrito si aún no existe.');
         }
-        $assertRejected(static fn() => saveEntity($pdo, 'sale', [
-            'sale_date' => '2026-11-29',
-            'items' => [['item_type' => 'product', 'product_id' => 'Arroz venta', 'quantity' => '1', 'unit_price_usd' => '3']],
-            'payments' => [['amount' => '3', 'currency' => 'USD']],
-        ]), 'No debe permitirse registrar una venta sin cliente.');
         $assertRejected(static fn() => savePayment($pdo, 'sale', [
             'sale_id' => $saleId,
             'amount' => '1',
@@ -224,6 +263,24 @@ register_shutdown_function(static function (): void {
         if (dashboardData($pdo)['sales'] !== [] || (int)$pdo->query('SELECT COUNT(*) FROM sale_combo_products')->fetchColumn() !== 0) {
             throw new RuntimeException('Al borrar la venta se deben eliminar sus detalles e instantáneas.');
         }
+
+        $anonymousSaleId = saveEntity($pdo, 'sale', [
+            'sale_date' => '2026-11-30',
+            'client_id' => '',
+            'items' => [['item_type' => 'product', 'product_id' => 'Arroz venta', 'quantity' => '1', 'unit_price_usd' => '2']],
+            'payments' => [['amount' => '2', 'currency' => 'USD']],
+        ]);
+        $anonymousSale = array_values(array_filter(dashboardData($pdo)['sales'], static fn(array $item): bool => (int)$item['id'] === $anonymousSaleId))[0] ?? null;
+        if (!$anonymousSale || $anonymousSale['client_id'] !== null || $anonymousSale['client_name'] !== null) {
+            throw new RuntimeException('La venta sin cliente debe guardarse sin asociarse a un cliente.');
+        }
+        if ($pdo->query('SELECT client_nickname FROM sales WHERE id = ' . (int)$anonymousSaleId)->fetchColumn() !== null) {
+            throw new RuntimeException('La venta sin cliente debe guardar una relación nula, no un apodo vacío.');
+        }
+        if ((int)$pdo->query("SELECT COUNT(*) FROM clients WHERE nickname = ''")->fetchColumn() !== 0) {
+            throw new RuntimeException('Registrar una venta sin cliente no debe crear un cliente vacío.');
+        }
+        deleteEntity($pdo, 'sale', $anonymousSaleId);
 
         $restricted = filterDashboardData(dashboardData($pdo), ['dashboard', 'sales']);
         if ($restricted['sales'] !== [] || !in_array('sales', array_keys(rolePermissionCatalog()), true) || permissionForEntity('sale') !== 'sales') {
