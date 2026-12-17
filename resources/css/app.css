@@ -460,6 +460,8 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .purchase-items-section + .field { margin-top: 3px; }
 .form-total { display: flex; align-items: center; justify-content: space-between; margin-top: 10px; padding: 11px 12px; border-radius: 8px; color: #6f7c72; background: #f2f7f0; font-size: 10px; }
 .form-total strong { color: #315d3d; font-family: 'Manrope', sans-serif; font-size: 14px; }
+.form-total-values { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.form-total-values small, .payment-summary small { color: #8d9991; font-size: 9px; }
 .purchase-form-total { display: grid; grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); align-items: start; gap: 10px; }
 .purchase-form-total > div { display: flex; min-width: 0; flex-direction: column; gap: 5px; }
 .purchase-form-total [hidden] { display: none; }
@@ -939,6 +941,7 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
     .payment-summary { border-color: #354139; background: #171f1a; }
     .payment-summary span { color: #9aa99f; }
     .payment-summary strong { color: #d9e3dc; }
+    .form-total-values small, .payment-summary small { color: #9aa99f; }
     .payment-summary [data-payment-paid] { color: #a2d0aa; }
     .payment-summary [data-payment-balance] { color: #e0b78a; }
     .detail-meta { background: #202a23; }

@@ -481,8 +481,23 @@
         }
     }
 
+    function prepareFormTotalCurrency(form, totalSelector, valueSelector) {
+        const total = form?.querySelector(totalSelector);
+        const value = total?.querySelector(valueSelector);
+        if (!total || !value || total.querySelector('[data-total-bs]')) return;
+        const values = document.createElement('div');
+        values.className = 'form-total-values';
+        value.replaceWith(values);
+        values.append(value);
+        const equivalent = document.createElement('small');
+        equivalent.dataset.totalBs = '';
+        equivalent.textContent = 'Bs —';
+        values.append(equivalent);
+    }
+
     function prepareSaleForm(form) {
         if (!form) return;
+        prepareFormTotalCurrency(form, '[data-sale-total]', '[data-sale-total-value]');
         form.querySelectorAll('.sale-item-row').forEach((row, index) => {
             if (index === 0) {
                 [['inventory_item', 'Descripción'], ['quantity', 'Cantidad'], ['unit_price_usd', 'Precio']].forEach(([name, text]) => {
@@ -639,8 +654,9 @@
         }
     }
 
-    function paymentSummaryMarkup() {
-        return `<div class="payment-summary" data-payment-summary><div><span>Pagado</span><strong data-payment-paid>—</strong></div><div><span>Pago pendiente</span><strong data-payment-balance>—</strong></div></div>`;
+    function paymentSummaryMarkup(entity) {
+        const balanceBs = entity === 'sale' || entity === 'fiado' ? '<small data-payment-balance-summary-bs>Bs —</small>' : '';
+        return `<div class="payment-summary" data-payment-summary><div><span>Pagado</span><strong data-payment-paid>—</strong></div><div><span>Pago pendiente</span><strong data-payment-balance>—</strong>${balanceBs}</div></div>`;
     }
 
     function paymentBalanceMarkup(label, balance, rate) {
@@ -656,7 +672,7 @@
             const entity = form.dataset.entity;
             const rows = form.querySelector(`[data-repeat="${entity}-payments"]`);
             if (rows) {
-                (rows.nextElementSibling || rows).insertAdjacentHTML('afterend', paymentSummaryMarkup());
+                (rows.nextElementSibling || rows).insertAdjacentHTML('afterend', paymentSummaryMarkup(entity));
             }
         }
         updatePaymentSummary(form);
@@ -682,6 +698,9 @@
         if (summary) {
             summary.querySelector('[data-payment-paid]').textContent = money(paid);
             summary.querySelector('[data-payment-balance]').textContent = totalValue === '' || !Number.isFinite(total) ? '—' : money(pending);
+            const balanceBs = summary.querySelector('[data-payment-balance-summary-bs]');
+            const exchangeRate = Number(form.querySelector('[name="payment_exchange_rate"]')?.value || form.elements.exchange_rate?.value || state.exchangeRate || 0);
+            if (balanceBs) balanceBs.textContent = totalValue === '' || !Number.isFinite(total) || exchangeRate <= 0 ? 'Bs —' : money(pending * exchangeRate, 'BS');
         }
         const balance = form.querySelector('.payment-balance strong');
         if (balance && totalValue !== '' && Number.isFinite(total)) balance.textContent = money(pending);
@@ -747,6 +766,7 @@
 
     function normalizeFiadoForm(form) {
         const priceLabel = 'Precio';
+        prepareFormTotalCurrency(form, '[data-fiado-total]', 'strong');
         form?.querySelectorAll('.fiado-item-row').forEach((row, index) => {
             if (index === 0) {
                 [['inventory_item', 'Descripción'], ['quantity', 'Cantidad'], ['unit_price_usd', priceLabel]].forEach(([name, text]) => {
@@ -2128,7 +2148,12 @@
         const submitLabel = item ? 'Guardar cambios' : entity === 'brand' ? 'Guardar nombre' : entity === 'exchange_rate' ? 'Guardar tasa' : entity === 'product' ? 'Agregar producto' : entity === 'product_brand' ? 'Agregar marca' : entity === 'combo' ? 'Agregar combo' : entity === 'recipe' ? 'Registrar receta' : entity === 'role' ? 'Agregar rol' : entity === 'category' ? 'Agregar categoría' : entity === 'purchase' ? 'Registrar compra' : entity === 'sale' ? 'Registrar venta' : entity === 'fiado' ? 'Anotar fiado' : entity === 'withdrawal' ? 'Anotar retiro' : entity === 'production' ? 'Registrar producción' : entity === 'supplier' ? 'Agregar proveedor' : entity === 'client' ? 'Agregar cliente' : entity === 'user' ? 'Registrar usuario' : 'Crear registro';
         const subtitle = entity === 'brand' ? 'Personaliza cómo aparece tu bodega en la aplicación.' : entity === 'exchange_rate' ? 'Define la tasa que se sugerirá para los pagos de ventas o fiados.' : item ? 'Actualiza la información cuando lo necesites.' : entity === 'user' ? 'Completa los datos para registrarlo en tu bodega.' : 'Completa los datos para agregarlo a tu bodega.';
         showModal(formShell(title, subtitle, formContent(entity, item), submitLabel, wide, entity), false);
-        if (entity === 'sale') prepareSaleForm(root.querySelector('[data-entity-form][data-entity="sale"]'));
+        if (entity === 'sale') {
+            const form = root.querySelector('[data-entity-form][data-entity="sale"]');
+            prepareSaleForm(form);
+            preparePaymentSummary(form, item?.total_usd ?? null, item?.paid_usd || 0);
+            updateComputedFields(form?.closest('.modal-card'));
+        }
         if (entity === 'purchase' || entity === 'fiado') {
             const form = root.querySelector(`[data-entity-form][data-entity="${entity}"]`);
             if (entity === 'fiado' && !item) {
@@ -2462,6 +2487,9 @@
             const output = purchaseForm.querySelector('[data-fiado-total] strong');
             if (output) output.textContent = money(total);
             purchaseForm.dataset.paymentTotalUsd = String(total);
+            const outputBs = purchaseForm.querySelector('[data-fiado-total] [data-total-bs]');
+            const exchangeRate = Number(state.exchangeRate || 0);
+            if (outputBs) outputBs.textContent = exchangeRate > 0 ? money(total * exchangeRate, 'BS') : 'Bs —';
         }
         if (purchaseForm?.querySelector('[data-repeat="sale-items"]')) {
             let total = 0;
@@ -2473,6 +2501,10 @@
             });
             const output = purchaseForm.querySelector('[data-sale-total-value]');
             if (output) output.textContent = money(total);
+            purchaseForm.dataset.paymentTotalUsd = String(total);
+            const outputBs = purchaseForm.querySelector('[data-sale-total] [data-total-bs]');
+            const exchangeRate = Number(state.exchangeRate || 0);
+            if (outputBs) outputBs.textContent = exchangeRate > 0 ? money(total * exchangeRate, 'BS') : 'Bs —';
         }
         const comboForm = container.querySelector('[data-entity-form][data-entity="combo"]');
         if (comboForm) {
