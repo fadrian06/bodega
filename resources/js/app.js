@@ -489,6 +489,58 @@
         form.querySelectorAll('.payment-input-sale').forEach((row, index) => {
             if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
         });
+        updateCustomerPricing(form);
+    }
+
+    function customerPricingMode(form) {
+        const nickname = String(form?.elements.client_id?.value || '').trim().toLocaleLowerCase('es');
+        const client = (state.data.clients || []).find((item) => String(item.nickname).trim().toLocaleLowerCase('es') === nickname);
+        return ['normal', 'venta', 'compra'].includes(client?.pricing_mode) ? client.pricing_mode : 'normal';
+    }
+
+    function customerItemPrice(record, itemType, operation, mode) {
+        if (!record) return null;
+        if (mode === 'compra') {
+            const cost = itemType === 'combo' ? record.purchase_cost_usd : record.purchase_unit_cost_usd;
+            return cost == null ? Number(record.sale_price_usd) : Number(cost);
+        }
+        return Number(mode === 'venta' || operation === 'sale' ? record.sale_price_usd : record.fiado_price_usd);
+    }
+
+    function updateCustomerPricing(form, resetPrices = false, onlyRow = null) {
+        if (!form || !['sale', 'fiado'].includes(form.dataset.entity)) return;
+        const mode = customerPricingMode(form);
+        const operation = form.dataset.entity;
+        const rowSelector = operation === 'sale' ? '.sale-item-row' : '.fiado-item-row';
+        form.querySelectorAll(rowSelector).forEach((row) => {
+            if (onlyRow && row !== onlyRow) return;
+            const selected = parseInventoryValue(row.querySelector('[name="inventory_item"]')?.value || '');
+            const record = selected.item_type === 'combo'
+                ? (state.data.combos || []).find((item) => String(item.name).toLocaleLowerCase('es') === selected.name.toLocaleLowerCase('es'))
+                : productByDescription(selected.name);
+            const priceInput = row.querySelector('[name="unit_price_usd"]');
+            if (!priceInput) return;
+            const price = customerItemPrice(record, selected.item_type, operation, mode);
+            priceInput.readOnly = mode !== 'normal';
+            priceInput.required = mode === 'normal' && operation === 'sale';
+            if (resetPrices || mode !== 'normal') priceInput.value = price == null ? '' : String(price);
+            const label = priceInput.closest('.field')?.querySelector('span:first-child');
+            if (label) {
+                label.textContent = mode === 'compra'
+                    ? 'Costo de compra ($)'
+                    : mode === 'venta' || operation === 'sale'
+                        ? 'Precio de venta ($)'
+                        : 'Precio de fiado ($)';
+            }
+        });
+        const hint = form.querySelector('[data-customer-pricing-hint]');
+        if (hint) {
+            hint.textContent = mode === 'normal'
+                ? 'El precio sugerido del catálogo se puede editar en esta operación.'
+                : mode === 'venta'
+                    ? 'Se aplicará el precio de venta del catálogo y no se podrá editar.'
+                    : 'Se usará el costo de la compra más reciente o el precio de venta si no hay compras; los combos se calculan por componente y no se puede editar.';
+        }
     }
 
     function purchaseCombo(description) {
@@ -701,6 +753,7 @@
             if (option.textContent.trim() === 'Seleccionar producto o combo') option.textContent = 'Seleccionar descripción';
         });
         normalizePaymentRows(form);
+        updateCustomerPricing(form);
     }
 
     function normalizePaymentRows(form) {
@@ -1337,12 +1390,12 @@
         const report = state.fiadoReport;
         const clients = report?.clients || [];
         const results = report
-            ? `<div class="fiado-report-summary"><div><span>Clientes con saldo pendiente</span><strong>${number(report.client_count, 0)}</strong></div><div><span>Fiados por cobrar</span><strong>${number(report.fiado_count, 0)}</strong></div><div><span>Total pendiente</span><strong>${money(report.balance_usd)}</strong></div></div><p class="fiado-report-range">Fiados del ${dateLabel(report.from_date)} al ${dateLabel(report.to_date)}. Se descuentan todos los pagos registrados de esas cuentas.</p>${clients.length ? `<div class="table-scroll fiado-report-table"><table><thead><tr><th>CLIENTE</th><th>FIADOS PENDIENTES DEL RANGO</th><th>TOTAL QUE DEBE</th><th></th></tr></thead><tbody>${clients.map((client) => {
+            ? `<div class="fiado-report-summary"><div><span>Clientes con pagos pendientes</span><strong>${number(report.client_count, 0)}</strong></div><div><span>Fiados por cobrar</span><strong>${number(report.fiado_count, 0)}</strong></div><div><span>Total pendiente</span><strong>${money(report.balance_usd)}</strong></div></div><p class="fiado-report-range">Fiados del ${dateLabel(report.from_date)} al ${dateLabel(report.to_date)}. Se descuentan todos los pagos registrados de esas cuentas.</p>${clients.length ? `<div class="table-scroll fiado-report-table"><table><thead><tr><th>CLIENTE</th><th>FIADOS PENDIENTES DEL RANGO</th><th>TOTAL QUE DEBE</th><th></th></tr></thead><tbody>${clients.map((client) => {
                 const collectButton = hasPermission('fiados') && Number(client.balance_usd) > 0.005
                     ? `<button type="button" class="row-action fiado-report-collect" data-action="collect-client-fiados" data-id="${escapeHtml(client.client_id)}" aria-label="Anotar pagos de ${escapeHtml(client.client_name)}" title="Anotar pagos">${icon('money', 16)}</button>`
                     : '';
                 return `<tr><td><span class="entity-primary"><strong>${escapeHtml(client.client_name)}</strong><small>${countText(client.fiado_count, 'fiado pendiente', 'fiados pendientes')}</small></span></td><td><div class="fiado-report-accounts">${client.fiados.map((fiado) => `<div><button type="button" class="code-button" data-action="details" data-entity="fiado" data-id="${escapeHtml(fiado.id)}" aria-label="Ver detalle del fiado #${escapeHtml(fiado.id)}">Fiado #${escapeHtml(fiado.id)} · ${dateLabel(fiado.fiado_date)}</button><strong>${money(fiado.balance_usd)}</strong></div>`).join('')}</div></td><td><strong class="price-cell">${money(client.balance_usd)}</strong></td><td>${collectButton}</td></tr>`;
-            }).join('')}</tbody></table></div>` : emptyState('credit', 'No hay saldos pendientes en este rango', 'Prueba con otras fechas o revisa los fiados registrados.')}`
+            }).join('')}</tbody></table></div>` : emptyState('credit', 'No hay pagos pendientes en este rango', 'Prueba con otras fechas o revisa los fiados registrados.')}`
             : '<p class="fiado-report-empty">Elige un rango para consultar cuánto deben los clientes por los fiados anotados en esas fechas.</p>';
         return `<section class="panel fiado-report-panel"><div class="panel-heading"><div><h2>Listado de pagos pendientes</h2><p>Consulta cuánto debe cada cliente por sus fiados en un período.</p></div>${report ? `<button class="button button-outline fiado-report-print" type="button" data-action="print-fiado-report">${icon('receipt', 16)} Imprimir</button>` : ''}</div><form class="fiado-report-form" data-fiado-report-form><div class="fiado-report-dates">${field('from_date', 'Desde', fromDate, 'date', fromOptions)}${field('to_date', 'Hasta', toDate, 'date', toOptions)}</div><button class="button button-primary" type="submit" ${state.fiadoReportLoading ? 'disabled aria-busy="true"' : ''}>${state.fiadoReportLoading ? 'Consultando…' : 'Generar listado'}</button></form>${state.fiadoReportError ? `<p class="form-error" role="alert">${escapeHtml(state.fiadoReportError)}</p>` : ''}<div class="fiado-report-results">${results}</div></section>`;
     }
@@ -1434,16 +1487,17 @@
     }
 
     function clientTable(items) {
-        return `<div class="table-scroll"><table><thead><tr><th>CLIENTE</th><th>FIADOS / VENTAS</th><th>PAGO PENDIENTE</th><th></th></tr></thead><tbody>${items.map((item) => {
+        return `<div class="table-scroll"><table><thead><tr><th>CLIENTE</th><th>MODALIDAD DE PRECIOS</th><th>FIADOS / VENTAS</th><th>PAGO PENDIENTE</th><th></th></tr></thead><tbody>${items.map((item) => {
             const records = state.data.fiados.filter((fiado) => String(fiado.client_id).toLowerCase() === String(item.id).toLowerCase());
             const sales = (state.data.sales || []).filter((sale) => String(sale.client_id || '').toLowerCase() === String(item.id).toLowerCase());
             const fiadoBalance = records.reduce((sum, fiado) => sum + Math.max(0, Number(fiado.balance_usd)), 0);
             const balance = fiadoBalance + sales.reduce((sum, sale) => sum + Math.max(0, Number(sale.balance_usd)), 0);
             const balanceText = balance > 0.005 ? money(balance) : 'Sin pago pendiente';
+            const pricingMode = item.pricing_mode === 'venta' ? 'Precio de venta' : item.pricing_mode === 'compra' ? 'Costo de compra' : 'Normal';
             const collectButton = hasPermission('fiados') && fiadoBalance > 0.005
                 ? `<button type="button" class="row-action" data-action="collect-client-fiados" data-id="${escapeHtml(item.id)}" aria-label="Anotar pagos de ${escapeHtml(item.nickname)}" title="Anotar pagos">${icon('money', 16)}</button>`
                 : '';
-            return `<tr><td><div class="entity-cell"><span class="table-avatar avatar-tone-${toneIndex(item.id)}">${escapeHtml(initials(item.nickname))}</span><span class="entity-primary"><strong>${escapeHtml(item.nickname)}</strong></span></div></td><td><span class="count-chip">${countText(records.length, 'fiado', 'fiados')} · ${countText(sales.length, 'venta', 'ventas')}</span></td><td><span class="balance-cell ${balance > 0.005 ? 'balance-open' : 'balance-paid'}">${balanceText}</span></td><td>${rowActions('client', item.id, false, 0, collectButton)}</td></tr>`;
+            return `<tr><td><div class="entity-cell"><span class="table-avatar avatar-tone-${toneIndex(item.id)}">${escapeHtml(initials(item.nickname))}</span><span class="entity-primary"><strong>${escapeHtml(item.nickname)}</strong></span></div></td><td><span class="count-chip">${pricingMode}</span></td><td><span class="count-chip">${countText(records.length, 'fiado', 'fiados')} · ${countText(sales.length, 'venta', 'ventas')}</span></td><td><span class="balance-cell ${balance > 0.005 ? 'balance-open' : 'balance-paid'}">${balanceText}</span></td><td>${rowActions('client', item.id, false, 0, collectButton)}</td></tr>`;
         }).join('')}</tbody></table></div>`;
     }
 
@@ -1671,7 +1725,16 @@
             case 'supplier':
                 return `<input type="hidden" name="original_rif" value="${escapeHtml(item?.rif || '')}"><div class="form-grid">${field('name', 'Nombre del proveedor', item?.name || '', 'text', { placeholder: 'Ej. Distribuidora El Sol' })}${field('rif', 'RIF', item?.rif || '', 'text', { placeholder: 'J-12345678-9', maxLength: 40 })}</div>`;
             case 'client':
-                return `<input type="hidden" name="original_nickname" value="${escapeHtml(item?.nickname || '')}">${field('nickname', 'Apodo del cliente', item?.nickname || '', 'text', { placeholder: 'Ej. La señora Ana', maxLength: 80 })}<div class="info-callout">${icon('credit', 17)}<span>Los clientes se usan para asociar ventas y fiados, y consultar los saldos pendientes.</span></div>`;
+                {
+                    const pricingModes = [
+                        ['normal', 'Normal'],
+                        ['venta', 'Precio de venta'],
+                        ['compra', 'Costo de compra'],
+                    ];
+                    const selectedMode = item?.pricing_mode || 'normal';
+                    const options = pricingModes.map(([value, label]) => `<label class="product-unit-option"><input type="radio" name="pricing_mode" value="${value}" ${selectedMode === value ? 'checked' : ''} required><span>${label}</span></label>`).join('');
+                    return `<input type="hidden" name="original_nickname" value="${escapeHtml(item?.nickname || '')}">${field('nickname', 'Apodo del cliente', item?.nickname || '', 'text', { placeholder: 'Ej. La señora Ana', maxLength: 80 })}<fieldset class="product-unit-field client-pricing-field"><legend>Preferencia de precios</legend><div class="product-unit-options">${options}</div></fieldset><div class="info-callout">${icon('credit', 17)}<span>Normal sugiere el precio del catálogo y permite editarlo en cada operación. Precio de venta aplica esa tarifa también a los fiados. Costo de compra usa la compra más reciente y calcula los combos por sus componentes; estas dos modalidades no permiten editar el precio por operación. Al cambiar la preferencia se actualizan los fiados con pagos pendientes, pero no los pagados.</span></div>`;
+                }
             case 'product':
                 return productForm(item);
             case 'product_brand':
@@ -1823,7 +1886,7 @@
         const clientSuggestions = (state.data.clients || []).map((client) => `<option value="${escapeHtml(client.nickname)}"></option>`).join('');
         const rate = state.exchangeRate ? String(state.exchangeRate) : '';
         const paymentRows = `<div class="section-divider"><span>Pagos de la venta</span><small>El total debe quedar pagado</small></div><div class="repeat-rows" data-repeat="sale-payments">${paymentInputRow('sale', rate, !item?.id)}</div>${batchAddControl('add-sale-payment', 'pago')}`;
-        return `<input type="hidden" name="id" value="${item?.id || ''}"><div class="form-grid"><div class="sale-client-field">${field('client_id', 'Cliente', item?.client_id || '', 'text', { placeholder: 'Escribe o elige un cliente', list: 'sale-client-suggestions', maxLength: 80, hint: 'Si escribes un cliente nuevo, se agregará al listado de Clientes.' })}<datalist id="sale-client-suggestions">${clientSuggestions}</datalist></div>${field('sale_date', 'Fecha de la venta', item?.sale_date || localDateInputValue(), 'date')}</div><div class="section-divider"><span>Productos o combos vendidos</span><small>El precio se sugiere desde el catálogo</small></div><div class="repeat-rows" data-repeat="sale-items">${rows.map((row, index) => saleItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-sale-item', 'producto')}<div class="form-total" data-sale-total><span>Total de la venta</span><strong data-sale-total-value>${money(0)}</strong></div>${paymentRows}`;
+        return `<input type="hidden" name="id" value="${item?.id || ''}"><div class="form-grid"><div class="sale-client-field">${field('client_id', 'Cliente', item?.client_id || '', 'text', { placeholder: 'Escribe o elige un cliente', list: 'sale-client-suggestions', maxLength: 80, hint: 'Si escribes un cliente nuevo, se agregará al listado de Clientes.' })}<datalist id="sale-client-suggestions">${clientSuggestions}</datalist></div>${field('sale_date', 'Fecha de la venta', item?.sale_date || localDateInputValue(), 'date')}</div><div class="section-divider"><span>Productos o combos vendidos</span><small class="customer-pricing-hint" data-customer-pricing-hint>El precio sugerido del catálogo se puede editar en esta operación.</small></div><div class="repeat-rows" data-repeat="sale-items">${rows.map((row, index) => saleItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-sale-item', 'producto')}<div class="form-total" data-sale-total><span>Total de la venta</span><strong data-sale-total-value>${money(0)}</strong></div>${paymentRows}`;
     }
 
     function saleItemRow(row = {}, removable = true) {
@@ -1890,7 +1953,7 @@
         const advanceRate = state.exchangeRate ? String(state.exchangeRate) : '';
         const paymentTitle = item?.id ? 'Anotar pagos' : 'Adelantar pagos';
         const payments = `<div class="section-divider"><span>${paymentTitle}</span><small>Opcional</small></div><div class="repeat-rows" data-repeat="fiado-payments">${paymentInputRow('fiado', advanceRate)}</div>${batchAddControl('add-fiado-payment', 'pago')}`;
-        return `<input type="hidden" name="id" value="${item?.id || ''}"><datalist id="fiado-client-suggestions">${clientSuggestions}</datalist><div class="form-grid">${field('client_id', 'Cliente', item?.client_id || '', 'text', { placeholder: 'Escribe o elige un apodo', list: 'fiado-client-suggestions', maxLength: 80, hint: 'Si escribes un apodo nuevo, se agregará al listado de Clientes.' })}${field('fiado_date', 'Fecha del fiado', item?.fiado_date || new Date().toISOString().slice(0, 10), 'date')}</div><div class="section-divider"><span>Productos fiados</span><small class="fiado-stock-note">La cantidad disponible se reduce con ventas, insumos, fiados y retiros.</small></div><div class="repeat-rows" data-repeat="fiado-items">${rows.map((row, index) => fiadoItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-fiado-item', 'producto')}<div class="form-total" data-fiado-total><span>Total del fiado</span><strong>$0.00</strong></div>${payments}`;
+        return `<input type="hidden" name="id" value="${item?.id || ''}"><datalist id="fiado-client-suggestions">${clientSuggestions}</datalist><div class="form-grid">${field('client_id', 'Cliente', item?.client_id || '', 'text', { placeholder: 'Escribe o elige un apodo', list: 'fiado-client-suggestions', maxLength: 80, hint: 'Si escribes un apodo nuevo, se agregará al listado de Clientes.' })}${field('fiado_date', 'Fecha del fiado', item?.fiado_date || new Date().toISOString().slice(0, 10), 'date')}</div><div class="section-divider"><span>Productos fiados</span><small class="fiado-stock-note">La cantidad disponible se reduce con ventas, insumos, fiados y retiros.</small><small class="customer-pricing-hint" data-customer-pricing-hint>El precio sugerido del catálogo se puede editar en esta operación.</small></div><div class="repeat-rows" data-repeat="fiado-items">${rows.map((row, index) => fiadoItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-fiado-item', 'producto')}<div class="form-total" data-fiado-total><span>Total del fiado</span><strong>$0.00</strong></div>${payments}`;
     }
 
     function fiadoItemRow(row = {}, removable = true) {
@@ -2013,6 +2076,7 @@
                 const heading = form?.closest('.modal-card')?.querySelector('.modal-header h2');
                 if (heading) heading.textContent = 'Anotar fiado';
             }
+            if (entity === 'fiado') normalizeFiadoForm(form);
             preparePaymentSummary(form, item?.total_usd ?? null, item?.paid_usd || 0);
             updateComputedFields(form?.closest('.modal-card'));
         }
@@ -2030,7 +2094,7 @@
             ? 'Si un pago supera lo que falta por pagar del fiado más antiguo, el excedente se aplicará al siguiente fiado pendiente. Los pagos en bolívares se convierten a dólares con la tasa indicada.'
             : 'Los pagos se aplican a este fiado. Los pagos en bolívares se convierten a dólares con la tasa indicada.';
         const paymentRow = paymentInputRow('fiado', rate, true, true);
-        showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">FIADOS</span><h2>Anotar pagos · ${escapeHtml(clientName)}</h2><p>Anota uno o varios pagos para este fiado.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><form class="modal-form" ${formAttributes}><input type="hidden" name="${hiddenName}" value="${escapeHtml(hiddenId)}">${paymentBalanceMarkup('Saldo pendiente', balance, rate)}<div class="repeat-rows" data-repeat="fiado-payments">${paymentRow}</div>${batchAddControl(addAction, 'pago')}<div class="info-callout">${icon('money', 17)}<span>${helpText}</span></div><div class="modal-footer"><button type="button" class="button button-quiet" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">Guardar pagos ${icon('arrow', 16)}</button></div></form></section></div>`);
+        showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">FIADOS</span><h2>Anotar pagos · ${escapeHtml(clientName)}</h2><p>Anota uno o varios pagos para este fiado.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><form class="modal-form" ${formAttributes}><input type="hidden" name="${hiddenName}" value="${escapeHtml(hiddenId)}">${paymentBalanceMarkup('Pago pendiente', balance, rate)}<div class="repeat-rows" data-repeat="fiado-payments">${paymentRow}</div>${batchAddControl(addAction, 'pago')}<div class="info-callout">${icon('money', 17)}<span>${helpText}</span></div><div class="modal-footer"><button type="button" class="button button-quiet" data-action="close-modal">Cancelar</button><button class="button button-primary" type="submit">Guardar pagos ${icon('arrow', 16)}</button></div></form></section></div>`);
         const form = root.querySelector(isClientPayment ? '[data-client-payment-form]' : '[data-payment-form][data-entity="fiado"]');
         normalizeFiadoForm(form);
         preparePaymentSummary(form, balance);
@@ -2972,6 +3036,11 @@
                 nextSearch?.setSelectionRange(selectionStart, selectionEnd);
             }, 300);
         }
+        if (event.target.matches('[data-entity-form][data-entity="sale"] [name="client_id"], [data-entity-form][data-entity="fiado"] [name="client_id"]')) {
+            const form = event.target.closest('form');
+            updateCustomerPricing(form, true);
+            updateComputedFields(form.closest('.modal-card'));
+        }
         if (event.target.matches('[name="description"]')) {
             const row = event.target.closest('.purchase-item-row');
             updateNewProductFields(row, 'purchase');
@@ -3042,14 +3111,16 @@
         }
         if (event.target.matches('[name="inventory_item"]')) {
             const row = event.target.closest('.fiado-item-row, .sale-item-row');
+            const form = event.target.closest('form');
             const selected = parseInventoryValue(event.target.value);
             const record = selected.item_type === 'combo'
                 ? (state.data.combos || []).find((item) => String(item.name).toLocaleLowerCase('es') === selected.name.toLocaleLowerCase('es'))
                 : productByDescription(selected.name);
             if (row && record) {
-                row.querySelector('[name="unit_price_usd"]').value = String(row.classList.contains('sale-item-row') ? record.sale_price_usd : record.fiado_price_usd);
+                updateCustomerPricing(form, true, row);
                 updateQuantityLabel(row, selected.name, selected.item_type);
             } else if (row) {
+                updateCustomerPricing(form, true, row);
                 updateQuantityLabel(row, '', 'product');
             }
             updateComputedFields(event.target.closest('.modal-card'));

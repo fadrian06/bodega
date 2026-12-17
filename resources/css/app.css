@@ -384,7 +384,9 @@ button.status-pill { border: 0; font-family: inherit; font-size: 9px; font-weigh
 .product-form-grid .lowest-purchase-cost-field { grid-column: 1 / -1; }
 .product-stock-row { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .product-unit-field { min-width: 0; margin: 0; padding: 0; border: 0; }
+.client-pricing-field { margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); }
 .product-unit-field legend { margin-bottom: 7px; color: var(--ink-soft); font-size: 10px; font-weight: 600; }
+.client-pricing-field legend { margin-bottom: 2px; }
 .product-unit-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 9px; }
 .product-unit-option { display: flex; min-width: 0; min-height: 39px; align-items: center; gap: 7px; color: var(--ink-soft); font-size: 11px; cursor: pointer; }
 .product-unit-option input { width: 16px; height: 16px; flex: 0 0 16px; margin: 0; accent-color: var(--green); }

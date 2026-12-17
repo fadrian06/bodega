@@ -656,6 +656,22 @@ function ensureRoleSchema(PDO $pdo): void
     }
 }
 
+function ensureClientPricingSchema(PDO $pdo): void
+{
+    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
+        $columns = array_column($pdo->query('SHOW COLUMNS FROM clients')->fetchAll(), 'Field');
+        if (!in_array('pricing_mode', $columns, true)) {
+            $pdo->exec("ALTER TABLE clients ADD COLUMN pricing_mode VARCHAR(16) NOT NULL DEFAULT 'normal'");
+        }
+        return;
+    }
+
+    $columns = array_column($pdo->query('PRAGMA table_info(clients)')->fetchAll(), 'name');
+    if (!in_array('pricing_mode', $columns, true)) {
+        $pdo->exec("ALTER TABLE clients ADD COLUMN pricing_mode TEXT NOT NULL DEFAULT 'normal'");
+    }
+}
+
 function getRolePermissions(PDO $pdo, string $roleName): array
 {
     $stmt = $pdo->prepare('SELECT permission FROM role_permissions WHERE role_name = ? ORDER BY permission');
@@ -796,7 +812,8 @@ function initializeSqliteSchema(PDO $pdo): void
             name TEXT NOT NULL
         );
         CREATE TABLE IF NOT EXISTS clients (
-            nickname TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
+            nickname TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
+            pricing_mode TEXT NOT NULL DEFAULT 'normal'
         );
         CREATE TABLE IF NOT EXISTS products (
             code TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
@@ -855,6 +872,7 @@ function initializeSqliteSchema(PDO $pdo): void
         );
         SQL);
     $pdo->exec("INSERT OR IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
+    ensureClientPricingSchema($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensurePurchaseComboSchema($pdo);
@@ -914,6 +932,7 @@ function initializeMysqlSchema(PDO $pdo): void
         <<<'SQL'
             CREATE TABLE IF NOT EXISTS clients (
                 nickname VARCHAR(80) NOT NULL,
+                pricing_mode VARCHAR(16) NOT NULL DEFAULT 'normal',
                 PRIMARY KEY (nickname)
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
@@ -1030,6 +1049,7 @@ function initializeMysqlSchema(PDO $pdo): void
         $pdo->exec($table);
     }
     $pdo->exec("INSERT IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
+    ensureClientPricingSchema($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensureWithdrawalSchema($pdo);
@@ -1795,7 +1815,7 @@ function dashboardOverview(array $data): array
 function dashboardData(PDO $pdo): array
 {
     $suppliers = $pdo->query('SELECT rif AS id, name, rif FROM suppliers ORDER BY name')->fetchAll();
-    $clients = $pdo->query('SELECT nickname AS id, nickname FROM clients ORDER BY nickname')->fetchAll();
+    $clients = $pdo->query('SELECT nickname AS id, nickname, pricing_mode FROM clients ORDER BY nickname')->fetchAll();
     $categories = $pdo->query('SELECT name AS id, name FROM categories ORDER BY name')->fetchAll();
     $brands = $pdo->query(<<<'SQL'
         SELECT b.name AS id, b.name, COUNT(p.name) AS product_count
@@ -1819,6 +1839,17 @@ function dashboardData(PDO $pdo): array
                    ORDER BY recent_purchase.date DESC, recent_purchase.time DESC, recent_purchase.id DESC, recent_item.id DESC
                    LIMIT 1
                ), p.sale_price_usd) AS current_unit_cost_usd,
+               (
+                   SELECT (CASE WHEN recent_item.currency = 'BS' THEN recent_item.subtotal / NULLIF(recent_purchase.exchange_rate, 0) ELSE recent_item.subtotal END) /
+                          NULLIF(recent_item.quantity, 0)
+                   FROM purchase_products recent_item
+                   JOIN purchases recent_purchase ON recent_purchase.id = recent_item.purchase_id
+                   WHERE recent_item.product_name = p.name
+                     AND recent_item.quantity > 0
+                     AND (recent_item.currency <> 'BS' OR recent_purchase.exchange_rate > 0)
+                   ORDER BY recent_purchase.date DESC, recent_purchase.time DESC, recent_purchase.id DESC, recent_item.id DESC
+                   LIMIT 1
+               ) AS purchase_unit_cost_usd,
                (CASE WHEN lpi.currency = 'BS' THEN lpi.subtotal / NULLIF(lpp.exchange_rate, 0) ELSE lpi.subtotal END) / NULLIF(lpi.quantity, 0) AS lowest_purchase_cost_usd,
                lps.name AS lowest_purchase_supplier_name,
                lpi.currency AS lowest_purchase_currency,
@@ -1969,6 +2000,7 @@ function dashboardData(PDO $pdo): array
         $combo['items'] = [];
         $availability = null;
         $combo['estimated_cost_usd'] = 0.0;
+        $combo['purchase_cost_usd'] = 0.0;
         foreach ($comboItemsQuery->fetchAll() as $component) {
             $component['product_key'] = (string)$component['product_name'];
             $product = $productStockByName[mb_strtolower($component['product_key'])] ?? null;
@@ -1978,8 +2010,12 @@ function dashboardData(PDO $pdo): array
             $component['quantity'] = (float)$component['quantity'];
             $component['sale_price_usd'] = (float)($product['sale_price_usd'] ?? 0);
             $component['fiado_price_usd'] = (float)($product['fiado_price_usd'] ?? 0);
+            $component['purchase_unit_cost_usd'] = $product['purchase_unit_cost_usd'] === null
+                ? null
+                : (float)$product['purchase_unit_cost_usd'];
             $component['stock'] = (float)($product['stock'] ?? 0);
             $combo['estimated_cost_usd'] += $component['quantity'] * (float)($product['current_unit_cost_usd'] ?? $component['sale_price_usd']);
+            $combo['purchase_cost_usd'] += $component['quantity'] * (float)($component['purchase_unit_cost_usd'] ?? $component['sale_price_usd']);
             $combo['items'][] = $component;
             $componentAvailability = (int)floor(max(0, $component['stock']) / $component['quantity'] + 0.0000001);
             $availability = $availability === null ? $componentAvailability : min($availability, $componentAvailability);
@@ -2236,7 +2272,7 @@ function dashboardData(PDO $pdo): array
     foreach ($fiados as &$fiado) {
         $fiado['total_usd'] = round($fiado['total_usd'], 2);
         $fiado['paid_usd'] = round($fiado['paid_usd'], 2);
-        $fiado['balance_usd'] = round($fiado['total_usd'] - $fiado['paid_usd'], 2);
+        $fiado['balance_usd'] = max(0.0, round($fiado['total_usd'] - $fiado['paid_usd'], 2));
     }
     unset($fiado);
 
@@ -2641,6 +2677,136 @@ function comboAvailableToCustomers(PDO $pdo, string $comboName): bool
     $stmt->execute([$comboName]);
     $available = $stmt->fetchColumn();
     return $available !== false && (int)$available === 1;
+}
+
+function validClientPricingMode(mixed $mode): string
+{
+    if (!is_string($mode) || !in_array($mode, ['normal', 'venta', 'compra'], true)) {
+        throw new ApiException('Selecciona una modalidad de precios válida.');
+    }
+    return $mode;
+}
+
+function getClientPricingMode(PDO $pdo, string $clientNickname): string
+{
+    $stmt = $pdo->prepare('SELECT pricing_mode FROM clients WHERE nickname = ?');
+    $stmt->execute([$clientNickname]);
+    $mode = $stmt->fetchColumn();
+    if ($mode === false) {
+        $pdo->prepare('INSERT INTO clients(nickname, pricing_mode) VALUES (?, ?)')->execute([$clientNickname, 'normal']);
+        return 'normal';
+    }
+    return validClientPricingMode((string)$mode);
+}
+
+function latestPurchaseUnitCostUsd(PDO $pdo, string $productName): ?float
+{
+    $stmt = $pdo->prepare(<<<'SQL'
+        SELECT (CASE WHEN item.currency = 'BS' THEN item.subtotal / purchase_record.exchange_rate ELSE item.subtotal END) /
+               item.quantity
+        FROM purchase_products item
+        JOIN purchases purchase_record ON purchase_record.id = item.purchase_id
+        WHERE item.product_name = ?
+          AND item.quantity > 0
+          AND (item.currency <> 'BS' OR purchase_record.exchange_rate > 0)
+        ORDER BY purchase_record.date DESC, purchase_record.time DESC, purchase_record.id DESC, item.id DESC
+        LIMIT 1
+        SQL);
+    $stmt->execute([$productName]);
+    $cost = $stmt->fetchColumn();
+    return $cost === false || $cost === null ? null : (float)$cost;
+}
+
+function purchaseCostOrSalePriceUsd(PDO $pdo, string $productName): float
+{
+    $cost = latestPurchaseUnitCostUsd($pdo, $productName);
+    if ($cost !== null) {
+        return $cost;
+    }
+
+    $stmt = $pdo->prepare('SELECT sale_price_usd FROM products WHERE name = ?');
+    $stmt->execute([$productName]);
+    $salePrice = $stmt->fetchColumn();
+    if ($salePrice === false) {
+        throw new ApiException('Uno de los productos incluidos en el combo ya no existe.');
+    }
+    return (float)$salePrice;
+}
+
+function customerItemPrice(PDO $pdo, string $pricingMode, string $operation, string $itemType, string $name, ?array $components = null): float
+{
+    $pricingMode = validClientPricingMode($pricingMode);
+    if (!in_array($operation, ['sale', 'fiado'], true) || !in_array($itemType, ['product', 'combo'], true)) {
+        throw new LogicException('La regla de precios de cliente recibió una operación inválida.');
+    }
+
+    $table = $itemType === 'combo' ? 'combos' : 'products';
+    $stmt = $pdo->prepare("SELECT name, sale_price_usd, fiado_price_usd FROM {$table} WHERE name = ?");
+    $stmt->execute([$name]);
+    $record = $stmt->fetch();
+    if (!$record) {
+        throw new ApiException($itemType === 'combo' ? 'Uno de los combos seleccionados ya no existe.' : 'Uno de los productos seleccionados ya no existe.');
+    }
+
+    if ($pricingMode === 'compra') {
+        if ($itemType === 'product') {
+            $cost = latestPurchaseUnitCostUsd($pdo, (string)$record['name']);
+            return $cost ?? (float)$record['sale_price_usd'];
+        }
+
+        $components ??= comboComponents($pdo, (string)$record['name']);
+        if (!$components) {
+            throw new ApiException('No se puede calcular el costo de compra de un combo sin productos asociados.');
+        }
+        $cost = 0.0;
+        foreach ($components as $component) {
+            $productName = (string)$component['product_name'];
+            $componentCost = purchaseCostOrSalePriceUsd($pdo, $productName);
+            $cost += (float)$component['quantity'] * $componentCost;
+        }
+        return $cost;
+    }
+
+    $priceColumn = $pricingMode === 'venta' || $operation === 'sale' ? 'sale_price_usd' : 'fiado_price_usd';
+    return (float)$record[$priceColumn];
+}
+
+function updateClientOpenFiadoPrices(PDO $pdo, string $clientNickname, string $pricingMode): void
+{
+    $stmt = $pdo->prepare(<<<'SQL'
+        SELECT f.id,
+               COALESCE((SELECT SUM(i.quantity * i.product_fiado_price_usd) FROM fiado_products i WHERE i.fiado_id = f.id), 0) +
+               COALESCE((SELECT SUM(i.quantity * i.combo_fiado_price_usd) FROM fiado_combos i WHERE i.fiado_id = f.id), 0) AS total_usd,
+               COALESCE((SELECT SUM(CASE WHEN p.currency = 'BS' THEN p.amount / NULLIF(p.exchange_rate, 0) ELSE p.amount END)
+                         FROM fiado_payments p WHERE p.fiado_id = f.id), 0) AS paid_usd
+        FROM fiados f
+        WHERE f.client_nickname = ?
+        SQL);
+    $stmt->execute([$clientNickname]);
+    $productLines = $pdo->prepare('SELECT id, product_name FROM fiado_products WHERE fiado_id = ?');
+    $comboLines = $pdo->prepare('SELECT id, combo_name FROM fiado_combos WHERE fiado_id = ?');
+    $comboSnapshots = $pdo->prepare('SELECT product_name, quantity FROM fiado_combo_products WHERE fiado_combo_item_id = ?');
+    $updateProduct = $pdo->prepare('UPDATE fiado_products SET product_fiado_price_usd = ? WHERE id = ?');
+    $updateCombo = $pdo->prepare('UPDATE fiado_combos SET combo_fiado_price_usd = ? WHERE id = ?');
+
+    foreach ($stmt->fetchAll() as $fiado) {
+        if (round((float)$fiado['total_usd'] - (float)$fiado['paid_usd'], 2) <= 0.005) {
+            continue;
+        }
+        $fiadoId = (int)$fiado['id'];
+        $productLines->execute([$fiadoId]);
+        foreach ($productLines->fetchAll() as $line) {
+            $price = customerItemPrice($pdo, $pricingMode, 'fiado', 'product', (string)$line['product_name']);
+            $updateProduct->execute([$price, (int)$line['id']]);
+        }
+        $comboLines->execute([$fiadoId]);
+        foreach ($comboLines->fetchAll() as $line) {
+            $comboSnapshots->execute([(int)$line['id']]);
+            $components = $comboSnapshots->fetchAll();
+            $price = customerItemPrice($pdo, $pricingMode, 'fiado', 'combo', (string)$line['combo_name'], $components);
+            $updateCombo->execute([$price, (int)$line['id']]);
+        }
+    }
 }
 
 function updateOpenFiadoProductPrices(PDO $pdo, string $productName, float $price): void
@@ -3760,11 +3926,7 @@ function saveFiado(PDO $pdo, array $data): int
 
     $pdo->beginTransaction();
     try {
-        $client = $pdo->prepare('SELECT nickname FROM clients WHERE nickname = ?');
-        $client->execute([$clientNickname]);
-        if ($client->fetchColumn() === false) {
-            $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute([$clientNickname]);
-        }
+        $pricingMode = getClientPricingMode($pdo, $clientNickname);
         $isNew = $id < 1;
         if ($id > 0) {
             $stmt = $pdo->prepare('UPDATE fiados SET client_nickname = ?, date = ? WHERE id = ?');
@@ -3805,13 +3967,17 @@ function saveFiado(PDO $pdo, array $data): int
                 foreach (comboComponents($pdo, (string)$comboRecord['name']) as $component) {
                     validateProductQuantity($pdo, (string)$component['product_name'], $item['quantity'] * (float)$component['quantity']);
                 }
-                $unitPrice = $item['unit_price_usd'] ?? (float)$comboRecord['fiado_price_usd'];
+                $components = comboComponents($pdo, (string)$comboRecord['name']);
+                $catalogPrice = customerItemPrice($pdo, $pricingMode, 'fiado', 'combo', (string)$comboRecord['name'], $components);
+                $unitPrice = $pricingMode === 'normal' && $item['unit_price_usd'] !== null
+                    ? $item['unit_price_usd']
+                    : $catalogPrice;
                 if ($unitPrice <= 0) {
                     throw new ApiException('Indica un precio de fiado para ' . $comboRecord['name'] . ' o actualízalo en Combos.');
                 }
                 $insertCombo->execute([$id, $comboRecord['name'], $item['quantity'], $unitPrice]);
                 $comboItemId = (int)$pdo->lastInsertId();
-                foreach (comboComponents($pdo, (string)$comboRecord['name']) as $component) {
+                foreach ($components as $component) {
                     $insertComboProduct->execute([$comboItemId, $component['product_name'], $component['quantity']]);
                 }
                 continue;
@@ -3826,7 +3992,10 @@ function saveFiado(PDO $pdo, array $data): int
             if (availableProductStock($pdo, $item['product_id']) + 0.0000001 < $item['quantity']) {
                 throw new ApiException('No hay cantidad disponible suficiente de ' . $productName . '.');
             }
-            $unitPrice = $item['unit_price_usd'] ?? (float)$productRecord['fiado_price_usd'];
+            $catalogPrice = customerItemPrice($pdo, $pricingMode, 'fiado', 'product', $productName);
+            $unitPrice = $pricingMode === 'normal' && $item['unit_price_usd'] !== null
+                ? $item['unit_price_usd']
+                : $catalogPrice;
             if ($unitPrice <= 0) {
                 throw new ApiException('Indica un precio de fiado para ' . $productName . ' o actualízalo en Productos.');
             }
@@ -4453,11 +4622,7 @@ function saveSale(PDO $pdo, array $data): int
 
     $pdo->beginTransaction();
     try {
-        $client = $pdo->prepare('SELECT nickname FROM clients WHERE nickname = ?');
-        $client->execute([$clientNickname]);
-        if ($client->fetchColumn() === false) {
-            $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)')->execute([$clientNickname]);
-        }
+        $pricingMode = getClientPricingMode($pdo, $clientNickname);
         $clientValue = $clientNickname;
         if ($id > 0) {
             $exists = $pdo->prepare('SELECT id FROM sales WHERE id = ?');
@@ -4501,7 +4666,8 @@ function saveSale(PDO $pdo, array $data): int
                     throw new ApiException('Selecciona productos existentes del inventario.');
                 }
                 $name = (string)$record['name'];
-                $price = $requestedPrice ?? (float)$record['sale_price_usd'];
+                $catalogPrice = customerItemPrice($pdo, $pricingMode, 'sale', 'product', $name);
+                $price = $pricingMode === 'normal' ? ($requestedPrice ?? $catalogPrice) : $catalogPrice;
                 validateProductQuantity($pdo, $name, $quantity);
                 $key = mb_strtolower($name);
                 $productRequirements[$key] ??= ['name' => $name, 'quantity' => 0.0];
@@ -4516,11 +4682,12 @@ function saveSale(PDO $pdo, array $data): int
                     throw new ApiException('Este combo solo está disponible para compras.');
                 }
                 $name = (string)$record['name'];
-                $price = $requestedPrice ?? (float)$record['sale_price_usd'];
                 $components = comboComponents($pdo, $name);
                 if (!$components) {
                     throw new ApiException('El combo seleccionado no tiene productos asociados.');
                 }
+                $catalogPrice = customerItemPrice($pdo, $pricingMode, 'sale', 'combo', $name, $components);
+                $price = $pricingMode === 'normal' ? ($requestedPrice ?? $catalogPrice) : $catalogPrice;
                 foreach ($components as $component) {
                     $componentName = (string)$component['product_name'];
                     validateProductQuantity($pdo, $componentName, $quantity * (float)$component['quantity']);
@@ -4582,6 +4749,46 @@ function saveSale(PDO $pdo, array $data): int
     }
 }
 
+function saveClient(PDO $pdo, array $data): string
+{
+    $originalNickname = text($data, 'original_nickname', 80, false);
+    $nickname = text($data, 'nickname', 80);
+    if ($originalNickname === '') {
+        $pricingMode = array_key_exists('pricing_mode', $data)
+            ? validClientPricingMode($data['pricing_mode'])
+            : 'normal';
+        $pdo->prepare('INSERT INTO clients(nickname, pricing_mode) VALUES (?, ?)')->execute([$nickname, $pricingMode]);
+        return $nickname;
+    }
+
+    $pdo->beginTransaction();
+    try {
+        $existing = $pdo->prepare('SELECT pricing_mode FROM clients WHERE nickname = ?');
+        $existing->execute([$originalNickname]);
+        $currentMode = $existing->fetchColumn();
+        if ($currentMode === false) {
+            throw new ApiException('El cliente ya no existe.', 404);
+        }
+        $currentMode = validClientPricingMode((string)$currentMode);
+        $pricingMode = array_key_exists('pricing_mode', $data)
+            ? validClientPricingMode($data['pricing_mode'])
+            : $currentMode;
+
+        $pdo->prepare('UPDATE clients SET nickname = ?, pricing_mode = ? WHERE nickname = ?')
+            ->execute([$nickname, $pricingMode, $originalNickname]);
+        if ($pricingMode !== $currentMode) {
+            updateClientOpenFiadoPrices($pdo, $nickname, $pricingMode);
+        }
+        $pdo->commit();
+        return $nickname;
+    } catch (Throwable $error) {
+        if ($pdo->inTransaction()) {
+            $pdo->rollBack();
+        }
+        throw $error;
+    }
+}
+
 function saveEntity(PDO $pdo, string $entity, array $data): int|string
 {
     switch ($entity) {
@@ -4616,23 +4823,7 @@ function saveEntity(PDO $pdo, string $entity, array $data): int|string
         case 'withdrawal':
             return saveWithdrawal($pdo, $data);
         case 'client':
-            $originalNickname = text($data, 'original_nickname', 80, false);
-            $nickname = text($data, 'nickname', 80);
-            if ($originalNickname !== '') {
-                $stmt = $pdo->prepare('UPDATE clients SET nickname = ? WHERE nickname = ?');
-                $stmt->execute([$nickname, $originalNickname]);
-                if ($stmt->rowCount() === 0) {
-                    $exists = $pdo->prepare('SELECT nickname FROM clients WHERE nickname = ?');
-                    $exists->execute([$originalNickname]);
-                    if (!$exists->fetch()) {
-                        throw new ApiException('El cliente ya no existe.', 404);
-                    }
-                }
-                return $nickname;
-            }
-            $stmt = $pdo->prepare('INSERT INTO clients(nickname) VALUES (?)');
-            $stmt->execute([$nickname]);
-            return $nickname;
+            return saveClient($pdo, $data);
         default:
             throw new ApiException('El tipo de registro solicitado no es válido.', 404);
     }
