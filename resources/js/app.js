@@ -526,11 +526,11 @@
             if (resetPrices || mode !== 'normal') priceInput.value = price == null ? '' : String(price);
             const label = priceInput.closest('.field')?.querySelector('span:first-child');
             if (label) {
-                label.textContent = mode === 'compra'
-                    ? 'Costo de compra ($)'
-                    : mode === 'venta' || operation === 'sale'
-                        ? 'Precio de venta ($)'
-                        : 'Precio de fiado ($)';
+                label.textContent = operation === 'fiado'
+                    ? 'Precio'
+                    : mode === 'compra'
+                        ? 'Costo de compra ($)'
+                        : 'Precio de venta ($)';
             }
         });
         const hint = form.querySelector('[data-customer-pricing-hint]');
@@ -741,8 +741,7 @@
     }
 
     function normalizeFiadoForm(form) {
-        const mode = customerPricingMode(form);
-        const priceLabel = mode === 'compra' ? 'Costo de compra ($)' : mode === 'venta' ? 'Precio de venta ($)' : 'Precio de fiado ($)';
+        const priceLabel = 'Precio';
         form?.querySelectorAll('.fiado-item-row').forEach((row, index) => {
             if (index === 0) {
                 [['inventory_item', 'Descripción'], ['quantity', 'Cantidad'], ['unit_price_usd', priceLabel]].forEach(([name, text]) => {
@@ -2186,7 +2185,7 @@
                 : `<div class="balance-summary"><div><span>Total fiado</span><strong>${money(total)}</strong></div><div><span>Pagado</span><strong class="balance-paid-text">${money(paid)}</strong></div><div><span>Pago pendiente</span><strong class="${balance > 0.005 ? 'balance-open-text' : 'balance-paid-text'}">${balance > 0.005 ? money(balance) : 'Pagado'}</strong></div></div>`;
         const eyebrow = isPurchase ? 'COMPRA' : isSale ? 'VENTA' : 'FIADO';
         const itemLabel = isPurchase ? 'Productos comprados' : isSale ? 'Productos vendidos' : 'Productos fiados';
-        const unitLabel = isPurchase ? 'COSTO UNITARIO' : isSale ? 'PRECIO DE VENTA' : 'PRECIO DE FIADO';
+        const unitLabel = isPurchase ? 'COSTO UNITARIO' : isSale ? 'PRECIO DE VENTA' : 'PRECIO';
         showModal(`<div class="modal-backdrop" data-action="backdrop-close"><section class="modal-card modal-wide details-modal" data-entity="${entity}" data-id="${safeItemId}" role="dialog" aria-modal="true"><div class="modal-header"><div><span class="eyebrow">DETALLE DE ${eyebrow}</span><h2>${title}</h2><p>Revisa productos, pagos y el pago pendiente.</p></div><button class="modal-close" data-action="close-modal" aria-label="Cerrar">${icon('close', 19)}</button></div><div class="detail-meta">${metadata}</div><div class="detail-section"><div class="section-divider"><span>${itemLabel}</span><small>${item.items.length} ${item.items.length === 1 ? 'artículo' : 'artículos'}</small></div><div class="table-scroll detail-table"><table><thead><tr><th>DESCRIPCIÓN</th><th>CANTIDAD</th><th>${unitLabel}</th><th>SUBTOTAL</th></tr></thead><tbody>${rows}</tbody></table></div></div>${summary}${payments}<div class="modal-footer detail-footer"><button class="button button-quiet" data-action="close-modal">Cerrar</button>${isSale ? `<button class="button button-outline" data-action="edit" data-entity="${entity}" data-id="${safeItemId}">${icon('edit', 16)} Editar venta</button>` : ''}${balance > 0.005 ? `<button class="button button-primary" data-action="new-payment" data-entity="${entity}" data-id="${safeItemId}">${icon('plus', 16)} ${paymentActionLabel}</button>` : ''}</div></section></div>`);
     }
 
