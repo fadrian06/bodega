@@ -20,8 +20,7 @@ final readonly class IndexController implements RequestHandlerInterface
         require dirname(__DIR__, 3) . '/resources/views/index.php';
         $body = (string) ob_get_clean();
 
-        $response = $this->responseFactory->createResponse(200)
-            ->withHeader('Content-Type', 'text/html; charset=utf-8')
+        $response = $this->responseFactory->createResponse()
             ->withHeader('X-Content-Type-Options', 'nosniff')
             ->withHeader('X-Frame-Options', 'DENY')
             ->withHeader('Referrer-Policy', 'same-origin')
