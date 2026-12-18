@@ -10,64 +10,6 @@ function respond(array|string $data, int $status = 200, array $headers = []): ne
     throw new ApiResponseException($data, $status, $headers);
 }
 
-function ensureProductionInputs(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $pdo->exec(<<<'SQL'
-            CREATE TABLE IF NOT EXISTS production_inputs (
-                production_id BIGINT UNSIGNED NOT NULL,
-                product_name VARCHAR(180) NOT NULL,
-                quantity DOUBLE NOT NULL,
-                unit_cost_usd DOUBLE NOT NULL DEFAULT 0,
-                PRIMARY KEY (production_id, product_name),
-                KEY idx_production_inputs_product (product_name),
-                CONSTRAINT fk_production_inputs_production FOREIGN KEY (production_id) REFERENCES productions(id) ON DELETE CASCADE,
-                CONSTRAINT fk_production_inputs_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL);
-        $pdo->exec(<<<'SQL'
-            CREATE TABLE IF NOT EXISTS recipes (
-                product_name VARCHAR(180) NOT NULL,
-                PRIMARY KEY (product_name),
-                CONSTRAINT fk_recipes_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL);
-        $pdo->exec(<<<'SQL'
-            CREATE TABLE IF NOT EXISTS recipe_inputs (
-                recipe_product_name VARCHAR(180) NOT NULL,
-                input_product_name VARCHAR(180) NOT NULL,
-                quantity DOUBLE NOT NULL,
-                PRIMARY KEY (recipe_product_name, input_product_name),
-                KEY idx_recipe_inputs_product (input_product_name),
-                CONSTRAINT fk_recipe_inputs_recipe FOREIGN KEY (recipe_product_name) REFERENCES recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
-                CONSTRAINT fk_recipe_inputs_product FOREIGN KEY (input_product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL);
-        return;
-    }
-
-    $pdo->exec(<<<'SQL'
-        CREATE TABLE IF NOT EXISTS production_inputs (
-            production_id INTEGER NOT NULL REFERENCES productions(id) ON DELETE CASCADE,
-            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            quantity REAL NOT NULL CHECK(quantity > 0),
-            unit_cost_usd REAL NOT NULL DEFAULT 0,
-            PRIMARY KEY (production_id, product_name)
-        );
-        CREATE INDEX IF NOT EXISTS idx_production_inputs_product ON production_inputs(product_name);
-        CREATE TABLE IF NOT EXISTS recipes (
-            product_name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE CASCADE
-        );
-        CREATE TABLE IF NOT EXISTS recipe_inputs (
-            recipe_product_name TEXT NOT NULL REFERENCES recipes(product_name) ON UPDATE CASCADE ON DELETE CASCADE,
-            input_product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            quantity REAL NOT NULL CHECK(quantity > 0),
-            PRIMARY KEY (recipe_product_name, input_product_name)
-        );
-        CREATE INDEX IF NOT EXISTS idx_recipe_inputs_product ON recipe_inputs(input_product_name);
-        SQL);
-}
-
 function ensureSalesSchema(PDO $pdo): void
 {
     if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
@@ -616,43 +558,13 @@ function initializeSqliteSchema(PDO $pdo): void
     $pdo->exec('PRAGMA foreign_keys = ON');
     $pdo->exec('PRAGMA journal_mode = WAL');
     runDatabaseMigrations($pdo);
-    $pdo->exec(<<<'SQL'
-        CREATE TABLE IF NOT EXISTS productions (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            product_name TEXT NOT NULL REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            date TEXT NOT NULL,
-            quantity REAL NOT NULL
-        );
-        SQL);
-    ensureProductionInputs($pdo);
     ensureSalesSchema($pdo);
     ensureWithdrawalSchema($pdo);
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_date ON productions(date)');
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_product ON productions(product_name)');
 }
 
 function initializeMysqlSchema(PDO $pdo): void
 {
     runDatabaseMigrations($pdo);
-    $tables = [
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS productions (
-                id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
-                product_name VARCHAR(180) NOT NULL,
-                date DATE NOT NULL,
-                quantity DOUBLE NOT NULL,
-                PRIMARY KEY (id),
-                KEY idx_productions_date (date),
-                KEY idx_productions_product (product_name),
-                CONSTRAINT fk_productions_product FOREIGN KEY (product_name) REFERENCES products(name) ON UPDATE CASCADE ON DELETE RESTRICT
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
-    ];
-
-    foreach ($tables as $table) {
-        $pdo->exec($table);
-    }
-    ensureProductionInputs($pdo);
     ensureWithdrawalSchema($pdo);
     ensureSalesSchema($pdo);
 }
