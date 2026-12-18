@@ -769,12 +769,6 @@ function initializeSqliteSchema(PDO $pdo): void
     $pdo->exec('PRAGMA journal_mode = WAL');
     runDatabaseMigrations($pdo);
     $pdo->exec(<<<'SQL'
-        CREATE TABLE IF NOT EXISTS categories (
-            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
-        );
-        CREATE TABLE IF NOT EXISTS brands (
-            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS suppliers (
             rif TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
             name TEXT NOT NULL
@@ -782,18 +776,6 @@ function initializeSqliteSchema(PDO $pdo): void
         CREATE TABLE IF NOT EXISTS clients (
             nickname TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
             pricing_mode TEXT NOT NULL DEFAULT 'normal'
-        );
-        CREATE TABLE IF NOT EXISTS products (
-            code TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-            name TEXT UNIQUE COLLATE NOCASE NOT NULL,
-            fiado_price_usd REAL NOT NULL DEFAULT 0,
-            sale_price_usd REAL NOT NULL DEFAULT 0,
-            initial_stock REAL NOT NULL DEFAULT 0 CHECK(initial_stock >= 0),
-            category_name TEXT REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
-            brand_name TEXT REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL,
-            presentation TEXT NOT NULL DEFAULT '',
-            aliases TEXT NOT NULL DEFAULT '[]',
-            unit TEXT NULL CHECK(unit IS NULL OR unit IN ('kg', 'l'))
         );
         CREATE TABLE IF NOT EXISTS purchases (
             id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
@@ -844,8 +826,6 @@ function initializeSqliteSchema(PDO $pdo): void
     ensurePurchaseComboSchema($pdo);
     ensureSalesSchema($pdo);
     ensureWithdrawalSchema($pdo);
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name)');
-    $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_fiados_date ON fiados(date)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_productions_date ON productions(date)');
@@ -868,38 +848,6 @@ function initializeMysqlSchema(PDO $pdo): void
                 nickname VARCHAR(80) NOT NULL,
                 pricing_mode VARCHAR(16) NOT NULL DEFAULT 'normal',
                 PRIMARY KEY (nickname)
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS categories (
-                name VARCHAR(100) NOT NULL,
-                PRIMARY KEY (name)
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS brands (
-                name VARCHAR(100) NOT NULL,
-                PRIMARY KEY (name)
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS products (
-                code VARCHAR(80) NOT NULL,
-                name VARCHAR(180) NOT NULL,
-                fiado_price_usd DOUBLE NOT NULL DEFAULT 0,
-                sale_price_usd DOUBLE NOT NULL DEFAULT 0,
-                initial_stock DOUBLE NOT NULL DEFAULT 0,
-                category_name VARCHAR(100) NULL,
-                brand_name VARCHAR(100) NULL,
-                presentation VARCHAR(80) NOT NULL DEFAULT '',
-                aliases TEXT NULL,
-                unit VARCHAR(8) NULL DEFAULT NULL,
-                PRIMARY KEY (code),
-                UNIQUE KEY uq_products_product_key (name),
-                KEY idx_products_category_name (category_name),
-                KEY idx_products_brand_name (brand_name),
-                CONSTRAINT fk_products_category FOREIGN KEY (category_name) REFERENCES categories(name) ON UPDATE CASCADE ON DELETE SET NULL,
-                CONSTRAINT fk_products_brand FOREIGN KEY (brand_name) REFERENCES brands(name) ON UPDATE CASCADE ON DELETE SET NULL
             ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
             SQL,
         <<<'SQL'
