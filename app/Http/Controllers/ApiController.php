@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 
 use App\ApiException;
 use App\ApiResponseException;
+use Throwable;
 use Psr\Http\Message\ResponseFactoryInterface;
 use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\ServerRequestInterface;
@@ -33,7 +34,7 @@ final readonly class ApiController implements RequestHandlerInterface
             $response = $this->dispatch($request);
         } catch (ApiResponseException $result) {
             $response = $this->createResponse($result);
-        } catch (\Throwable $error) {
+        } catch (Throwable $error) {
             error_log('Bodega API error: ' . $error->getMessage());
             $response = $this->createResponse(new ApiResponseException([
                 'error' => 'Ocurrió un error inesperado. Inténtalo de nuevo.',
@@ -265,7 +266,7 @@ final readonly class ApiController implements RequestHandlerInterface
                     : 'No se pudo guardar la información. Verifica los datos e inténtalo de nuevo.');
             error_log('Bodega database error: ' . $error->getMessage());
             respond(['error' => $message], 422);
-        } catch (\Throwable $error) {
+        } catch (Throwable $error) {
             error_log('Bodega API error: ' . $error->getMessage());
             respond(['error' => 'Ocurrió un error inesperado. Inténtalo de nuevo.'], 500);
         }
