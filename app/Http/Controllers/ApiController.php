@@ -19,6 +19,7 @@ final readonly class ApiController implements RequestHandlerInterface
 
     public function handle(ServerRequestInterface $request): ResponseInterface
     {
+        $this->configureErrorLog();
         $cookiePath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/') ?: '/';
         session_name('bodega_session');
         session_set_cookie_params([
@@ -44,6 +45,16 @@ final readonly class ApiController implements RequestHandlerInterface
         return $response
             ->withHeader('X-Content-Type-Options', 'nosniff')
             ->withHeader('Cache-Control', 'no-store');
+    }
+
+    private function configureErrorLog(): void
+    {
+        $logDirectory = dirname(__DIR__, 3) . '/storage/logs';
+        if (!is_dir($logDirectory) && !@mkdir($logDirectory, 0775, true) && !is_dir($logDirectory)) {
+            return;
+        }
+
+        ini_set('error_log', $logDirectory . '/bodega.log');
     }
 
     private function dispatch(ServerRequestInterface $request): ResponseInterface
