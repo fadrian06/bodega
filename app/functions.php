@@ -769,10 +769,6 @@ function initializeSqliteSchema(PDO $pdo): void
     $pdo->exec('PRAGMA journal_mode = WAL');
     runDatabaseMigrations($pdo);
     $pdo->exec(<<<'SQL'
-        CREATE TABLE IF NOT EXISTS suppliers (
-            rif TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-            name TEXT NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS clients (
             nickname TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
             pricing_mode TEXT NOT NULL DEFAULT 'normal'
@@ -836,13 +832,6 @@ function initializeMysqlSchema(PDO $pdo): void
 {
     runDatabaseMigrations($pdo);
     $tables = [
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS suppliers (
-                rif VARCHAR(40) NOT NULL,
-                name VARCHAR(180) NOT NULL,
-                PRIMARY KEY (rif)
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
         <<<'SQL'
             CREATE TABLE IF NOT EXISTS clients (
                 nickname VARCHAR(80) NOT NULL,
