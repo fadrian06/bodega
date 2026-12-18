@@ -769,10 +769,6 @@ function initializeSqliteSchema(PDO $pdo): void
     $pdo->exec('PRAGMA journal_mode = WAL');
     runDatabaseMigrations($pdo);
     $pdo->exec(<<<'SQL'
-        CREATE TABLE IF NOT EXISTS clients (
-            nickname TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-            pricing_mode TEXT NOT NULL DEFAULT 'normal'
-        );
         CREATE TABLE IF NOT EXISTS purchases (
             id TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
             supplier_rif TEXT NOT NULL REFERENCES suppliers(rif) ON UPDATE CASCADE ON DELETE RESTRICT,
@@ -832,13 +828,6 @@ function initializeMysqlSchema(PDO $pdo): void
 {
     runDatabaseMigrations($pdo);
     $tables = [
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS clients (
-                nickname VARCHAR(80) NOT NULL,
-                pricing_mode VARCHAR(16) NOT NULL DEFAULT 'normal',
-                PRIMARY KEY (nickname)
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
         <<<'SQL'
             CREATE TABLE IF NOT EXISTS purchases (
                 id VARCHAR(60) NOT NULL,
