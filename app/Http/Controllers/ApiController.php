@@ -21,7 +21,6 @@ final readonly class ApiController implements RequestHandlerInterface
         $cookiePath = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/') ?: '/';
         session_name('bodega_session');
         session_set_cookie_params([
-            'lifetime' => 0,
             'path' => $cookiePath,
             'secure' => isset($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
             'httponly' => true,
