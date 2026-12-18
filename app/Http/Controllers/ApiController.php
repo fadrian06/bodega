@@ -27,6 +27,7 @@ final readonly class ApiController implements RequestHandlerInterface
             'httponly' => true,
             'samesite' => 'Lax',
         ]);
+        ini_set('session.use_strict_mode', '1');
         session_start();
 
         try {

@@ -8,11 +8,15 @@ use GuzzleHttp\Psr7\ServerRequest;
 putenv('BODEGA_DB_PATH=:memory:');
 require dirname(__DIR__) . '/vendor/autoload.php';
 
+ini_set('session.use_strict_mode', '0');
 $controller = new ApiController(new HttpFactory());
 $request = (new ServerRequest('GET', 'http://localhost/routes/api.php'))->withQueryParams(['action' => 'status']);
 $response = $controller->handle($request);
 $body = json_decode((string)$response->getBody(), true);
 
+if (ini_get('session.use_strict_mode') !== '1') {
+    throw new RuntimeException('El controlador de API debe habilitar el modo estricto de sesiones.');
+}
 if ($response->getStatusCode() !== 200 || !str_starts_with($response->getHeaderLine('Content-Type'), 'application/json')) {
     throw new RuntimeException('El controlador de API debe devolver una respuesta JSON PSR-7.');
 }
