@@ -425,6 +425,18 @@
 
     function preparePurchaseForm(form) {
         if (!form) return;
+        let productSuggestions = form.querySelector('#purchase-new-combo-product-suggestions');
+        if (!productSuggestions) {
+            form.insertAdjacentHTML('beforeend', '<datalist id="purchase-new-combo-product-suggestions"></datalist>');
+            productSuggestions = form.querySelector('#purchase-new-combo-product-suggestions');
+        }
+        if (productSuggestions) {
+            productSuggestions.innerHTML = state.data.products.flatMap((product) => [product.display_name, ...(product.aliases || [])]
+                .filter(Boolean).map((description) => `<option value="${escapeHtml(description)}"></option>`)).join('');
+            form.querySelectorAll('[data-purchase-new-combo-fields] [name="product_name"]').forEach((input) => {
+                input.setAttribute('list', productSuggestions.id);
+            });
+        }
         const paymentRows = form.querySelector('[data-repeat="purchase-payments"]');
         if (paymentRows && !paymentRows.dataset.initialized) {
             const purchase = itemFor('purchase', form.elements.original_id?.value || '');
@@ -435,7 +447,7 @@
         }
         form.querySelectorAll('.purchase-item-row').forEach((row, index) => {
             const removePlaceholder = row.querySelector(':scope > .remove-row-placeholder');
-            if (index > 0 && removePlaceholder) {
+            if (removePlaceholder) {
                 const removeButton = document.createElement('button');
                 removeButton.type = 'button';
                 removeButton.className = 'remove-row';
@@ -463,13 +475,40 @@
             if (index > 0) row.querySelectorAll(':scope > .field > span:first-child, .purchase-price-fields > .field > span:first-child').forEach((label) => label.remove());
             const description = row.querySelector('[name="description"]')?.value || '';
             const combo = purchaseCombo(description);
-            const isCombo = Boolean(combo);
+            const product = productByDescription(description);
+            const isCombo = Boolean(combo) || (!product && row.querySelector('[data-purchase-item-type]:checked')?.value === 'combo');
             updateNewProductFields(row, 'purchase');
             updatePurchaseComboPriceFields(row, combo);
+            configureInitialStockPrecision(row.querySelector('[data-purchase-new-product-fields] [name="initial_stock"]'), row.querySelector('[data-purchase-new-product-fields] [data-new-product-unit]:checked')?.value || 'unit');
             updateQuantityLabel(row, description, isCombo ? 'combo' : 'product');
             configureProductQuantity(row.querySelector('[name="quantity"]'), isCombo ? 'combo' : 'product', description);
         });
+        form.querySelectorAll('[data-repeat="purchase-new-combo-items"] > .combo-item-row').forEach((row, index) => {
+            const removePlaceholder = row.querySelector(':scope > .remove-row-placeholder');
+            if (removePlaceholder) {
+                const removeButton = document.createElement('button');
+                removeButton.type = 'button';
+                removeButton.className = 'remove-row';
+                removeButton.dataset.action = 'remove-row';
+                removeButton.setAttribute('aria-label', 'Quitar producto');
+                removeButton.innerHTML = icon('trash', 16);
+                removePlaceholder.replaceWith(removeButton);
+            }
+            row.querySelectorAll(':scope > .field > span:first-child').forEach((label) => label.remove());
+            updateNewProductFields(row, 'combo');
+            configureInitialStockPrecision(row.querySelector('[name="new_product_initial_stock"]'), row.querySelector('[data-new-product-unit]:checked')?.value || 'unit');
+        });
         form.querySelectorAll('.payment-input-purchase').forEach((row, index) => {
+            const removePlaceholder = row.querySelector(':scope > .remove-row-placeholder');
+            if (removePlaceholder) {
+                const removeButton = document.createElement('button');
+                removeButton.type = 'button';
+                removeButton.className = 'remove-row';
+                removeButton.dataset.action = 'remove-row';
+                removeButton.setAttribute('aria-label', 'Quitar pago');
+                removeButton.innerHTML = icon('trash', 16);
+                removePlaceholder.replaceWith(removeButton);
+            }
             if (index > 0) row.querySelectorAll('.field > span:first-child').forEach((label) => label.remove());
         });
         const totalGroup = form.querySelector('[data-total-usd]')?.closest('.purchase-form-total > div');
@@ -570,11 +609,21 @@
     function updatePurchaseComboPriceFields(row, combo = purchaseCombo(row?.querySelector('[name="description"]')?.value || '')) {
         const priceFields = row?.querySelector('.purchase-price-fields');
         if (!priceFields) return;
+        const description = row.querySelector('[name="description"]')?.value || '';
+        const product = productByDescription(description);
+        const isNewCombo = !combo && !product && row.querySelector('[data-purchase-item-type]:checked')?.value === 'combo' && Boolean(description.trim());
         const readOnly = Boolean(combo && Number(combo.available_to_customers) !== 1);
-        priceFields.hidden = false;
+        priceFields.hidden = isNewCombo;
+        setFieldsDisabled(priceFields, isNewCombo);
         priceFields.querySelectorAll('input').forEach((input) => {
-            input.disabled = false;
             input.readOnly = readOnly;
+            input.required = !readOnly && !isNewCombo;
+        });
+    }
+
+    function setFieldsDisabled(container, disabled) {
+        container?.querySelectorAll('input, select, textarea').forEach((input) => {
+            input.disabled = disabled;
         });
     }
 
@@ -602,6 +651,27 @@
     }
 
     function updateComboPriceReference(form) {
+        const purchaseSections = form?.matches('.purchase-new-combo-fields')
+            ? [form]
+            : [...(form?.querySelectorAll('.purchase-new-combo-fields') || [])];
+        if (purchaseSections.length) {
+            purchaseSections.forEach((section) => {
+                const totals = { sale: 0, fiado: 0 };
+                section.querySelectorAll('.combo-item-row').forEach((row) => {
+                    const product = productByDescription(row.querySelector('[name="product_name"]')?.value || '');
+                    const quantity = decimalNumber(row.querySelector('[name="quantity"]')?.value);
+                    const saleUnitPrice = product ? product.sale_price_usd : row.querySelector('[name="new_product_sale_price_usd"]')?.value;
+                    const fiadoUnitPrice = product ? product.fiado_price_usd : row.querySelector('[name="new_product_fiado_price_usd"]')?.value;
+                    totals.sale += quantity * decimalNumber(saleUnitPrice);
+                    totals.fiado += quantity * decimalNumber(fiadoUnitPrice);
+                });
+                const saleTotal = section.querySelector('[data-combo-reference="sale"]');
+                const fiadoTotal = section.querySelector('[data-combo-reference="fiado"]');
+                if (saleTotal) saleTotal.textContent = money(totals.sale);
+                if (fiadoTotal) fiadoTotal.textContent = money(totals.fiado);
+            });
+            return;
+        }
         const totals = { sale: 0, fiado: 0 };
         form?.querySelectorAll('.combo-item-row').forEach((row) => {
             const product = productByDescription(row.querySelector('[name="product_name"]')?.value || '');
@@ -622,26 +692,81 @@
     }
 
     function updateComboPriceFields(form) {
+        const purchaseSections = form?.matches('.purchase-new-combo-fields')
+            ? [form]
+            : [...(form?.querySelectorAll('.purchase-new-combo-fields') || [])];
+        if (purchaseSections.length) {
+            purchaseSections.forEach((section) => {
+                const available = section.querySelector('.combo-availability-toggle input[type="checkbox"]')?.checked ?? true;
+                const priceFields = section.querySelector('.combo-prices');
+                if (!priceFields) return;
+                priceFields.hidden = !available;
+                setFieldsDisabled(priceFields, !available);
+            });
+            return;
+        }
         const available = form?.querySelector('.combo-availability-toggle input[type="checkbox"]')?.checked ?? true;
         const priceFields = form?.querySelector('.combo-prices');
         if (!priceFields) return;
         priceFields.hidden = !available;
-        priceFields.querySelectorAll('input').forEach((input) => {
-            input.disabled = !available;
-        });
+        setFieldsDisabled(priceFields, !available);
     }
 
     function updateNewProductFields(row, formType) {
         const descriptionInput = formType === 'purchase' ? '[name="description"]' : formType === 'production' ? '[name="production_description"]' : '[name="product_name"]';
         const description = row.querySelector(descriptionInput)?.value || '';
         const product = productByDescription(description);
-        const isCombo = formType === 'purchase' && (state.data.combos || []).some((combo) => normalizeSearchText(combo.name) === normalizeSearchText(description));
         const details = row.querySelector('.new-product-fields');
         const code = details?.querySelector('[name="product_code"]');
         if (!details) return;
+        if (formType === 'purchase') {
+            const combo = purchaseCombo(description);
+            const typeInputs = row.querySelectorAll('[data-purchase-item-type]');
+            const selectedType = [...typeInputs].find((input) => input.checked)?.value || 'product';
+            const itemType = combo ? 'combo' : product ? 'product' : selectedType;
+            const isNewItem = !combo && !product && Boolean(description.trim());
+            const isNewCombo = isNewItem && itemType === 'combo';
+            const productFields = details.querySelector('[data-purchase-new-product-fields]');
+            const comboFields = details.querySelector('[data-purchase-new-combo-fields]');
+            const priceFields = row.querySelector('.purchase-price-fields');
+            typeInputs.forEach((input) => {
+                input.checked = input.value === itemType;
+                input.disabled = Boolean(combo || product);
+            });
+            details.hidden = !isNewItem;
+            if (productFields) {
+                productFields.hidden = !isNewItem || itemType !== 'product';
+                setFieldsDisabled(productFields, productFields.hidden);
+            }
+            if (comboFields) {
+                comboFields.hidden = !isNewItem || itemType !== 'combo';
+                setFieldsDisabled(comboFields, comboFields.hidden);
+                updateComboPriceFields(comboFields);
+            }
+            if (priceFields) {
+                priceFields.hidden = isNewCombo;
+                setFieldsDisabled(priceFields, isNewCombo);
+                priceFields.querySelectorAll('input').forEach((input) => {
+                    input.required = !isNewCombo && !(combo && Number(combo.available_to_customers) !== 1);
+                });
+            }
+            if (code) code.required = false;
+            if (product) {
+                if (code) code.value = product.code || '';
+                const brand = details.querySelector('[name="brand_name"]');
+                const presentation = details.querySelector('[name="presentation"]');
+                if (brand) brand.value = '';
+                if (presentation) presentation.value = '';
+            } else if (code && itemType === 'combo') {
+                code.value = '';
+            }
+            updatePurchaseComboPriceFields(row, combo);
+            return;
+        }
         const codeLabel = code?.closest('.field')?.querySelector(':scope > span:first-child');
         if (codeLabel) codeLabel.textContent = 'Código (opcional)';
-        details.hidden = Boolean(product) || isCombo || !description.trim();
+        details.hidden = Boolean(product) || !description.trim();
+        setFieldsDisabled(details, details.hidden);
         if (code) code.required = false;
         if (product) {
             if (code) code.value = product.code || '';
@@ -655,7 +780,7 @@
     }
 
     function paymentSummaryMarkup(entity) {
-        const balanceBs = entity === 'sale' || entity === 'fiado' ? '<small data-payment-balance-summary-bs>Bs —</small>' : '';
+        const balanceBs = ['purchase', 'sale', 'fiado'].includes(entity) ? '<small data-payment-balance-summary-bs>Bs —</small>' : '';
         return `<div class="payment-summary" data-payment-summary><div><span>Pagado</span><strong data-payment-paid>—</strong></div><div><span>Pago pendiente</span><strong data-payment-balance>—</strong>${balanceBs}</div></div>`;
     }
 
@@ -750,6 +875,7 @@
     function batchAddControl(action, label) {
         const singularLabels = {
             'add-purchase-item': 'producto',
+            'add-purchase-combo-item': 'producto',
             'add-purchase-payment': 'pago',
             'add-sale-payment': 'pago',
             'add-fiado-item': 'producto',
@@ -1866,14 +1992,43 @@
         return `<fieldset class="product-unit-field"><legend>Unidad de medida</legend><div class="product-unit-options">${unitOptions.map((option) => `<label class="product-unit-option"><input type="radio" name="${groupName}" value="${option.id}" data-new-product-unit required ${option.id === 'unit' ? 'checked' : ''}><span>${option.label}</span></label>`).join('')}</div></fieldset>`;
     }
 
-    function comboItemRow(item = {}) {
+    function comboItemRow(item = {}, options = {}) {
         const removeControl = `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button>`;
-        return `<div class="repeat-row combo-item-row">${field('product_name', 'Descripción', item.product_display || item.product_name || '', 'text', { placeholder: 'Ej. Galletas María', list: 'combo-product-suggestions', maxLength: 180 })}<label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(item.quantity ?? 1)}" type="number" min="0.000001" step="any" required></label>${removeControl}<div class="new-product-fields combo-new-product-fields" hidden><input type="hidden" name="product_code" value="">${field('new_product_sale_price_usd', 'Precio de venta ($)', '0', 'number', { min: '0', step: 'any' })}${field('new_product_fiado_price_usd', 'Precio de fiado ($)', '0', 'number', { min: '0', step: 'any' })}${comboProductUnitField()}${field('new_product_initial_stock', 'Cantidad disponible inicial', '0', 'number', { min: '0', step: 'any', required: false })}</div></div>`;
+        const rowClass = options.purchase ? 'purchase-combo-item-row' : '';
+        const initialStock = options.includeInitialStock === false ? '' : field('new_product_initial_stock', 'Cantidad disponible inicial', '0', 'number', { min: '0', step: 'any', required: false });
+        const list = options.listId || 'combo-product-suggestions';
+        return `<div class="repeat-row combo-item-row ${rowClass}">${field('product_name', 'Descripción', item.product_display || item.product_name || '', 'text', { placeholder: 'Ej. Galletas María', list, maxLength: 180 })}<label class="field"><span>Cantidad</span><input name="quantity" value="${escapeHtml(item.quantity ?? 1)}" type="number" min="0.000001" step="any" required></label>${removeControl}<div class="new-product-fields combo-new-product-fields${options.purchase ? ' purchase-combo-product-fields' : ''}" hidden><input type="hidden" name="product_code" value="">${field('new_product_sale_price_usd', 'Precio de venta ($)', '0', 'number', { min: '0', step: 'any' })}${field('new_product_fiado_price_usd', 'Precio de fiado ($)', '0', 'number', { min: '0', step: 'any' })}${comboProductUnitField()}${initialStock}</div></div>`;
     }
 
     function removeComboItemRow(rows, row) {
         if (rows.children.length === 1) {
             row.outerHTML = comboItemRow();
+            return;
+        }
+        row.remove();
+    }
+
+    function removePurchaseComboItemRow(rows, row) {
+        if (rows.children.length === 1) {
+            row.outerHTML = comboItemRow({}, { purchase: true, listId: 'purchase-new-combo-product-suggestions' });
+            return;
+        }
+        row.remove();
+    }
+
+    function removePurchaseItemRow(rows, row) {
+        if (rows.children.length === 1) {
+            const currency = row.querySelector('[name="currency"]')?.value || 'USD';
+            row.outerHTML = purchaseItemRow({ currency });
+            return;
+        }
+        row.remove();
+    }
+
+    function removePurchasePaymentRow(rows, row) {
+        if (rows.children.length === 1) {
+            const currency = row.querySelector('[name="payment_currency"]')?.value || 'USD';
+            row.outerHTML = paymentInputRow('purchase', '', false, true, { currency });
             return;
         }
         row.remove();
@@ -2017,13 +2172,20 @@
         return `<input type="hidden" name="original_id" value="${escapeHtml(item?.id || '')}"><div class="form-grid form-grid-three">${field('id', 'ID de compra', item?.id || '', 'text', { placeholder: 'Ej. CMP-0001', required: false, hint: 'Déjalo vacío al registrar para generar un ID automáticamente.' })}${selectField('supplier_id', 'Proveedor asociado', supplierOptions, item?.supplier_id)}${field('customer_name', 'Nombre del cliente', item?.customer_name || '', 'text', { placeholder: 'Quién realizó la compra', list: 'purchase-customer-suggestions', required: false })}${field('purchase_date', 'Fecha', date, 'date')}${field('purchase_time', 'Hora', time, 'time', { required: false })}${field('exchange_rate', 'Tasa $ → Bs', item?.exchange_rate || '', 'number', { min: 0.000001, step: '0.000001', placeholder: 'Ej. 36.50', required: false, hint: 'Necesaria si registras subtotales o pagos en bolívares.' })}</div><datalist id="purchase-customer-suggestions">${userSuggestions}</datalist><datalist id="purchase-product-suggestions">${productSuggestions}</datalist><div class="purchase-items-section"><div class="section-divider"><span>Productos comprados</span><small>El precio de venta se sugiere desde el costo unitario</small></div><div class="repeat-rows" data-repeat="purchase-items">${items.map((row, index) => purchaseItemRow(row, index > 0)).join('')}</div>${batchAddControl('add-purchase-item', 'productos')}</div>${field('vat_bs', 'I.V.A. (Bs)', vatBs, 'number', { min: 0, step: 'any', placeholder: '0,00', required: false, hint: 'Se desglosa del total estimado usando la tasa de compra.' })}<div class="form-total purchase-form-total" data-purchase-total><div data-total-net-group><span>Total neto</span><strong><span data-total-net-usd>$0.00</span> · <span data-total-net-bs>Bs 0,00</span></strong></div><div data-total-vat-group><span>I.V.A.</span><strong><span data-total-vat-usd>$0.00</span> · <span data-total-vat-bs>Bs 0,00</span></strong></div><div><span>Total de compra</span><strong><span data-total-usd>$0.00</span> · <span data-total-bs>Bs 0,00</span></strong></div></div>${paymentSection}`;
     }
 
+    let purchaseItemTypeGroupId = 0;
+
     function purchaseItemRow(row = {}, removable = true) {
         const removeButton = removable ? `<button type="button" class="remove-row" data-action="remove-row" aria-label="Quitar producto">${icon('trash', 16)}</button>` : '<span class="remove-row-placeholder" aria-hidden="true"></span>';
         const combo = purchaseCombo(row.description || '');
-        const isCombo = Boolean(combo);
+        const product = productByDescription(row.product_id || row.description);
+        const isCombo = Boolean(combo) || row.item_type === 'combo';
+        const itemType = isCombo ? 'combo' : 'product';
+        const groupName = `purchase_item_type_${++purchaseItemTypeGroupId}`;
         const unit = isCombo ? 'combo' : productUnit(productByDescription(row.product_id || row.description));
-        const newProductFields = `<div class="new-product-fields" hidden><label class="field"><span>Código del producto</span><input name="product_code" type="text" placeholder="Ej. SKU-001" maxlength="80"></label>${field('brand_name', 'Marca', '', 'text', { placeholder: 'Marca del producto', maxLength: 100, required: false })}${field('presentation', 'Presentación', '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}</div>`;
-        return `<div class="repeat-row purchase-item-row">${field('description', 'Descripción', row.description || '', 'text', { placeholder: 'Nombre del producto', list: 'purchase-product-suggestions' })}<label class="field"><span data-quantity-label>${quantityLabel(row.description)}</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.001" step="any" required></label><label class="field"><span>Subtotal</span><div class="compound-field"><input name="subtotal" value="${escapeHtml(row.subtotal ?? '')}" type="number" min="0" step="any" required><select name="currency" aria-label="Moneda del subtotal"><option value="USD" ${(row.currency || 'USD') === 'USD' ? 'selected' : ''}>$</option><option value="BS" ${row.currency === 'BS' ? 'selected' : ''}>Bs</option></select></div><small class="unit-cost-preview">Costo por <span data-cost-unit-label>${escapeHtml(unit)}</span> <strong>$0.00</strong></small></label><div class="purchase-price-fields">${field('sale_price_usd', 'Precio de venta ($)', row.sale_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('fiado_price_usd', 'Precio de fiado ($)', row.fiado_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}</div>${removeButton}${newProductFields}</div>`;
+        const typeField = `<fieldset class="product-unit-field purchase-item-type"><legend>Tipo de artículo</legend><div class="product-unit-options"><label class="product-unit-option"><input type="radio" name="${groupName}" value="product" data-purchase-item-type ${itemType === 'product' ? 'checked' : ''} required><span>Producto</span></label><label class="product-unit-option"><input type="radio" name="${groupName}" value="combo" data-purchase-item-type ${itemType === 'combo' ? 'checked' : ''} required><span>Combo</span></label></div></fieldset>`;
+        const productFields = `<div class="new-product-fields purchase-new-product-fields" data-purchase-new-product-fields hidden><label class="field"><span>Código del producto</span><input name="product_code" type="text" placeholder="Ej. SKU-001" maxlength="80"></label>${field('brand_name', 'Marca', '', 'text', { placeholder: 'Marca del producto', maxLength: 100, required: false })}${field('presentation', 'Presentación', '', 'text', { placeholder: 'Ej. 1 KG, 140 GR', maxLength: 80, required: false })}${comboProductUnitField()}${field('initial_stock', 'Cantidad disponible inicial', '0', 'number', { min: '0', step: 'any', required: false })}</div>`;
+        const comboFields = `<div class="new-product-fields purchase-new-combo-fields" data-purchase-new-combo-fields hidden><input type="hidden" name="available_to_customers" value="0"><label class="checkbox-field combo-availability-toggle"><input type="checkbox" name="available_to_customers" value="1" checked><span>Disponible para clientes</span></label><div class="combo-price-reference" aria-live="polite"><div><span>Venta de los productos por separado</span><strong data-combo-reference="sale">${money(0)}</strong></div><div><span>Fiado de los productos por separado</span><strong data-combo-reference="fiado">${money(0)}</strong></div><small>Los precios son referenciales; el combo conserva los precios que indiques.</small></div><div class="form-grid combo-prices">${field('new_combo_sale_price_usd', 'Precio de venta del combo ($)', '', 'number', { min: '0', step: 'any' })}${field('new_combo_fiado_price_usd', 'Precio de fiado del combo ($)', '', 'number', { min: '0', step: 'any' })}</div><div class="section-divider"><span>Lo que incluye</span><small>Elige productos existentes o agrega nuevos</small></div><div class="repeat-rows" data-repeat="purchase-new-combo-items">${comboItemRow({}, { purchase: true, listId: 'purchase-new-combo-product-suggestions' })}</div>${batchAddControl('add-purchase-combo-item', 'productos')}</div>`;
+        return `<div class="repeat-row purchase-item-row">${field('description', 'Descripción', row.description || '', 'text', { placeholder: 'Nombre del producto o combo', list: 'purchase-product-suggestions' })}<label class="field"><span data-quantity-label>${quantityLabel(row.description, itemType)}</span><input name="quantity" value="${escapeHtml(row.quantity ?? 1)}" type="number" min="0.001" step="any" required></label><label class="field"><span>Subtotal</span><div class="compound-field"><input name="subtotal" value="${escapeHtml(row.subtotal ?? '')}" type="number" min="0" step="any" required><select name="currency" aria-label="Moneda del subtotal"><option value="USD" ${(row.currency || 'USD') === 'USD' ? 'selected' : ''}>$</option><option value="BS" ${row.currency === 'BS' ? 'selected' : ''}>Bs</option></select></div><small class="unit-cost-preview">Costo por <span data-cost-unit-label>${escapeHtml(unit)}</span> <strong>$0.00</strong></small></label>${typeField}<div class="purchase-price-fields">${field('sale_price_usd', 'Precio de venta ($)', row.sale_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}${field('fiado_price_usd', 'Precio de fiado ($)', row.fiado_price_usd ?? '', 'text', { placeholder: '1,24', inputMode: 'decimal', pattern: '[0-9]+([,.][0-9]+)?', maxLength: 30 })}</div>${removeButton}<div class="new-product-fields purchase-new-item-fields" hidden>${productFields}${comboFields}</div></div>`;
     }
 
     function fiadoForm(item) {
@@ -2321,6 +2483,12 @@
         prepareProductForm(overlay.querySelector('[data-entity-form][data-entity="product"]'));
         prepareComboForm(overlay.querySelector('[data-entity-form][data-entity="combo"]'));
         preparePurchaseForm(overlay.querySelector('[data-entity-form][data-entity="purchase"], [data-payment-form][data-entity="purchase"]'));
+        const purchaseForm = overlay.querySelector('[data-entity-form][data-entity="purchase"]');
+        if (purchaseForm) {
+            const purchase = itemFor('purchase', purchaseForm.elements.original_id?.value || '');
+            preparePaymentSummary(purchaseForm, purchase?.total_usd ?? null, purchase?.paid_usd || 0);
+            updateComputedFields(overlay);
+        }
         const paymentForm = overlay.querySelector('[data-payment-form]');
         if (paymentForm) {
             const entity = paymentForm.dataset.entity;
@@ -2406,7 +2574,9 @@
         const combo = purchaseCombo(name);
         const record = product || combo;
         updatePurchaseComboPriceFields(row, combo);
-        updateQuantityLabel(row, name, combo ? 'combo' : 'product');
+        const isCombo = Boolean(combo) || (!product && row.querySelector('[data-purchase-item-type]:checked')?.value === 'combo');
+        updateQuantityLabel(row, name, isCombo ? 'combo' : 'product');
+        configureProductQuantity(row.querySelector('[name="quantity"]'), isCombo ? 'combo' : 'product', name);
         const salePrice = row.querySelector('[name="sale_price_usd"]');
         const fiadoPrice = row.querySelector('[name="fiado_price_usd"]');
         salePrice.value = record?.sale_price_usd ?? '';
@@ -2434,7 +2604,9 @@
                 const subtotal = Number(subtotalInput?.value || 0);
                 const currency = row.querySelector('[name="currency"]')?.value || 'USD';
                 const description = row.querySelector('[name="description"]')?.value || '';
-                const isCombo = (state.data.combos || []).some((combo) => String(combo.name).toLocaleLowerCase('es') === description.toLocaleLowerCase('es'));
+                const product = productByDescription(description);
+                const isCombo = (state.data.combos || []).some((combo) => String(combo.name).toLocaleLowerCase('es') === description.toLocaleLowerCase('es'))
+                    || (!product && row.querySelector('[data-purchase-item-type]:checked')?.value === 'combo');
                 updateQuantityLabel(row, description, isCombo ? 'combo' : 'product');
                 configureProductQuantity(row.querySelector('[name="quantity"]'), isCombo ? 'combo' : 'product', description);
                 const subtotalUsd = currency === 'BS' ? (rate > 0 ? subtotal / rate : 0) : subtotal;
@@ -2582,7 +2754,9 @@
         }
         if (form.querySelector('[data-repeat="purchase-items"]')) {
             result.items = [...form.querySelectorAll('.purchase-item-row')].map((row) => {
-                return {
+                const itemType = row.querySelector('[data-purchase-item-type]:checked')?.value || 'product';
+                const item = {
+                    item_type: itemType,
                     description: row.querySelector('[name="description"]').value,
                     product_code: row.querySelector('[name="product_code"]')?.value || '',
                     name: row.querySelector('[name="description"]')?.value || '',
@@ -2594,6 +2768,29 @@
                     subtotal: row.querySelector('[name="subtotal"]').value,
                     currency: row.querySelector('[name="currency"]').value,
                 };
+                if (itemType === 'product') {
+                    item.unit = row.querySelector('[data-purchase-new-product-fields] [data-new-product-unit]:checked')?.value || 'unit';
+                    item.initial_stock = row.querySelector('[data-purchase-new-product-fields] [name="initial_stock"]')?.value || '0';
+                } else if (!purchaseCombo(item.description)) {
+                    const comboFields = row.querySelector('[data-purchase-new-combo-fields]');
+                    const availableToggle = comboFields?.querySelector('.combo-availability-toggle input[type="checkbox"]');
+                    item.new_combo = {
+                        available_to_customers: Boolean(availableToggle?.checked),
+                        sale_price_usd: decimalNumber(comboFields?.querySelector('[name="new_combo_sale_price_usd"]')?.value || '0'),
+                        fiado_price_usd: decimalNumber(comboFields?.querySelector('[name="new_combo_fiado_price_usd"]')?.value || '0'),
+                        items: [...(comboFields?.querySelectorAll('.combo-item-row') || [])].map((component) => ({
+                            product_name: component.querySelector('[name="product_name"]')?.value || '',
+                            product_code: component.querySelector('[name="product_code"]')?.value || '',
+                            name: component.querySelector('[name="product_name"]')?.value || '',
+                            unit: component.querySelector('[data-new-product-unit]:checked')?.value || 'unit',
+                            sale_price_usd: decimalNumber(component.querySelector('[name="new_product_sale_price_usd"]')?.value || '0'),
+                            fiado_price_usd: decimalNumber(component.querySelector('[name="new_product_fiado_price_usd"]')?.value || '0'),
+                            initial_stock: component.querySelector('[name="new_product_initial_stock"]')?.value || '0',
+                            quantity: component.querySelector('[name="quantity"]')?.value || '',
+                        })),
+                    };
+                }
+                return item;
             });
         }
         if (form.querySelector('[data-repeat="fiado-items"]')) {
@@ -3021,6 +3218,13 @@
             preparePurchaseForm(rows.closest('form'));
             return updateComputedFields(button.closest('.modal-card'));
         }
+        if (action === 'add-purchase-combo-item') {
+            const rows = button.closest('[data-repeat="purchase-new-combo-items"]');
+            rows.insertAdjacentHTML('beforeend', Array.from({ length: batchCount(button) }, () => comboItemRow({}, { purchase: true, listId: 'purchase-new-combo-product-suggestions' })).join(''));
+            preparePurchaseForm(rows.closest('form'));
+            updateComboPriceReference(rows.closest('.purchase-new-combo-fields'));
+            return updateComputedFields(button.closest('.modal-card'));
+        }
         if (action === 'add-sale-item') {
             const rows = button.closest('.modal-card').querySelector('[data-repeat="sale-items"]');
             rows.insertAdjacentHTML('beforeend', Array.from({ length: batchCount(button) }, () => saleItemRow()).join(''));
@@ -3054,19 +3258,20 @@
             const required = entity === 'sale' && !form.elements.id?.value;
             rows.insertAdjacentHTML('beforeend', Array.from({ length: batchCount(button) }, () => paymentInputRow(entity, rate, required, entity === 'purchase' || entity === 'fiado')).join(''));
             if (entity === 'purchase') preparePurchaseForm(form);
-            if (entity === 'sale') prepareSaleForm(form);
-            if (entity === 'fiado') normalizeFiadoForm(form);
+            else if (entity === 'sale') prepareSaleForm(form);
+            else if (entity === 'fiado') normalizeFiadoForm(form);
             else normalizePaymentRows(form);
             return updateComputedFields(button.closest('.modal-card'));
         }
         if (action === 'remove-row') {
             const rows = button.closest('[data-repeat]');
             const comboRows = rows.matches('[data-repeat="combo-items"]');
+            const purchaseComboRows = rows.matches('[data-repeat="purchase-new-combo-items"]');
             const fiadoItemRows = rows.matches('[data-repeat="fiado-items"]');
             const fiadoPaymentRows = rows.matches('[data-repeat="fiado-payments"]') && rows.closest('[data-client-payment-form], [data-payment-form][data-entity="fiado"], [data-entity-form][data-entity="fiado"]');
             const saleItemRows = rows.matches('[data-repeat="sale-items"]');
             const salePaymentRows = rows.matches('[data-repeat="sale-payments"]');
-            if (rows.children.length < 2 && !comboRows && !fiadoItemRows && !fiadoPaymentRows && !saleItemRows && !salePaymentRows && !rows.matches('[data-repeat="purchase-items"], [data-repeat="purchase-payments"]')) {
+            if (rows.children.length < 2 && !comboRows && !purchaseComboRows && !fiadoItemRows && !fiadoPaymentRows && !saleItemRows && !salePaymentRows && !rows.matches('[data-repeat="purchase-items"], [data-repeat="purchase-payments"]')) {
                 const rowType = rows.dataset.repeat.includes('payment') ? 'pago' : rows.dataset.repeat.includes('input') ? 'insumo' : 'producto';
                 return toast(`Debe quedar al menos un ${rowType}.`, 'error');
             }
@@ -3074,6 +3279,16 @@
             if (comboRows) {
                 removeComboItemRow(rows, button.closest('.repeat-row'));
                 prepareComboForm(rows.closest('form'));
+            } else if (purchaseComboRows) {
+                removePurchaseComboItemRow(rows, button.closest('.repeat-row'));
+                preparePurchaseForm(rows.closest('form'));
+                updateComboPriceReference(rows.closest('.purchase-new-combo-fields'));
+            } else if (rows.matches('[data-repeat="purchase-items"]')) {
+                removePurchaseItemRow(rows, button.closest('.repeat-row'));
+                preparePurchaseForm(rows.closest('form'));
+            } else if (rows.matches('[data-repeat="purchase-payments"]')) {
+                removePurchasePaymentRow(rows, button.closest('.repeat-row'));
+                preparePurchaseForm(rows.closest('form'));
             } else if (fiadoItemRows) {
                 removeFiadoItemRow(rows, button.closest('.repeat-row'));
                 normalizeFiadoForm(rows.closest('form'));
@@ -3210,6 +3425,20 @@
             return;
         }
         if (event.target.matches('.combo-availability-toggle input[type="checkbox"]')) updateComboPriceFields(event.target.closest('form'));
+        if (event.target.matches('[data-purchase-item-type]')) {
+            const row = event.target.closest('.purchase-item-row');
+            updateNewProductFields(row, 'purchase');
+            updatePurchaseProductPrice(row);
+            updateComputedFields(row.closest('.modal-card'));
+        }
+        if (event.target.matches('[data-new-product-unit]')) {
+            const componentRow = event.target.closest('.combo-item-row');
+            if (componentRow) configureInitialStockPrecision(componentRow.querySelector('[name="new_product_initial_stock"]'), event.target.value);
+            else {
+                const purchaseRow = event.target.closest('.purchase-item-row');
+                configureInitialStockPrecision(purchaseRow?.querySelector('[name="initial_stock"]'), event.target.value);
+            }
+        }
         if (event.target.matches('[name="currency"], [name="exchange_rate"], [name="payment_currency"], [name="payment_exchange_rate"]')) updateComputedFields(event.target.closest('.modal-card'));
         if (event.target.matches('[name="description"]')) {
             const row = event.target.closest('.purchase-item-row');
@@ -3231,12 +3460,6 @@
                 updateQuantityLabel(row, '', 'product');
             }
             updateComputedFields(event.target.closest('.modal-card'));
-        }
-        if (event.target.matches('.combo-item-row [data-new-product-unit]')) {
-            configureInitialStockPrecision(
-                event.target.closest('.combo-item-row').querySelector('[name="new_product_initial_stock"]'),
-                event.target.value,
-            );
         }
         if (event.target.matches('[name="inventory_item"]') && event.target.closest('[data-entity="withdrawal"]')) {
             updateWithdrawalUnit(event.target.closest('form'));
