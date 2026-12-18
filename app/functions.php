@@ -769,10 +769,6 @@ function initializeSqliteSchema(PDO $pdo): void
     $pdo->exec('PRAGMA journal_mode = WAL');
     runDatabaseMigrations($pdo);
     $pdo->exec(<<<'SQL'
-        CREATE TABLE IF NOT EXISTS settings (
-            name TEXT PRIMARY KEY NOT NULL,
-            `value` TEXT NOT NULL
-        );
         CREATE TABLE IF NOT EXISTS categories (
             name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL
         );
@@ -843,7 +839,6 @@ function initializeSqliteSchema(PDO $pdo): void
             quantity REAL NOT NULL
         );
         SQL);
-    $pdo->exec("INSERT OR IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensurePurchaseComboSchema($pdo);
@@ -861,13 +856,6 @@ function initializeMysqlSchema(PDO $pdo): void
 {
     runDatabaseMigrations($pdo);
     $tables = [
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS settings (
-                name VARCHAR(64) NOT NULL,
-                `value` VARCHAR(255) NOT NULL,
-                PRIMARY KEY (name)
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
         <<<'SQL'
             CREATE TABLE IF NOT EXISTS suppliers (
                 rif VARCHAR(40) NOT NULL,
@@ -994,7 +982,6 @@ function initializeMysqlSchema(PDO $pdo): void
     foreach ($tables as $table) {
         $pdo->exec($table);
     }
-    $pdo->exec("INSERT IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensureWithdrawalSchema($pdo);

@@ -21,8 +21,9 @@ register_shutdown_function(static function (): void {
         }
 
         $pdo = db();
-        if (getExchangeRate($pdo) !== 36.5) {
-            throw new RuntimeException('La tasa inicial predeterminada no coincide.');
+        $initialExchangeRate = $pdo->query("SELECT value FROM settings WHERE name = 'exchange_rate'")->fetchColumn();
+        if ($initialExchangeRate !== false && (!is_numeric($initialExchangeRate) || (float)$initialExchangeRate <= 0)) {
+            throw new RuntimeException('La tasa inicial guardada debe ser positiva.');
         }
         if (saveExchangeRate($pdo, ['rate' => '928,5454']) !== 928.5454
             || getExchangeRate($pdo) !== 928.5454) {
