@@ -20,16 +20,6 @@ register_shutdown_function(static function (): void {
             throw new RuntimeException('Falta guardar la modalidad de precios de cada cliente.');
         }
 
-        $legacyPdo = new PDO('sqlite::memory:');
-        $legacyPdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
-        $legacyPdo->exec("CREATE TABLE clients (nickname TEXT PRIMARY KEY NOT NULL); INSERT INTO clients(nickname) VALUES ('Cliente antiguo')");
-        ensureClientPricingSchema($legacyPdo);
-        ensureClientPricingSchema($legacyPdo);
-        $legacyMode = $legacyPdo->query("SELECT pricing_mode FROM clients WHERE nickname = 'Cliente antiguo'")->fetchColumn();
-        if ($legacyMode !== 'normal') {
-            throw new RuntimeException('Los clientes existentes deben migrar a modalidad normal.');
-        }
-
         $assertNear = static function (float $actual, float $expected, string $message): void {
             if (abs($actual - $expected) > 0.0001) {
                 throw new RuntimeException("{$message}: esperado {$expected}, recibido {$actual}.");

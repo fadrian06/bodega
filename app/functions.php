@@ -290,7 +290,6 @@ function ensureSalesSchema(PDO $pdo): void
         foreach ($tables as $table) {
             $pdo->exec($table);
         }
-        ensureSalesClientOptional($pdo);
         return;
     }
 
@@ -337,64 +336,6 @@ function ensureSalesSchema(PDO $pdo): void
         );
         CREATE INDEX IF NOT EXISTS idx_sale_combo_products_product ON sale_combo_products(product_name);
         SQL);
-    ensureSalesClientOptional($pdo);
-}
-
-function ensureSalesClientOptional(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $column = $pdo->prepare(<<<'SQL'
-            SELECT IS_NULLABLE
-            FROM information_schema.columns
-            WHERE table_schema = DATABASE() AND table_name = ? AND column_name = ?
-            SQL);
-        $column->execute(['sales', 'client_nickname']);
-        if ($column->fetchColumn() === 'NO') {
-            $pdo->exec('ALTER TABLE sales MODIFY client_nickname VARCHAR(80) NULL');
-        }
-        return;
-    }
-
-    $column = null;
-    foreach ($pdo->query('PRAGMA table_info(sales)')->fetchAll() as $candidate) {
-        if ($candidate['name'] === 'client_nickname') {
-            $column = $candidate;
-            break;
-        }
-    }
-    if ($column === null || (int)$column['notnull'] === 0) {
-        return;
-    }
-
-    $foreignKeysEnabled = (int)$pdo->query('PRAGMA foreign_keys')->fetchColumn() === 1;
-    if ($foreignKeysEnabled) {
-        $pdo->exec('PRAGMA foreign_keys = OFF');
-    }
-    try {
-        $pdo->beginTransaction();
-        $pdo->exec(<<<'SQL'
-            CREATE TABLE sales_nullable (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                date TEXT NOT NULL,
-                client_nickname TEXT NULL REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT
-            )
-            SQL);
-        $pdo->exec('INSERT INTO sales_nullable(id, date, client_nickname) SELECT id, date, client_nickname FROM sales');
-        $pdo->exec('DROP TABLE sales');
-        $pdo->exec('ALTER TABLE sales_nullable RENAME TO sales');
-        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_sales_date ON sales(date)');
-        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_sales_client ON sales(client_nickname)');
-        $pdo->commit();
-    } catch (Throwable $error) {
-        if ($pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        throw $error;
-    } finally {
-        if ($foreignKeysEnabled) {
-            $pdo->exec('PRAGMA foreign_keys = ON');
-        }
-    }
 }
 
 function ensureWithdrawalSchema(PDO $pdo): void
@@ -715,22 +656,6 @@ function ensureRoleSchema(PDO $pdo): void
     }
 }
 
-function ensureClientPricingSchema(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $columns = array_column($pdo->query('SHOW COLUMNS FROM clients')->fetchAll(), 'Field');
-        if (!in_array('pricing_mode', $columns, true)) {
-            $pdo->exec("ALTER TABLE clients ADD COLUMN pricing_mode VARCHAR(16) NOT NULL DEFAULT 'normal'");
-        }
-        return;
-    }
-
-    $columns = array_column($pdo->query('PRAGMA table_info(clients)')->fetchAll(), 'name');
-    if (!in_array('pricing_mode', $columns, true)) {
-        $pdo->exec("ALTER TABLE clients ADD COLUMN pricing_mode TEXT NOT NULL DEFAULT 'normal'");
-    }
-}
-
 function getRolePermissions(PDO $pdo, string $roleName): array
 {
     $stmt = $pdo->prepare('SELECT permission FROM role_permissions WHERE role_name = ? ORDER BY permission');
@@ -931,7 +856,6 @@ function initializeSqliteSchema(PDO $pdo): void
         );
         SQL);
     $pdo->exec("INSERT OR IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
-    ensureClientPricingSchema($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensurePurchaseComboSchema($pdo);
@@ -1108,7 +1032,6 @@ function initializeMysqlSchema(PDO $pdo): void
         $pdo->exec($table);
     }
     $pdo->exec("INSERT IGNORE INTO settings(name, value) VALUES ('brand_name', 'la bodeguita')");
-    ensureClientPricingSchema($pdo);
     ensureProductionInputs($pdo);
     ensureComboSchema($pdo);
     ensureWithdrawalSchema($pdo);

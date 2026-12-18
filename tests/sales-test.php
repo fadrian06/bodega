@@ -76,42 +76,6 @@ register_shutdown_function(static function (): void {
             }
         };
 
-        if (!$mysql) {
-            $migrationPdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
-            $migrationPdo->exec('PRAGMA foreign_keys = ON');
-            $migrationPdo->exec(<<<'SQL'
-                CREATE TABLE clients (nickname TEXT PRIMARY KEY NOT NULL);
-                CREATE TABLE products (name TEXT PRIMARY KEY NOT NULL);
-                CREATE TABLE combos (name TEXT PRIMARY KEY NOT NULL);
-                CREATE TABLE sales (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    date TEXT NOT NULL,
-                    client_nickname TEXT NOT NULL REFERENCES clients(nickname) ON UPDATE CASCADE ON DELETE RESTRICT
-                );
-                CREATE TABLE sale_payments (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    sale_id INTEGER NOT NULL REFERENCES sales(id) ON DELETE CASCADE,
-                    amount REAL NOT NULL,
-                    currency TEXT NOT NULL,
-                    exchange_rate REAL NOT NULL,
-                    paid_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-                );
-                INSERT INTO clients(nickname) VALUES ('Cliente existente');
-                INSERT INTO sales(id, date, client_nickname) VALUES (7, '2026-11-28', 'Cliente existente');
-                INSERT INTO sale_payments(sale_id, amount, currency, exchange_rate) VALUES (7, 4, 'USD', 1);
-                SQL);
-            ensureSalesSchema($migrationPdo);
-            $legacySale = $migrationPdo->query('SELECT date, client_nickname FROM sales WHERE id = 7')->fetch();
-            if (!$legacySale || $legacySale['date'] !== '2026-11-28' || $legacySale['client_nickname'] !== 'Cliente existente'
-                || (int)$migrationPdo->query('SELECT COUNT(*) FROM sale_payments WHERE sale_id = 7')->fetchColumn() !== 1) {
-                throw new RuntimeException('La migración debe preservar las ventas existentes y sus pagos.');
-            }
-            $migrationPdo->exec("INSERT INTO sales(date, client_nickname) VALUES ('2026-11-30', NULL)");
-            if ($migrationPdo->query('PRAGMA foreign_key_check')->fetch()) {
-                throw new RuntimeException('La migración debe conservar las relaciones foráneas de las ventas.');
-            }
-        }
-
         $clientColumn = $mysql
             ? $pdo->query("SHOW COLUMNS FROM sales LIKE 'client_nickname'")->fetch()
             : array_values(array_filter($pdo->query('PRAGMA table_info(sales)')->fetchAll(), static fn(array $column): bool => $column['name'] === 'client_nickname'))[0] ?? null;
