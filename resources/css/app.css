@@ -213,6 +213,8 @@ button:disabled { cursor: wait; opacity: .7; }
 .fiado-report-summary strong { font-family: 'Manrope', sans-serif; font-size: 15px; }
 .fiado-report-range { margin-bottom: 10px; }
 .fiado-report-table table { min-width: 610px; }
+.fiado-report-actions { width: 1%; text-align: right; white-space: nowrap; }
+.fiado-report-actions .row-action { margin-left: auto; }
 .fiado-report-accounts { display: grid; gap: 5px; }
 .fiado-report-accounts > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .fiado-report-accounts span, .fiado-report-accounts strong { font-size: 9px; }
