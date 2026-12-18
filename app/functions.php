@@ -3,6 +3,7 @@ declare(strict_types=1);
 
 use App\ApiException;
 use App\ApiResponseException;
+use App\Migration;
 
 function respond(array|string $data, int $status = 200, array $headers = []): never
 {
@@ -638,24 +639,6 @@ function rolePermissionCatalog(): array
     ];
 }
 
-function ensureRoleSchema(PDO $pdo): void
-{
-    if ($pdo->getAttribute(PDO::ATTR_DRIVER_NAME) === 'mysql') {
-        $pdo->exec("INSERT IGNORE INTO roles(name, is_system) VALUES ('Administrador', 1)");
-        $pdo->exec("UPDATE roles SET is_system = 1 WHERE name = 'Administrador'");
-        $insertPermission = $pdo->prepare('INSERT IGNORE INTO role_permissions(role_name, permission) VALUES (?, ?)');
-    } else {
-        $pdo->exec('CREATE INDEX IF NOT EXISTS idx_users_role_name ON users(role_name)');
-        $pdo->exec("INSERT OR IGNORE INTO roles(name, is_system) VALUES ('Administrador', 1)");
-        $pdo->exec("UPDATE roles SET is_system = 1 WHERE name = 'Administrador'");
-        $insertPermission = $pdo->prepare('INSERT OR IGNORE INTO role_permissions(role_name, permission) VALUES (?, ?)');
-    }
-
-    foreach (array_keys(rolePermissionCatalog()) as $permission) {
-        $insertPermission->execute(['Administrador', $permission]);
-    }
-}
-
 function getRolePermissions(PDO $pdo, string $roleName): array
 {
     $stmt = $pdo->prepare('SELECT permission FROM role_permissions WHERE role_name = ? ORDER BY permission');
@@ -762,25 +745,30 @@ function ensureDelegatedPermissions(PDO $pdo, array $permissions): void
     }
 }
 
+function runDatabaseMigrations(PDO $pdo): void
+{
+    $migrationFiles = glob(dirname(__DIR__) . '/database/migrations/*.php');
+    if ($migrationFiles === false) {
+        throw new RuntimeException('No se pudieron leer los archivos de migración.');
+    }
+    sort($migrationFiles, SORT_STRING);
+
+    foreach ($migrationFiles as $migrationFile) {
+        $migration = require $migrationFile;
+        if (!$migration instanceof Migration) {
+            throw new RuntimeException('El archivo ' . basename($migrationFile) . ' no devuelve una migración válida.');
+        }
+
+        $migration->up($pdo);
+    }
+}
+
 function initializeSqliteSchema(PDO $pdo): void
 {
     $pdo->exec('PRAGMA foreign_keys = ON');
     $pdo->exec('PRAGMA journal_mode = WAL');
+    runDatabaseMigrations($pdo);
     $pdo->exec(<<<'SQL'
-        CREATE TABLE IF NOT EXISTS roles (
-            name TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-            is_system INTEGER NOT NULL DEFAULT 0 CHECK(is_system IN (0, 1))
-        );
-        CREATE TABLE IF NOT EXISTS role_permissions (
-            role_name TEXT NOT NULL REFERENCES roles(name) ON UPDATE CASCADE ON DELETE CASCADE,
-            permission TEXT NOT NULL,
-            PRIMARY KEY (role_name, permission)
-        );
-        CREATE TABLE IF NOT EXISTS users (
-            email TEXT PRIMARY KEY COLLATE NOCASE NOT NULL,
-            role_name TEXT NULL REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT,
-            is_active INTEGER NOT NULL DEFAULT 1 CHECK(is_active IN (0, 1))
-        );
         CREATE TABLE IF NOT EXISTS settings (
             name TEXT PRIMARY KEY NOT NULL,
             `value` TEXT NOT NULL
@@ -861,7 +849,6 @@ function initializeSqliteSchema(PDO $pdo): void
     ensurePurchaseComboSchema($pdo);
     ensureSalesSchema($pdo);
     ensureWithdrawalSchema($pdo);
-    ensureRoleSchema($pdo);
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_category_name ON products(category_name)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_products_brand_name ON products(brand_name)');
     $pdo->exec('CREATE INDEX IF NOT EXISTS idx_purchases_date ON purchases(date)');
@@ -872,32 +859,8 @@ function initializeSqliteSchema(PDO $pdo): void
 
 function initializeMysqlSchema(PDO $pdo): void
 {
+    runDatabaseMigrations($pdo);
     $tables = [
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS roles (
-                name VARCHAR(80) NOT NULL,
-                is_system TINYINT(1) NOT NULL DEFAULT 0,
-                PRIMARY KEY (name)
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS role_permissions (
-                role_name VARCHAR(80) NOT NULL,
-                permission VARCHAR(40) NOT NULL,
-                PRIMARY KEY (role_name, permission),
-                CONSTRAINT fk_role_permissions_role FOREIGN KEY (role_name) REFERENCES roles(name) ON UPDATE CASCADE ON DELETE CASCADE
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
-        <<<'SQL'
-            CREATE TABLE IF NOT EXISTS users (
-                email VARCHAR(180) NOT NULL,
-                role_name VARCHAR(80) NULL,
-                is_active TINYINT(1) NOT NULL DEFAULT 1,
-                PRIMARY KEY (email),
-                KEY idx_users_role_name (role_name),
-                CONSTRAINT fk_users_role FOREIGN KEY (role_name) REFERENCES roles(name) ON UPDATE CASCADE ON DELETE RESTRICT
-            ) ENGINE=InnoDB DEFAULT CHARACTER SET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-            SQL,
         <<<'SQL'
             CREATE TABLE IF NOT EXISTS settings (
                 name VARCHAR(64) NOT NULL,
@@ -1037,7 +1000,6 @@ function initializeMysqlSchema(PDO $pdo): void
     ensureWithdrawalSchema($pdo);
     ensurePurchaseComboSchema($pdo);
     ensureSalesSchema($pdo);
-    ensureRoleSchema($pdo);
 }
 
 function db(): PDO
