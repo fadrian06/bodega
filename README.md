@@ -63,7 +63,7 @@ El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye 
 
 ## Qué incluye
 
-- Resumen con compras, ventas, inventario, pagos de fiados y saldos por cobrar.
+- Resumen con compras, ventas, inventario, pagos de fiados y pagos por cobrar.
 - Nombre de la bodega personalizable desde el botón de edición junto a la marca en el menú lateral.
 - Tasa general $ → Bs editable y actualizable desde BCV; se sugiere en adelantos y abonos de fiados, y cada pago conserva la tasa aplicada.
 - CRUD de proveedores con nombre y RIF.
