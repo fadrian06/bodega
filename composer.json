@@ -2,7 +2,7 @@
     "require": {
         "php": ">=8.5.14",
         "faslatam/psr-framework": "dev-main",
-        "guzzlehttp/psr7": "^2.7"
+        "guzzlehttp/psr7": "^3.7"
     },
     "autoload": {
         "psr-4": {
