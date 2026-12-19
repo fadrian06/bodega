@@ -1,6 +1,6 @@
 ![La bodeguita](resources/img/banner.svg)
 
-[![PHP 8.4.28+](https://img.shields.io/badge/PHP-8.4.28%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
+[![PHP 8.5.14+](https://img.shields.io/badge/PHP-8.5.14%2B-777BB4?logo=php&logoColor=white)](https://www.php.net/)
 [![SQLite](https://img.shields.io/badge/SQLite-local-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
 [![MySQL](https://img.shields.io/badge/MySQL-production-4479A1?logo=mysql&logoColor=white)](https://www.mysql.com/)
 [![Google Identity Services](https://img.shields.io/badge/Auth-Google%20Identity%20Services-4285F4?logo=google&logoColor=white)](https://developers.google.com/identity/gsi/web)
@@ -115,7 +115,7 @@ Los retiros se guardan en `withdrawals`, `withdrawal_products`, `withdrawal_comb
 
 ## Requisitos
 
-- PHP 8.4.28 o superior.
+- PHP 8.5.14 o superior.
 - Extensiones `pdo_sqlite` para desarrollo local y `pdo_mysql` para producción MySQL, además de `mbstring`, `fileinfo` y sesiones de PHP.
 - Apache con permiso de escritura en `database` y `AllowOverride` habilitado para respetar las reglas de acceso de `.htaccess`.
 
