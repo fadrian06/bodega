@@ -12,24 +12,24 @@
             "source": {
                 "type": "git",
                 "url": "https://github.com/fadrian06/psr-framework.git",
-                "reference": "0ff4175a9399f0cde9cb93e5a4282ebefaba01ab"
+                "reference": "8345a6a04dacd417b41b48f1277c6aade04aaef9"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/fadrian06/psr-framework/zipball/0ff4175a9399f0cde9cb93e5a4282ebefaba01ab",
-                "reference": "0ff4175a9399f0cde9cb93e5a4282ebefaba01ab",
+                "url": "https://api.github.com/repos/fadrian06/psr-framework/zipball/8345a6a04dacd417b41b48f1277c6aade04aaef9",
+                "reference": "8345a6a04dacd417b41b48f1277c6aade04aaef9",
                 "shasum": ""
             },
             "require": {
-                "php": ">=8.4",
+                "php": ">=8.5",
                 "psr/container": "^2.0",
                 "psr/http-server-handler": "^1.0",
                 "psr/http-server-middleware": "^1.0"
             },
             "require-dev": {
-                "carthage-software/mago": "^1.57",
-                "guzzlehttp/psr7": "^3.1",
-                "phpunit/phpunit": "^13.4"
+                "carthage-software/mago": "^1.67",
+                "guzzlehttp/psr7": "^3.7",
+                "phpunit/phpunit": "^13.5"
             },
             "default-branch": true,
             "type": "library",
@@ -45,7 +45,7 @@
                 "source": "https://github.com/fadrian06/psr-framework/tree/main",
                 "issues": "https://github.com/fadrian06/psr-framework/issues"
             },
-            "time": "2026-10-19T00:26:46+00:00"
+            "time": "2026-12-19T18:21:57+00:00"
         },
         {
             "name": "guzzlehttp/psr7",
