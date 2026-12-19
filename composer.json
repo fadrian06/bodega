@@ -1,6 +1,6 @@
 {
     "require": {
-        "php": ">=8.4.28",
+        "php": ">=8.5.14",
         "faslatam/psr-framework": "dev-main",
         "guzzlehttp/psr7": "^2.7"
     },
