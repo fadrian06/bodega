@@ -1835,11 +1835,13 @@
     function itemFor(entity, id) {
         const key = { supplier: 'suppliers', client: 'clients', product: 'products', product_brand: 'brands', combo: 'combos', category: 'categories', user: 'users', role: 'roles', purchase: 'purchases', sale: 'sales', fiado: 'fiados', production: 'productions', recipe: 'productionRecipes', withdrawal: 'withdrawals' }[entity];
         if (entity === 'user' && String(state.user?.email || '').toLowerCase() === String(id).toLowerCase()) return state.user;
+        const withdrawalComboId = entity === 'withdrawal' && String(id).startsWith('combo:');
+        const itemId = withdrawalComboId ? String(id).slice('combo:'.length) : id;
         return (state.data?.[key] || []).find((item) => entity === 'user'
             ? String(item.email).toLowerCase() === String(id).toLowerCase()
             : ['supplier', 'client', 'product', 'product_brand', 'combo', 'category', 'purchase', 'recipe', 'role'].includes(entity)
                 ? String(entity === 'recipe' ? item.product_name : entity === 'role' ? item.name : item.id).toLowerCase() === String(id).toLowerCase()
-                : Number(item.id) === Number(id));
+                : Number(item.id) === Number(itemId) && (!withdrawalComboId || item.item_type === 'combo'));
     }
 
     function formShell(title, subtitle, content, submitLabel = 'Guardar cambios', wide = false, entity = '') {
