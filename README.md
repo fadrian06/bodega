@@ -59,7 +59,7 @@ El workflow `.github/workflows/deploy.yml` despliega automáticamente cada push 
 - `FTP_USERNAME` y `FTP_PASSWORD`: credenciales de una cuenta FTPS con acceso al directorio web.
 - `FTP_SERVER_DIR`: directorio remoto de la aplicación, por ejemplo `public_html/bodega/`; debe terminar en `/`.
 
-El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye `.env.php`, los archivos de configuración PHP locales y las bases SQLite con sus archivos auxiliares en `database/`, además de omitir pruebas y documentación.
+El servidor debe admitir FTPS explícito en el puerto 21. El despliegue excluye `.env.php`, `.env.example.php`, `composer.json`, `composer.lock` y las bases SQLite con sus archivos auxiliares en `database/`, además de omitir pruebas y documentación.
 
 ## Qué incluye
 

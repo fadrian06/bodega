@@ -49,7 +49,8 @@ jobs:
             **/.git*/**
             **/.github/**
             **/.zed/**
-            **/composer.*
+            **/composer.json
+            **/composer.lock
             **/node_modules/**
             **/AGENTS.md
             **/tests/**
@@ -57,5 +58,6 @@ jobs:
             **/README.md
             **/resources/img/banner.svg
             **/.env.php
+            **/.env.example.php
             **/database/*.sqlite
             **/database/*.sqlite-*
